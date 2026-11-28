@@ -513,6 +513,63 @@ fn target_check_reads_installed_manifests_from_the_accepted_catalog() {
 }
 
 #[test]
+fn install_advertises_protocol_1_1_0_to_apps_that_require_it() {
+    assert_eq!(super::PROTOCOL_VERSION, "1.1.0");
+    // The web release config and this constant mirror the protocol of the contracts crate.
+    assert_eq!(
+        super::PROTOCOL_VERSION,
+        rentnerproxy_app_contracts::PROTOCOL_VERSION
+    );
+    let installer = manager(Path::new("unused"));
+    let engine = ["caddy.load-balancing.v1"];
+    for (platform_api, app_protocol, compatible) in [
+        (">=1.0.0 <2.0.0", ">=1.0.0 <2.0.0", true),
+        (">=1.1.0 <2.0.0", ">=1.1.0 <2.0.0", true),
+        (">=1.2.0 <2.0.0", ">=1.0.0 <2.0.0", false),
+        (">=1.0.0 <2.0.0", ">=1.2.0 <2.0.0", false),
+    ] {
+        let mut manifest = manifest();
+        manifest["requires"]["platformApi"] = json!(platform_api);
+        manifest["requires"]["appProtocol"] = json!(app_protocol);
+        let result = installer.check_environment(
+            &manifest,
+            &rentnerproxy_app_contracts::ManifestEnvironment {
+                target: TARGET,
+                runtime_profile: super::RUNTIME_PROFILE,
+                platform_api: super::PROTOCOL_VERSION,
+                app_protocol: super::PROTOCOL_VERSION,
+                ui_bridge: None,
+                engine_capabilities: &engine,
+            },
+        );
+        assert_eq!(result.is_ok(), compatible, "{platform_api} {app_protocol}");
+    }
+}
+
+#[test]
+fn apps_negotiate_the_lower_bound_of_each_manifest_range() {
+    for (range, negotiated) in [
+        (">=1.0.0 <2.0.0", Some("1.0.0")),
+        (">=1.1.0 <2.0.0", Some("1.1.0")),
+        (">=1.2.0 <2.0.0", None),
+    ] {
+        let mut manifest = manifest();
+        manifest["requires"]["platformApi"] = json!(range);
+        manifest["requires"]["appProtocol"] = json!(range);
+        let result = super::negotiate_manifest_versions(&manifest);
+        match negotiated {
+            Some(version) => {
+                let versions = result.unwrap();
+                assert_eq!(versions.app_protocol, version);
+                assert_eq!(versions.platform_api, version);
+                assert_eq!(versions.ui_bridge, None);
+            }
+            None => assert!(result.is_err(), "{range}"),
+        }
+    }
+}
+
+#[test]
 fn engine_providers_require_the_engine_capability_that_applies_them() {
     let installer = manager(Path::new("unused"));
     let all = ["caddy.load-balancing.v1", "caddy.crowdsec.v1"];

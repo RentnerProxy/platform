@@ -480,6 +480,12 @@ impl Manager {
             .get("incidentCategories")
             .cloned()
             .unwrap_or_else(|| json!([]));
+        let negotiated = crate::app_install::negotiate_manifest_versions(&package.manifest)?;
+        registration["versions"] =
+            json!({"appProtocol": negotiated.app_protocol, "platformApi": negotiated.platform_api});
+        if let Some(bridge) = negotiated.ui_bridge {
+            registration["versions"]["uiBridge"] = bridge.into();
+        }
         self.gateway.post("register", registration).await?;
         let renewal = runtime::Renewal::start(self.gateway.clone(), who.clone(), deadline);
         slot.authority_recorded = Some(true);

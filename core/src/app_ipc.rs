@@ -28,7 +28,12 @@ pub(crate) const APP_ROOT: &str = "/run/rentnerproxy/apps";
 const GATEWAY_SOCKET: &str = "/run/rentnerproxy/app-api/web.sock";
 pub(crate) const WEB_UID: u32 = 10002;
 const PROFILE: &str = "rentnerproxy-linux-v1";
-const VERSION: &str = "1.0.0";
+/// The protocol version this platform advertises in the bootstrap descriptor and the platform
+/// context. Apps may report any `1.x.y` version up to it that their manifest range admits.
+const VERSION: &str = rentnerproxy_app_contracts::PROTOCOL_VERSION;
+/// The provider API version of registrations. It is a wire version of its own and does not
+/// move with the protocol version.
+const PROVIDER_VERSION: &str = "1.0.0";
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const PROVIDER_PROFILES: [&str; 6] = [
@@ -39,6 +44,14 @@ const PROVIDER_PROFILES: [&str; 6] = [
     "oidc",
     "crowdsec",
 ];
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct NegotiatedVersions {
+    app_protocol: String,
+    platform_api: String,
+    ui_bridge: Option<String>,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -57,6 +70,8 @@ struct LaunchConfig {
     ui_bridge: Option<String>,
     startup_timeout_ms: Option<u64>,
     process_limit: Option<u8>,
+    /// The versions the manager negotiated for this app, which must lie inside its ranges.
+    negotiated: NegotiatedVersions,
     /// Provider profiles the signed manifest declares; absent means none.
     #[serde(default)]
     providers: Vec<String>,
@@ -71,6 +86,14 @@ impl LaunchConfig {
                 .ui_bridge
                 .as_deref()
                 .is_some_and(|range| !supports_version(range))
+            || !admitted_by(&self.negotiated.app_protocol, &self.app_protocol)
+            || !admitted_by(&self.negotiated.platform_api, &self.platform_api)
+            || match (&self.negotiated.ui_bridge, &self.ui_bridge) {
+                (Some(version), Some(range)) => !admitted_by(version, range),
+                (Some(_), None) => true,
+                // A manifest range without a UI negotiates no bridge version.
+                (None, _) => false,
+            }
         {
             return Err(io::Error::other(
                 "Unsupported app runtime profile or protocol range",
@@ -131,32 +154,73 @@ fn record_id(value: &str) -> bool {
         })
 }
 
+type Version = (u32, u32, u32);
+
+/// A canonical `major.minor.patch` version: numbers without leading zeros and of at most six
+/// digits, the form the manifest contract admits.
+fn parse_version(text: &str) -> Option<Version> {
+    fn number(part: &str) -> Option<u32> {
+        let canonical = part.len() <= 6
+            && !part.is_empty()
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+            && (part.len() == 1 || !part.starts_with('0'));
+        if canonical { part.parse().ok() } else { None }
+    }
+    let mut parts = text.split('.');
+    let version = (
+        number(parts.next()?)?,
+        number(parts.next()?)?,
+        number(parts.next()?)?,
+    );
+    parts.next().is_none().then_some(version)
+}
+
+/// Split a manifest range of the form `>=MIN <MAX`.
+fn parse_range(range: &str) -> Option<(Version, Version)> {
+    let (min, max) = range.strip_prefix(">=")?.split_once(" <")?;
+    Some((parse_version(min)?, parse_version(max)?))
+}
+
+/// Whether a manifest range may run on this platform: it names major 1, starts at or below the
+/// advertised version and ends above its own start.
 fn supports_version(range: &str) -> bool {
-    let Some(max) = range.strip_prefix(">=1.0.0 <") else {
+    let (Some((min, max)), Some(advertised)) = (parse_range(range), parse_version(VERSION)) else {
         return false;
     };
-    if max == "2.0.0" {
-        return true;
-    }
-    max.strip_prefix("1.")
-        .and_then(|max| max.split_once('.'))
-        .is_some_and(|(minor, patch)| {
-            [minor, patch].iter().all(|part| {
-                part.len() <= 6
-                    && !part.is_empty()
-                    && part.bytes().all(|byte| byte.is_ascii_digit())
-                    && (part.len() == 1 || !part.starts_with('0'))
-            }) && (minor != "0" || patch != "0")
-        })
+    min.0 == 1 && min <= advertised && min < max && (max.0 == 1 || max == (2, 0, 0))
+}
+
+/// Whether `version`, which the manager negotiated, is one this platform serves and the manifest
+/// `range` admits: major 1, at most the advertised version and inside the range.
+fn admitted_by(version: &str, range: &str) -> bool {
+    let (Some(version), Some(advertised), Some((min, max))) = (
+        parse_version(version),
+        parse_version(VERSION),
+        parse_range(range),
+    ) else {
+        return false;
+    };
+    version.0 == 1 && version <= advertised && min <= version && version < max
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Versions {
-    app_protocol: &'static str,
-    platform_api: &'static str,
+    app_protocol: String,
+    platform_api: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ui_bridge: Option<&'static str>,
+    ui_bridge: Option<String>,
+}
+
+/// The versions the bootstrap descriptor tells this app: what the manager negotiated from the
+/// manifest with the shared contract rule, which validation checked against the ranges.
+fn versions(config: &LaunchConfig) -> Versions {
+    let negotiated = &config.negotiated;
+    Versions {
+        app_protocol: negotiated.app_protocol.clone(),
+        platform_api: negotiated.platform_api.clone(),
+        ui_bridge: negotiated.ui_bridge.clone(),
+    }
 }
 
 #[derive(Serialize)]
@@ -261,11 +325,7 @@ async fn run_generation(
         installation_id: &config.installation_id,
         generation: config.generation,
         runtime_profile: PROFILE,
-        versions: Versions {
-            app_protocol: VERSION,
-            platform_api: VERSION,
-            ui_bridge: config.ui_bridge.as_ref().map(|_| VERSION),
-        },
+        versions: versions(&config),
         app_socket: &sockets.app_socket,
         core_socket: &sockets.core_socket,
         app_credential: &app_credential,

@@ -73,6 +73,11 @@ fn launch(uid: u32, executable: PathBuf, data_directory: PathBuf) -> LaunchConfi
         app_protocol: ">=1.0.0 <2.0.0".into(),
         platform_api: ">=1.0.0 <1.1.0".into(),
         ui_bridge: None,
+        negotiated: NegotiatedVersions {
+            app_protocol: "1.0.0".into(),
+            platform_api: "1.0.0".into(),
+            ui_bridge: None,
+        },
         startup_timeout_ms: None,
         process_limit: None,
         providers: Vec::new(),
@@ -678,14 +683,16 @@ async fn legacy_handoff_routes_reach_the_platform_bridge_with_their_keys_and_bod
     ));
     let mut sender = open(&socket).await;
 
-    // Only the four contract routes exist, and the domain must be a provider profile.
+    // Only the five contract routes exist, and the domain must be a provider profile.
     for (method, route) in [
         (Method::GET, "monitoring/begin"),
         (Method::GET, "proxy-hosts"),
         (Method::GET, "Monitoring"),
         (Method::GET, ""),
         (Method::POST, "monitoring"),
-        (Method::POST, "monitoring/abort"),
+        (Method::GET, "monitoring/abort"),
+        (Method::POST, "monitoring/abort/parts"),
+        (Method::POST, "crowdsec-bouncer/abort"),
         (Method::POST, "monitoring/begin/parts"),
         (Method::POST, "crowdsec-bouncer/commit"),
     ] {
@@ -697,11 +704,15 @@ async fn legacy_handoff_routes_reach_the_platform_bridge_with_their_keys_and_bod
         )
         .await;
     }
-    // Begin carries no body, while parts and commit need bounded JSON.
+    // Begin carries no body, while parts, commit and abort need bounded JSON.
     for (route, body) in [
         ("monitoring/begin", &br"{}"[..]),
         ("monitoring/parts", &br#"{"sequence":9007199254740992}"#[..]),
         ("monitoring/commit", &br#"{"digest":"a","digest":"b"}"#[..]),
+        (
+            "monitoring/abort",
+            &br#"{"reason":"other","reason":"other"}"#[..],
+        ),
     ] {
         assert_problem(
             &mut sender,
@@ -727,6 +738,7 @@ async fn legacy_handoff_routes_reach_the_platform_bridge_with_their_keys_and_bod
     let commit =
         br#"{"digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}"#;
     let part = br#"{"digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","sequence":0}"#;
+    let abort = br#"{"digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","reason":"invalidExport"}"#;
     for (method, route, key, body, status) in [
         (Method::GET, "monitoring", None, None, StatusCode::OK),
         (
@@ -748,6 +760,13 @@ async fn legacy_handoff_routes_reach_the_platform_bridge_with_their_keys_and_bod
             "crowdsec/commit",
             Some("commit-1"),
             Some(&commit[..]),
+            StatusCode::OK,
+        ),
+        (
+            Method::POST,
+            "monitoring/abort",
+            Some("abort-1"),
+            Some(&abort[..]),
             StatusCode::OK,
         ),
     ] {
@@ -1081,6 +1100,7 @@ fn launch_frames_default_to_no_declared_providers_and_reject_unknown_members() {
         "uid": TEST_UID, "gid": TEST_UID, "executable": "/bin/app", "dataDirectory": "/data",
         "databaseUrlFile": null, "runtimeProfile": PROFILE, "appProtocol": ">=1.0.0 <2.0.0",
         "platformApi": ">=1.0.0 <2.0.0", "uiBridge": null,
+        "negotiated": {"appProtocol": "1.0.0", "platformApi": "1.0.0", "uiBridge": null},
         "startupTimeoutMs": null, "processLimit": null,
     });
     let absent: LaunchConfig = serde_json::from_value(frame.clone()).unwrap();
@@ -1284,6 +1304,26 @@ async fn exercise_readiness(
     authority_delay: Duration,
     patience: Duration,
 ) -> Readiness {
+    exercise_readiness_in(
+        VERSION,
+        ready,
+        declared,
+        statuses,
+        authority_delay,
+        patience,
+    )
+    .await
+}
+
+/// Like [`exercise_readiness`] for an app that negotiated the protocol version `negotiated`.
+async fn exercise_readiness_in(
+    negotiated: &str,
+    ready: Vec<Value>,
+    declared: &[&str],
+    statuses: &[u16],
+    authority_delay: Duration,
+    patience: Duration,
+) -> Readiness {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let scratch = Scratch::create(&env::temp_dir());
@@ -1365,8 +1405,8 @@ async fn exercise_readiness(
         generation: 9,
         runtime_profile: PROFILE,
         versions: Versions {
-            app_protocol: VERSION,
-            platform_api: VERSION,
+            app_protocol: negotiated.into(),
+            platform_api: negotiated.into(),
             ui_bridge: None,
         },
         app_socket: &app_socket,
@@ -1608,6 +1648,10 @@ async fn an_app_that_is_not_ready_keeps_retrying_without_registration() {
     for ready in [
         json!({"ready": false, "protocolVersion": VERSION, "providers": []}),
         json!({"ready": true, "protocolVersion": "9.9.9", "providers": []}),
+        json!({"ready": true, "protocolVersion": "1.2.0", "providers": []}),
+        json!({"ready": true, "protocolVersion": "2.0.0", "providers": []}),
+        json!({"ready": true, "protocolVersion": "1.1", "providers": []}),
+        json!({"ready": true, "protocolVersion": "1.01.0", "providers": []}),
         json!({"ready": false, "protocolVersion": VERSION}),
     ] {
         let outcome = exercise_readiness(
@@ -1796,6 +1840,7 @@ async fn privileged_controller_validates_launch_pipe_and_bootstrap_paths() {
         "uid": TEST_UID, "gid": TEST_UID, "executable": executable, "dataDirectory": data,
         "databaseUrlFile": database, "runtimeProfile": PROFILE,
         "appProtocol": ">=1.0.0 <2.0.0", "platformApi": ">=1.0.0 <1.0.1", "uiBridge": ">=1.0.0 <2.0.0",
+        "negotiated": {"appProtocol": "1.0.0", "platformApi": "1.0.0", "uiBridge": "1.0.0"},
     });
     let start = async |input: String| {
         let mut child = Command::new(&controller)
@@ -1929,7 +1974,7 @@ async fn privileged_controller_validates_launch_pipe_and_bootstrap_paths() {
         serde_json::from_slice(&fs::read(data.join("descriptor.json")).unwrap()).unwrap();
     assert_eq!(descriptor["appId"], "test.native");
     assert_eq!(descriptor["generation"], 10);
-    assert_eq!(descriptor["versions"]["uiBridge"], VERSION);
+    assert_eq!(descriptor["versions"]["uiBridge"], "1.0.0");
     let expected_socket = Path::new(APP_ROOT)
         .join(TEST_UID.to_string())
         .join("10/core.sock");
@@ -2042,8 +2087,8 @@ async fn restricted_child_fixture() {
     let descriptor: Value = serde_json::from_str(&descriptor).unwrap();
     assert_eq!(uid(), TEST_UID);
     assert_eq!(descriptor["appId"], "test.native");
-    assert_eq!(descriptor["versions"]["appProtocol"], VERSION);
-    assert_eq!(descriptor["versions"]["platformApi"], VERSION);
+    assert_eq!(descriptor["versions"]["appProtocol"], "1.0.0");
+    assert_eq!(descriptor["versions"]["platformApi"], "1.0.0");
     assert_ne!(descriptor["appCredential"], descriptor["coreCredential"]);
     assert!(!descriptor["coreCredential"].as_str().unwrap().is_empty());
     assert_eq!(
@@ -2101,7 +2146,7 @@ async fn restricted_child_fixture() {
                             "/app/v1/health" => json!({"healthy": true}),
                             "/app/v1/ready" => {
                                 fs::write("ready", []).unwrap();
-                                json!({"ready": true, "protocolVersion": VERSION, "providers": []})
+                                json!({"ready": true, "protocolVersion": "1.0.0", "providers": []})
                             }
                             _ => panic!("Unexpected fixture RPC path"),
                         };
@@ -2113,4 +2158,135 @@ async fn restricted_child_fixture() {
             .unwrap();
     }
     std::future::pending::<()>().await;
+}
+
+#[test]
+fn the_platform_advertises_protocol_1_1_0_and_keeps_provider_registrations_at_1_0_0() {
+    assert_eq!(VERSION, "1.1.0");
+    assert_eq!(VERSION, rentnerproxy_app_contracts::PROTOCOL_VERSION);
+    assert_eq!(PROVIDER_VERSION, "1.0.0");
+}
+
+#[test]
+fn launch_ranges_admit_apps_that_require_the_advertised_protocol() {
+    for (range, supported) in [
+        (">=1.0.0 <2.0.0", true),
+        (">=1.1.0 <2.0.0", true),
+        (">=1.0.0 <1.1.0", true),
+        (">=1.1.1 <2.0.0", false),
+        (">=1.2.0 <2.0.0", false),
+        (">=2.0.0 <3.0.0", false),
+        (">=1.1.0 <1.1.0", false),
+        (">=1.0.0 <3.0.0", false),
+        (">=1.01.0 <2.0.0", false),
+        (">=1.0.0 <2.0", false),
+        (">1.0.0 <2.0.0", false),
+        ("1.0.0", false),
+    ] {
+        assert_eq!(supports_version(range), supported, "{range}");
+    }
+}
+
+#[test]
+fn launch_validation_admits_only_negotiated_versions_inside_the_manifest_ranges() {
+    for (version, range, admitted) in [
+        ("1.0.0", ">=1.0.0 <2.0.0", true),
+        ("1.1.0", ">=1.0.0 <2.0.0", true),
+        ("1.1.0", ">=1.1.0 <2.0.0", true),
+        ("1.0.0", ">=1.1.0 <2.0.0", false),
+        ("1.2.0", ">=1.0.0 <2.0.0", false),
+        ("2.0.0", ">=1.0.0 <3.0.0", false),
+        ("1.1.0", ">=1.0.0 <1.1.0", false),
+        ("1.1", ">=1.0.0 <2.0.0", false),
+        ("1.1.0", "not a range", false),
+    ] {
+        assert_eq!(
+            admitted_by(version, range),
+            admitted,
+            "{version} in {range}"
+        );
+    }
+    let mut config = launch(uid(), PathBuf::new(), PathBuf::new());
+    assert!(config.negotiated.app_protocol == "1.0.0");
+    config.negotiated.app_protocol = "1.1.0".into();
+    config.app_protocol = ">=1.1.0 <2.0.0".into();
+    assert!(admitted_by(
+        &config.negotiated.app_protocol,
+        &config.app_protocol
+    ));
+}
+
+#[test]
+fn the_bootstrap_carries_the_version_each_app_negotiated() {
+    let mut config = launch(uid(), PathBuf::new(), PathBuf::new());
+    let sent = |config: &LaunchConfig| serde_json::to_value(versions(config)).unwrap();
+    assert_eq!(
+        sent(&config),
+        json!({"appProtocol": "1.0.0", "platformApi": "1.0.0"})
+    );
+    config.negotiated = NegotiatedVersions {
+        app_protocol: "1.1.0".into(),
+        platform_api: "1.1.0".into(),
+        ui_bridge: Some("1.0.0".into()),
+    };
+    assert_eq!(
+        sent(&config),
+        json!({"appProtocol": "1.1.0", "platformApi": "1.1.0", "uiBridge": "1.0.0"})
+    );
+}
+
+#[tokio::test]
+async fn readiness_expects_exactly_the_negotiated_protocol() {
+    let report =
+        |version: &str| json!({"ready": true, "protocolVersion": version, "providers": []});
+    for (negotiated, reported, accepted) in [
+        ("1.0.0", "1.0.0", true),
+        ("1.1.0", "1.1.0", true),
+        // An app negotiated 1.0.0 must not claim more, nor an app of 1.1.0 less.
+        ("1.0.0", "1.1.0", false),
+        ("1.1.0", "1.0.0", false),
+        ("1.1.0", "1.2.0", false),
+        ("1.1.0", "2.0.0", false),
+    ] {
+        let outcome = exercise_readiness_in(
+            negotiated,
+            vec![report(reported)],
+            &[],
+            &[204],
+            Duration::ZERO,
+            Duration::from_millis(if accepted { 5_000 } else { 700 }),
+        )
+        .await;
+        assert_eq!(
+            outcome.result.is_some_and(|result| result.is_ok()),
+            accepted,
+            "negotiated {negotiated}, reported {reported}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn provider_registrations_stay_at_provider_version_1_0_0_on_a_1_1_0_platform() {
+    let mut registrations = registration("monitor", "monitoring");
+    registrations["version"] = json!(VERSION);
+    let outcome = readiness(json!([registrations]), &["monitoring"], &[204]).await;
+    let error = outcome
+        .result
+        .expect("an invalid registration must not be retried")
+        .expect_err("a registration at the protocol version is invalid");
+    assert_eq!(
+        error.to_string(),
+        "App advertised invalid provider registrations"
+    );
+    assert!(outcome.posted.is_empty());
+    let outcome = readiness(
+        json!([registration("monitor", "monitoring")]),
+        &["monitoring"],
+        &[204],
+    )
+    .await;
+    outcome
+        .result
+        .expect("a 1.0.0 registration is valid")
+        .unwrap();
 }
