@@ -1,9 +1,12 @@
+import type { LEGACY_HANDOFF_ABORT_REASONS } from '@/config/legacy-handoff.config.ts'
 import type { appProviderProfiles } from '@/server/AppRuntime/contract.ts'
 import type { AppRuntimeJsonValue } from '@/server/AppRuntime/Types/authority.types.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 
 /** Built-in feature domains that official apps may take over; they match the provider profiles. */
 export type LegacyFeatureDomain = (typeof appProviderProfiles)[number]
+
+export type LegacyFeatureRefusalReason = (typeof LEGACY_HANDOFF_ABORT_REASONS)[number]
 
 export interface LegacyFeatureInspection {
     /** Whether platform still holds state an app would have to take over. */
@@ -48,17 +51,30 @@ export type LegacyFeatureOwner =
       }
     | { readonly owner: 'app'; readonly installationId: string; readonly digest: string }
 
+/** An app that gave the domain back after it began a handoff, as administrators see it. */
+export interface LegacyFeatureRefusalEntry {
+    readonly appId: string
+    readonly reason: LegacyFeatureRefusalReason
+    /** UTC time the platform recorded the abort, as ISO 8601. */
+    readonly at: string
+    /** The app's own text; callers must show it as plain text only. */
+    readonly detail: string | null
+}
+
 export interface LegacyFeatureStatus {
     readonly domain: LegacyFeatureDomain
     readonly ownership: LegacyFeatureOwner
     /** Present while platform owns the domain and a source is registered for it. */
     readonly inspection?: LegacyFeatureInspection
+    /** Present when installed apps refused a handoff of the domain and did not commit it since. */
+    readonly refusals?: readonly LegacyFeatureRefusalEntry[]
 }
 
 export type PlatformOwnedResult<T> =
     { readonly owned: true; readonly value: T } | { readonly owned: false }
 
-type LegacyFeatureHandoffErrorCode = 'not_found' | 'conflict' | 'invalid_export' | 'corrupt'
+type LegacyFeatureHandoffErrorCode =
+    'not_found' | 'conflict' | 'committed' | 'invalid_export' | 'corrupt'
 
 export class LegacyFeatureHandoffError extends Error {
     constructor(readonly code: LegacyFeatureHandoffErrorCode) {

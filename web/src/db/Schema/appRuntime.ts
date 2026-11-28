@@ -68,6 +68,15 @@ export const appRuntimeGenerations = rentnerProxySchema.table(
             .$type<readonly AppRuntimeStoredIncidentCategory[]>()
             .notNull()
             .default(sql`'[]'::jsonb`),
+        // The versions this installation negotiated: the lower bounds of its manifest ranges.
+        // They decide what the platform reports and what it may add to closed shapes.
+        appProtocolVersion: varchar('app_protocol_version', { length: 24 })
+            .notNull()
+            .default('1.0.0'),
+        platformApiVersion: varchar('platform_api_version', { length: 24 })
+            .notNull()
+            .default('1.0.0'),
+        uiBridgeVersion: varchar('ui_bridge_version', { length: 24 }),
         providers: jsonb('providers').$type<readonly AppRuntimeStoredProvider[]>(),
         pendingGrants: jsonb('pending_grants').$type<readonly AppRuntimeStoredGrant[]>(),
     },

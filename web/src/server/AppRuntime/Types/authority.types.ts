@@ -45,6 +45,12 @@ export interface AppRuntimeRegistration {
     readonly permissionKeys?: readonly string[]
     readonly hasUi?: boolean
     readonly incidentCategories?: readonly AppIncidentCategory[]
+    /** The negotiated versions; absent means 1.0.0 for each, as before protocol 1.1.0. */
+    readonly versions?: {
+        readonly appProtocol: string
+        readonly platformApi: string
+        readonly uiBridge?: string | undefined
+    }
 }
 
 interface AppRuntimePrincipalBase {

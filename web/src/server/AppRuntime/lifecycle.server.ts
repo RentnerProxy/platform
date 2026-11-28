@@ -14,6 +14,7 @@ import {
     appRuntimePendingSecrets,
     appRuntimeRolePermissions,
     appRuntimeSecrets,
+    legacyFeatureHandoffRefusals,
     legacyFeatureHandoffRequests,
     roles,
     type AppRuntimeStoredGrant,
@@ -32,6 +33,7 @@ import { isAppRuntimeIdentity, lockAppRuntimeInstallation } from './authority.se
 import {
     appCapabilitySchema,
     appIncidentCategoriesSchema,
+    appNegotiatedVersions,
     appProviderProfilesSchema,
     appProviderRegistrationsSchema,
 } from './contract.ts'
@@ -98,6 +100,7 @@ export async function registerAppRuntimeGenerationInTransaction(
         providerProfiles = [],
         hasUi = false,
         incidentCategories = [],
+        versions,
     } = registration
     if (
         !isAppRuntimeIdentity(identity) ||
@@ -109,6 +112,7 @@ export async function registerAppRuntimeGenerationInTransaction(
         new Set(permissionKeys).size !== permissionKeys.length ||
         !appProviderProfilesSchema.safeParse(providerProfiles).success ||
         !appIncidentCategoriesSchema.safeParse(incidentCategories).success ||
+        (versions !== undefined && !appNegotiatedVersions.safeParse(versions).success) ||
         // An app declares categories exactly when it may raise incidents.
         incidentCategories.length > 0 !==
             capabilities.some(({ id }) => id === APP_INCIDENT_CAPABILITY)
@@ -130,6 +134,12 @@ export async function registerAppRuntimeGenerationInTransaction(
     const declaredCategories = incidentCategories
         .map(({ id, name, resource }) => ({ id, name, resource }))
         .toSorted((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    // Without negotiation the app speaks 1.0.0, and its bridge, if it has a UI, does too.
+    const declaredVersions = {
+        appProtocol: versions?.appProtocol ?? '1.0.0',
+        platformApi: versions?.platformApi ?? '1.0.0',
+        uiBridge: versions?.uiBridge ?? (hasUi ? '1.0.0' : null),
+    }
     const now = Date.now()
     if (previous && previous.generation >= generation) {
         if (
@@ -137,6 +147,9 @@ export async function registerAppRuntimeGenerationInTransaction(
             previous.state !== 'revoked' &&
             previous.leaseExpiresAt.getTime() > now &&
             previous.hasUi === hasUi &&
+            previous.appProtocolVersion === declaredVersions.appProtocol &&
+            previous.platformApiVersion === declaredVersions.platformApi &&
+            previous.uiBridgeVersion === declaredVersions.uiBridge &&
             JSON.stringify(previous.capabilities) === JSON.stringify(declaredCapabilities) &&
             JSON.stringify(previous.permissionKeys) === JSON.stringify(declaredPermissions) &&
             JSON.stringify(previous.providerProfiles) === JSON.stringify(declaredProviders) &&
@@ -168,6 +181,9 @@ export async function registerAppRuntimeGenerationInTransaction(
         permissionKeys: sql`${JSON.stringify(declaredPermissions)}::text::jsonb`,
         providerProfiles: sql`${JSON.stringify(declaredProviders)}::text::jsonb`,
         incidentCategories: sql`${JSON.stringify(declaredCategories)}::text::jsonb`,
+        appProtocolVersion: declaredVersions.appProtocol,
+        platformApiVersion: declaredVersions.platformApi,
+        uiBridgeVersion: declaredVersions.uiBridge,
         hasUi,
     })
 }
@@ -403,6 +419,9 @@ export async function checkAppRuntimeDependenciesInTransaction(
         await transaction
             .delete(legacyFeatureHandoffRequests)
             .where(eq(legacyFeatureHandoffRequests.installationId, installationId))
+        await transaction
+            .delete(legacyFeatureHandoffRefusals)
+            .where(eq(legacyFeatureHandoffRefusals.installationId, installationId))
         await bumpAuthorizationEpoch(transaction, installationId)
     }
 }

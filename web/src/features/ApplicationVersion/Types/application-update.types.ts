@@ -55,6 +55,16 @@ export interface UpgradePreviewApp {
     readonly target: UpgradeAppSupport
 }
 
+/** An installed app that gave a built-in feature back after it began taking it over. */
+export interface UpgradePreviewRefusal {
+    readonly appId: string
+    readonly reason: 'invalidExport' | 'unsupportedFormat' | 'importFailed' | 'other'
+    /** UTC time the platform recorded the refusal, as ISO 8601. */
+    readonly at: string
+    /** The app's own text, or `null`. It is untrusted: render it as plain text only. */
+    readonly detail: string | null
+}
+
 export interface UpgradePreviewFeature {
     readonly domain: BuiltInFeatureDomain
     readonly target: BuiltInFeatureTransitionStatus
@@ -66,6 +76,8 @@ export interface UpgradePreviewFeature {
     readonly references: number | null
     /** Installed apps offering the feature that the target can run; `null` if apps are unknown. */
     readonly providers: readonly string[] | null
+    /** Apps that refused the handoff and did not commit it since; absent when there are none. */
+    readonly refusals?: readonly UpgradePreviewRefusal[]
 }
 
 /** Combinations the target cannot run. Each one hides the copyable image reference. */

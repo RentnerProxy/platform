@@ -10,6 +10,7 @@ import {
 import {
     appRuntimeInstallations,
     legacyFeatureHandoffParts,
+    legacyFeatureHandoffRefusals,
     legacyFeatureHandoffs,
 } from '@/db/schema.ts'
 import { appProviderProfiles, isAppWireJson } from '@/server/AppRuntime/contract.ts'
@@ -26,6 +27,7 @@ import {
     type LegacyFeatureDomain,
     type LegacyFeatureHandoffSource,
     type LegacyFeatureOwner,
+    type LegacyFeatureRefusalReason,
     type LegacyFeatureStatus,
 } from './Types/legacy-handoff.types.ts'
 
@@ -232,6 +234,15 @@ export async function commitLegacyFeatureHandoffInTransaction(
         .set({ state: 'committed', committedAt: sql`now()` })
         .where(eq(legacyFeatureHandoffs.domain, domain))
         .returning()
+    // The app owns the domain now, so an earlier refusal no longer describes it.
+    await transaction
+        .delete(legacyFeatureHandoffRefusals)
+        .where(
+            and(
+                eq(legacyFeatureHandoffRefusals.installationId, installationId),
+                eq(legacyFeatureHandoffRefusals.domain, domain),
+            ),
+        )
     return toLegacyFeatureOwner(committed!)
 }
 
@@ -254,6 +265,68 @@ export async function abortLegacyFeatureHandoffInTransaction(
     await source?.restore?.(transaction)
 }
 
+/** What an app tells the platform when it refuses an export. */
+export interface LegacyFeatureHandoffRefusal {
+    readonly reason: LegacyFeatureRefusalReason
+    /** The app's own one-line text for administrators; never part of an audit event. */
+    readonly detail?: string | undefined
+}
+
+/**
+ * Let the installation that began a handoff give the domain back before it commits, and record why.
+ * Without a handoff of the domain there is nothing to undo, so it answers false and records
+ * nothing: a retry after a completed abort is no new refusal. A committed handoff cannot be undone,
+ * and another installation's handoff or an export with another digest is not the caller's to refuse.
+ */
+export async function refuseLegacyFeatureHandoffInTransaction(
+    transaction: AuthTransaction,
+    domain: LegacyFeatureDomain,
+    installationId: string,
+    digest: string,
+    refusal: LegacyFeatureHandoffRefusal,
+    source?: LegacyFeatureHandoffSource,
+): Promise<boolean> {
+    const row = await lockJournalRow(transaction, domain)
+    if (!row) return false
+    if (row.installationId !== installationId) throw new LegacyFeatureHandoffError('conflict')
+    if (row.state === 'committed') throw new LegacyFeatureHandoffError('committed')
+    if (row.digest !== digest) throw new LegacyFeatureHandoffError('conflict')
+    await abortLegacyFeatureHandoffInTransaction(transaction, domain, installationId, source)
+    const detail = refusal.detail ?? null
+    await transaction
+        .insert(legacyFeatureHandoffRefusals)
+        .values({ installationId, domain, reason: refusal.reason, detail })
+        .onConflictDoUpdate({
+            target: [
+                legacyFeatureHandoffRefusals.installationId,
+                legacyFeatureHandoffRefusals.domain,
+            ],
+            set: { reason: refusal.reason, detail, refusedAt: sql`now()` },
+        })
+    return true
+}
+
+/** The last refusal of the installation for the domain, or null when it never aborted. */
+export async function readLegacyFeatureRefusalInTransaction(
+    transaction: AuthTransaction,
+    domain: LegacyFeatureDomain,
+    installationId: string,
+): Promise<{ readonly reason: LegacyFeatureRefusalReason; readonly at: Date } | null> {
+    const [row] = await transaction
+        .select({
+            reason: legacyFeatureHandoffRefusals.reason,
+            at: legacyFeatureHandoffRefusals.refusedAt,
+        })
+        .from(legacyFeatureHandoffRefusals)
+        .where(
+            and(
+                eq(legacyFeatureHandoffRefusals.installationId, installationId),
+                eq(legacyFeatureHandoffRefusals.domain, domain),
+            ),
+        )
+    return row ?? null
+}
+
 /**
  * Report each domain's owner and, while platform owns it, what an app would take over. Shared
  * domain locks keep a handoff from committing between the owner read and the inspection.
@@ -265,13 +338,39 @@ export async function inspectLegacyFeaturesInTransaction(
     await shareLegacyFeatureDomains(transaction)
     const rows = await transaction.select().from(legacyFeatureHandoffs)
     const owners = new Map(rows.map((row) => [row.domain, toLegacyFeatureOwner(row)]))
+    const refusals = await transaction
+        .select({
+            domain: legacyFeatureHandoffRefusals.domain,
+            appId: appRuntimeInstallations.appId,
+            reason: legacyFeatureHandoffRefusals.reason,
+            detail: legacyFeatureHandoffRefusals.detail,
+            at: legacyFeatureHandoffRefusals.refusedAt,
+        })
+        .from(legacyFeatureHandoffRefusals)
+        .innerJoin(
+            appRuntimeInstallations,
+            eq(appRuntimeInstallations.id, legacyFeatureHandoffRefusals.installationId),
+        )
+        .orderBy(legacyFeatureHandoffRefusals.refusedAt)
     return Promise.all(
         appProviderProfiles.map(async (domain): Promise<LegacyFeatureStatus> => {
             const ownership: LegacyFeatureOwner = owners.get(domain) ?? { owner: 'platform' }
             const source = sources[domain]
-            return ownership.owner === 'platform' && source
-                ? { domain, ownership, inspection: await source.inspect(transaction) }
-                : { domain, ownership }
+            const refused = refusals
+                .filter((refusal) => refusal.domain === domain)
+                .map(({ appId, reason, detail, at }) => ({
+                    appId,
+                    reason,
+                    detail,
+                    at: at.toISOString(),
+                }))
+            const status: {
+                -readonly [Key in keyof LegacyFeatureStatus]: LegacyFeatureStatus[Key]
+            } = { domain, ownership }
+            if (ownership.owner === 'platform' && source)
+                status.inspection = await source.inspect(transaction)
+            if (refused.length > 0) status.refusals = refused
+            return status
         }),
     )
 }

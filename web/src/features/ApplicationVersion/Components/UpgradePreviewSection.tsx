@@ -18,7 +18,7 @@ export default function UpgradePreviewSection({
     preview,
     loading,
 }: UpgradePreviewSectionProps) {
-    const { t } = useTranslationStore()
+    const { t, locale } = useTranslationStore()
     const detailed = preview && 'features' in preview ? preview : null
     const summary =
         requirements.status !== 'verified'
@@ -28,6 +28,21 @@ export default function UpgradePreviewSection({
               : `updates.preview.status.${preview.status}`
     const featureName = (domain: UpgradePreviewFeature['domain']) =>
         t(`updates.preview.features.${domain}`)
+    const formatTime = (value: string) => {
+        const date = new Date(value)
+        return Number.isNaN(date.getTime())
+            ? value
+            : new Intl.DateTimeFormat(locale, {
+                  year: 'numeric',
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                  timeZone: 'UTC',
+                  timeZoneName: 'short',
+              }).format(date)
+    }
     const list = (values: readonly string[]) => values.join(', ') || t('updates.preview.none')
     const issueText = (issue: UpgradePreviewIssue) =>
         issue.kind === 'app-incompatible'
@@ -86,6 +101,21 @@ export default function UpgradePreviewSection({
                                         <span className="font-mono">{list(feature.apps)}</span>
                                     </span>
                                 ) : null}
+                                {feature.refusals?.map((refusal) => (
+                                    <span
+                                        key={`${refusal.appId}:${refusal.at}`}
+                                        className="wrap-anywhere text-amber-700 dark:text-amber-300"
+                                    >
+                                        {t('updates.preview.refused', {
+                                            app: refusal.appId,
+                                            reason: t(
+                                                `updates.preview.refusalReasons.${refusal.reason}`,
+                                            ),
+                                            time: formatTime(refusal.at),
+                                        })}
+                                        {refusal.detail === null ? null : ` ${refusal.detail}`}
+                                    </span>
+                                ))}
                                 {feature.providers && feature.providers.length > 0 ? (
                                     <span className="wrap-anywhere">
                                         {t('updates.preview.providedBy')}:{' '}

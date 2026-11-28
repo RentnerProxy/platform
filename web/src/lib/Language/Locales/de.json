@@ -101,6 +101,13 @@
                 "handoff": "Übergabe läuft",
                 "app": "An eine App übergeben"
             },
+            "refused": "{{app}} hat die Übergabe abgelehnt ({{reason}}), {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "der Export war ungültig",
+                "unsupportedFormat": "das Exportformat wird nicht unterstützt",
+                "importFailed": "die App konnte den Export nicht speichern",
+                "other": "anderer Grund"
+            },
             "configured": {
                 "yes": "konfiguriert",
                 "no": "nicht konfiguriert",
@@ -2878,7 +2885,8 @@
                     "activated": "Aktiviert",
                     "renewed": "Erneuert",
                     "retry_scheduled": "Wiederholung geplant",
-                    "failed": "Fehlgeschlagen"
+                    "failed": "Fehlgeschlagen",
+                    "abort": "Abbrechen"
                 },
                 "resources": {
                     "session": "Sitzung",
@@ -2905,7 +2913,8 @@
                     "npm-import": "NPM-Import",
                     "config-import": "Konfigurationsimport",
                     "config-export": "Konfigurationsexport",
-                    "app-grants": "App-Berechtigungen"
+                    "app-grants": "App-Berechtigungen",
+                    "app-legacy-handoff": "App-Übernahme"
                 }
             },
             "metadata": {
@@ -2925,7 +2934,9 @@
                 "occurredAt": "Aufgetreten am",
                 "certificateErrorCode": "Zertifikat-Fehlercode",
                 "appId": "App-ID",
-                "installationId": "App-Installation"
+                "installationId": "App-Installation",
+                "handoffDomain": "Übergebene Funktion",
+                "handoffReason": "Ablehnungsgrund"
             },
             "details": {
                 "noMetadata": "Keine weiteren sicheren Metadaten."

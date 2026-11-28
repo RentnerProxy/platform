@@ -105,6 +105,8 @@ const metadataKeys: readonly (keyof AuditMetadata)[] = [
     'certificateErrorCode',
     'appId',
     'installationId',
+    'handoffDomain',
+    'handoffReason',
 ]
 
 export function formatAuditMetadataValue(entry: AuditMetadataEntry, t: Translate): string {

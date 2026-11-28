@@ -4,7 +4,10 @@ import { createHash } from 'node:crypto'
 import { and, desc, eq, lt, lte } from 'drizzle-orm'
 import type { z } from 'zod'
 
-import { LEGACY_HANDOFF_LIMITS } from '@/config/legacy-handoff.config.ts'
+import {
+    LEGACY_HANDOFF_AVAILABILITY_VERSION,
+    LEGACY_HANDOFF_LIMITS,
+} from '@/config/legacy-handoff.config.ts'
 import {
     appRuntimeGenerations,
     legacyFeatureHandoffRequests,
@@ -16,6 +19,7 @@ import {
     resolveAppRuntimePrincipalInTransaction,
 } from '@/server/AppRuntime/authority.server.ts'
 import {
+    appLegacyHandoffAbort,
     appLegacyHandoffCommit,
     appLegacyHandoffPartRequest,
     appProviderProfileSchema,
@@ -27,12 +31,15 @@ import {
     type AppRuntimeCredentials,
 } from '@/server/AppRuntime/Types/authority.types.ts'
 import type { LegacyHandoffOperation } from '@/server/AppRuntime/Types/gateway.types.ts'
+import { appendAuditEventInTransactionService } from '@/server/Audit/audit.service.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import {
     abortLegacyFeatureHandoffInTransaction,
     beginLegacyFeatureHandoffInTransaction,
     commitLegacyFeatureHandoffInTransaction,
     readLegacyFeatureHandoffPartInTransaction,
+    readLegacyFeatureRefusalInTransaction,
+    refuseLegacyFeatureHandoffInTransaction,
 } from './journal.server.ts'
 import { readLegacyFeatureOwnerInTransaction } from './ownership.server.ts'
 import { legacyFeatureHandoffSources } from './sources.server.ts'
@@ -53,6 +60,11 @@ const idempotencyConflict = new AppRuntimeProblem(
     409,
     'idempotencyConflict',
     'Idempotency key was reused.',
+)
+const handoffCommitted = new AppRuntimeProblem(
+    409,
+    'handoffCommitted',
+    'The legacy handoff is already committed.',
 )
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -88,11 +100,39 @@ export function parseLegacyHandoffRequest(
                 digest: parse(appLegacyHandoffCommit, body).digest,
                 key: requiredKey(idempotencyKey),
             }
+        case 'abortLegacyHandoff': {
+            const { digest, reason, detail } = parse(appLegacyHandoffAbort, body)
+            return {
+                operation,
+                domain,
+                digest,
+                reason,
+                ...(detail !== undefined && { detail }),
+                key: requiredKey(idempotencyKey),
+            }
+        }
     }
+}
+
+/** Whether `negotiated`, a `major.minor.patch` version, is at least `required`. */
+function atLeastVersion(negotiated: string, required: string): boolean {
+    const left = negotiated.split('.').map(Number)
+    const right = required.split('.').map(Number)
+    for (const [index, wanted] of right.entries()) {
+        const actual = left[index] ?? 0
+        if (actual !== wanted) return actual > wanted
+    }
+    return true
 }
 
 interface DomainAuthority {
     readonly installationId: string
+    readonly appId: string
+    /**
+     * Whether the installation negotiated a platform API that has `offered` and `refused`. Older
+     * SDKs reject unknown members of the closed status shape, so they never get them.
+     */
+    readonly reportsAvailability: boolean
     /** Idempotency keys are scoped like app messages: per service or delegated user. */
     readonly actor: string
     /** The earliest of the lease, delegation and session deadlines. */
@@ -111,7 +151,10 @@ async function authorizeDomain(
     const principal = await resolveAppRuntimePrincipalInTransaction(transaction, credentials)
     const { installationId, generation } = principal.identity
     const [current] = await transaction
-        .select({ providerProfiles: appRuntimeGenerations.providerProfiles })
+        .select({
+            providerProfiles: appRuntimeGenerations.providerProfiles,
+            platformApiVersion: appRuntimeGenerations.platformApiVersion,
+        })
         .from(appRuntimeGenerations)
         .where(
             and(
@@ -129,20 +172,25 @@ async function authorizeDomain(
         throw new AppRuntimeAuthorityError('forbidden')
     return {
         installationId,
+        appId: principal.identity.appId,
+        reportsAvailability: atLeastVersion(
+            current.platformApiVersion,
+            LEGACY_HANDOFF_AVAILABILITY_VERSION,
+        ),
         actor: principal.user?.id ?? 'service',
         expiresAt: principal.expiresAt,
     }
 }
 
 /**
- * Bind an accepted begin or commit key to its input before the journal changes. Reuse with other
+ * Bind an accepted begin, commit or abort key to its input before the journal changes. Reuse with other
  * input is a conflict; a retry with the same input continues to the journal, which returns the
  * recorded export or ownership. A failed request rolls the binding back with the transaction.
  */
 async function bindRequestKey(
     transaction: AuthTransaction,
     { installationId, actor }: DomainAuthority,
-    operation: 'begin' | 'commit',
+    operation: 'begin' | 'commit' | 'abort',
     key: string,
     input: readonly string[],
 ): Promise<void> {
@@ -211,6 +259,7 @@ async function journal<T>(run: () => Promise<T>): Promise<T> {
         return await run()
     } catch (error) {
         if (!(error instanceof LegacyFeatureHandoffError)) throw error
+        if (error.code === 'committed') throw handoffCommitted
         if (error.code === 'not_found' || error.code === 'conflict')
             throw new AppRuntimeAuthorityError(error.code)
         // A corrupt part or an invalid export needs an abort and a fresh export by platform.
@@ -249,7 +298,20 @@ export async function executeLegacyHandoffInTransaction(
             request.domain,
             request.digest,
         ])
-    const result = await runRequest(transaction, authority.installationId, request, sources)
+    if (request.operation === 'abortLegacyHandoff')
+        await bindRequestKey(transaction, authority, 'abort', request.key, [
+            request.domain,
+            request.digest,
+            request.reason,
+            request.detail ?? '',
+        ])
+    const result = await withAvailability(
+        transaction,
+        authority,
+        request.domain,
+        sources,
+        await runRequest(transaction, authority, request, sources),
+    )
     // The journal work can wait on locks. Never answer, or keep its writes, once the caller's
     // authority has expired; the throw rolls the transaction back.
     if (authority.expiresAt.getTime() <= Date.now())
@@ -257,9 +319,30 @@ export async function executeLegacyHandoffInTransaction(
     return result
 }
 
+/**
+ * Add `offered` and `refused` to a status for an app that requires platform API 1.1.0. Both come
+ * from the journal state the request ended with, so a begin that just exported reports it too.
+ */
+async function withAvailability(
+    transaction: AuthTransaction,
+    { installationId, reportsAvailability }: DomainAuthority,
+    domain: LegacyFeatureDomain,
+    sources: LegacyFeatureHandoffSources,
+    result: LegacyHandoffStatus | LegacyHandoffPart,
+): Promise<LegacyHandoffStatus | LegacyHandoffPart> {
+    if (!reportsAvailability || !('state' in result)) return result
+    const refusal = await readLegacyFeatureRefusalInTransaction(transaction, domain, installationId)
+    return {
+        ...result,
+        // Recorded handoffs answer begin; without one, only a registered source can export.
+        offered: result.state !== 'platform' || sources[domain] !== undefined,
+        refused: refusal && { reason: refusal.reason, at: refusal.at.toISOString() },
+    }
+}
+
 async function runRequest(
     transaction: AuthTransaction,
-    installationId: string,
+    { installationId, appId }: DomainAuthority,
     request: LegacyHandoffRequest,
     sources: LegacyFeatureHandoffSources,
 ): Promise<LegacyHandoffStatus | LegacyHandoffPart> {
@@ -334,6 +417,37 @@ async function runRequest(
             // Without its source an export cannot retire platform state; only an abort releases it.
             if (status.state === 'exported') throw unavailable
             return status
+        }
+        case 'abortLegacyHandoff': {
+            const { digest, reason, detail } = request
+            const aborted = await journal(() =>
+                refuseLegacyFeatureHandoffInTransaction(
+                    transaction,
+                    domain,
+                    installationId,
+                    digest,
+                    { reason, detail },
+                    source,
+                ),
+            )
+            // The audit event names the refusal's category only. The app's detail and everything
+            // the export held stay out of it, because administrators read the audit log.
+            if (aborted)
+                await appendAuditEventInTransactionService(transaction, {
+                    actorUserId: null,
+                    actorKind: 'system',
+                    action: 'abort',
+                    resource: 'app-legacy-handoff',
+                    targetId: null,
+                    result: 'success',
+                    metadata: {
+                        appId,
+                        installationId,
+                        handoffDomain: domain,
+                        handoffReason: reason,
+                    },
+                })
+            return { domain, state: 'platform' }
         }
     }
 }

@@ -448,3 +448,44 @@ for (const latest of ['success', 'error'] as const) {
         }
     })
 }
+
+test('shows which app refused a handoff, why and when, and renders its detail as plain text', async () => {
+    const latest = { ...result.latest!, appRequirements: verifiedRequirements }
+    const detail = '<img src=x onerror=alert(1)> wrong header'
+    const dialog = await render({ ...result, latest }, true, {
+        loading: false,
+        preview: {
+            status: 'blocked',
+            features: [
+                {
+                    ...feature,
+                    refusals: [
+                        {
+                            appId: 'rentnerproxy.monitoring',
+                            reason: 'unsupportedFormat',
+                            at: '2026-11-28T18:30:00.000Z',
+                            detail,
+                        },
+                    ],
+                },
+                { ...feature, domain: 'dns' },
+            ],
+            apps: [],
+            issues: [{ kind: 'feature-handoff-pending', domain: 'monitoring' }],
+        },
+    })
+    const section = dialog.querySelector(`[aria-label="${catalogs.en.updates.preview.title}"]`)!
+    const items = [...section.querySelectorAll('li')].filter((item) =>
+        item.textContent?.includes(catalogs.en.updates.preview.references),
+    )
+    expect(items).toHaveLength(2)
+    const text = items[0]!.textContent!
+    expect(text).toContain('rentnerproxy.monitoring refused the handoff')
+    expect(text).toContain(catalogs.en.updates.preview.refusalReasons.unsupportedFormat)
+    expect(text).toContain('2026')
+    expect(text).toContain('18:30:00')
+    // The app's text is data: it appears verbatim and creates no element.
+    expect(text).toContain(detail)
+    expect(items[0]!.querySelector('img')).toBeNull()
+    expect(items[1]!.textContent).not.toContain('refused the handoff')
+})

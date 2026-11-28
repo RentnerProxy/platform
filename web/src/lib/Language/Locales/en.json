@@ -101,6 +101,13 @@
                 "handoff": "Handoff in progress",
                 "app": "Handed off to an app"
             },
+            "refused": "{{app}} refused the handoff ({{reason}}) on {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "the export was invalid",
+                "unsupportedFormat": "the export format is not supported",
+                "importFailed": "the app could not store the export",
+                "other": "another reason"
+            },
             "configured": {
                 "yes": "configured",
                 "no": "not configured",
@@ -2878,7 +2885,8 @@
                     "activated": "Activated",
                     "renewed": "Renewed",
                     "retry_scheduled": "Retry scheduled",
-                    "failed": "Failed"
+                    "failed": "Failed",
+                    "abort": "Abort"
                 },
                 "resources": {
                     "session": "Session",
@@ -2905,7 +2913,8 @@
                     "npm-import": "NPM import",
                     "config-import": "Configuration import",
                     "config-export": "Configuration export",
-                    "app-grants": "App grants"
+                    "app-grants": "App grants",
+                    "app-legacy-handoff": "App handoff"
                 }
             },
             "metadata": {
@@ -2925,7 +2934,9 @@
                 "occurredAt": "Occurred at",
                 "certificateErrorCode": "Certificate error code",
                 "appId": "App ID",
-                "installationId": "App installation"
+                "installationId": "App installation",
+                "handoffDomain": "Handoff feature",
+                "handoffReason": "Refusal reason"
             },
             "details": {
                 "noMetadata": "No additional safe metadata."

@@ -101,6 +101,13 @@
                 "handoff": "Overdracht bezig",
                 "app": "Overgedragen aan een app"
             },
+            "refused": "{{app}} weigerde de overdracht ({{reason}}) op {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "de export was ongeldig",
+                "unsupportedFormat": "het exportformaat wordt niet ondersteund",
+                "importFailed": "de app kon de export niet opslaan",
+                "other": "andere reden"
+            },
             "configured": {
                 "yes": "geconfigureerd",
                 "no": "niet geconfigureerd",
@@ -2859,7 +2866,8 @@
                     "activated": "Geactiveerd",
                     "renewed": "Vernieuwd",
                     "retry_scheduled": "Nieuwe poging gepland",
-                    "failed": "Mislukt"
+                    "failed": "Mislukt",
+                    "abort": "Afbreken"
                 },
                 "resources": {
                     "session": "Sessie",
@@ -2886,7 +2894,8 @@
                     "npm-import": "NPM-import",
                     "config-import": "Configuratie importeren",
                     "config-export": "Configuratie exporteren",
-                    "app-grants": "App-machtigingen"
+                    "app-grants": "App-machtigingen",
+                    "app-legacy-handoff": "Overdracht aan app"
                 }
             },
             "metadata": {
@@ -2906,7 +2915,9 @@
                 "occurredAt": "Tijdstip",
                 "certificateErrorCode": "Certificaatfoutcode",
                 "appId": "App-ID",
-                "installationId": "App-installatie"
+                "installationId": "App-installatie",
+                "handoffDomain": "Overgedragen functie",
+                "handoffReason": "Reden van weigering"
             },
             "details": {
                 "noMetadata": "Geen aanvullende veilige metagegevens."

@@ -34,6 +34,7 @@ export const auditAction = rentnerProxySchema.enum('audit_action', [
     'renewed',
     'retry_scheduled',
     'failed',
+    'abort',
 ])
 export const auditResource = rentnerProxySchema.enum('audit_resource', [
     'session',
@@ -61,6 +62,7 @@ export const auditResource = rentnerProxySchema.enum('audit_resource', [
     'config-import',
     'config-export',
     'app-grants',
+    'app-legacy-handoff',
 ])
 export const auditResult = rentnerProxySchema.enum('audit_result', ['success', 'failure', 'denied'])
 

@@ -59,7 +59,6 @@ export {
 } from './authority-policy.server.ts'
 
 const appRuntimeProfile = 'rentnerproxy-linux-v1'
-const appRuntimeVersion = '1.0.0'
 const delegationLifetimeMs = 15 * 60 * 1000
 
 export function isAppRuntimeIdentity(identity: AppRuntimeIdentity): boolean {
@@ -242,10 +241,14 @@ export async function readAppRuntimeContextInTransaction(
         installationId: identity.installationId,
         generation: identity.generation,
         runtimeProfile: appRuntimeProfile,
+        // Each installation sees the versions it negotiated at registration: the lower bounds of
+        // its manifest ranges, never more than an older SDK of the app can parse.
         versions: {
-            appProtocol: appRuntimeVersion,
-            platformApi: appRuntimeVersion,
-            ...(generation.hasUi ? { uiBridge: appRuntimeVersion } : {}),
+            appProtocol: generation.appProtocolVersion,
+            platformApi: generation.platformApiVersion,
+            ...(generation.hasUi && generation.uiBridgeVersion !== null
+                ? { uiBridge: generation.uiBridgeVersion }
+                : {}),
         },
         capabilities: [...capabilities.values()],
     }

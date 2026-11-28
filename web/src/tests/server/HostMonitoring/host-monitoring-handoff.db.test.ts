@@ -12,6 +12,7 @@ import {
 } from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
+    auditEvents,
     hostCheckPolicies,
     legacyFeatureHandoffParts,
     legacyFeatureHandoffs,
@@ -117,7 +118,7 @@ const grant = (capability: { id: string; scope: string }, resourceId: string) =>
 const route = (suffix = '') => '/platform/v1/legacy-handoffs/monitoring' + suffix
 
 /** Register and activate the monitoring app like the broker does, through the public gateway. */
-async function install() {
+async function install(negotiated?: string) {
     const identity = { appId, installationId: randomUUID(), generation: 1, uid: nextUid++ }
     installed.push(identity)
     const gateway = createAppRuntimeGateway(
@@ -160,6 +161,9 @@ async function install() {
                 capabilities: [incidentGrant, readHosts],
                 providerProfiles: ['monitoring'],
                 incidentCategories: categories,
+                ...(negotiated !== undefined && {
+                    versions: { appProtocol: negotiated, platformApi: negotiated },
+                }),
             })
         ).status,
     ).toBe(204)
@@ -193,6 +197,13 @@ async function install() {
         part: (digest: string, sequence: number) => send(route('/parts'), { digest, sequence }),
         commit: (digest: string, key = 'commit-1') =>
             send(route('/commit'), { digest }, { 'Idempotency-Key': key }),
+        status: () => send(route()),
+        abort: (digest: string, body: object = {}, key = 'abort-1') =>
+            send(
+                route('/abort'),
+                { digest, reason: 'invalidExport', ...body },
+                { 'Idempotency-Key': key },
+            ),
         incident: (key: string, body: unknown, idempotencyKey: string) =>
             send('/platform/v1/incidents/' + key, body, { 'Idempotency-Key': idempotencyKey }),
     }
@@ -539,6 +550,13 @@ describe('monitoring legacy handoff', () => {
         const { db } = await import('@/db/index.ts')
         const ids = installed.splice(0)
         await db.transaction(async (transaction) => {
+            if (ids.length > 0)
+                await transaction.delete(auditEvents).where(
+                    inArray(
+                        sql`${auditEvents.metadata}->>'installationId'`,
+                        ids.map(({ installationId }) => installationId),
+                    ),
+                )
             await transaction
                 .delete(legacyFeatureHandoffParts)
                 .where(eq(legacyFeatureHandoffParts.domain, 'monitoring'))
@@ -558,6 +576,145 @@ describe('monitoring legacy handoff', () => {
         if (encryptionKey === undefined) delete process.env.APP_ENCRYPTION_KEY
         else process.env.APP_ENCRYPTION_KEY = encryptionKey
     })
+
+    integrationTest(
+        'an app abort lifts the writer fence, applies skipped resets and keeps the policies',
+        async () => {
+            const { db } = await import('@/db/index.ts')
+            const [renamed, untouched] = await seedHosts(2, { failureThreshold: 1 })
+            await recordOutages()
+            const app = await install('1.1.0')
+            const first = exported(await app.begin())
+            expect(await claimAll()).toEqual([])
+            // The fence keeps this host change from resetting monitoring during the handoff.
+            await db.execute(
+                sql`delete from rentnerproxy.host_domains where proxy_host_id = ${renamed!.id}`,
+            )
+            await getAuthDatabase().transaction((transaction) =>
+                invalidateHostMonitoringForHostsInTransaction(transaction, [renamed!.id]),
+            )
+            const state = async (hostId: string) => {
+                const [row] = await db.execute<{ state: string; reason: string | null }>(sql`
+                    select p.state,
+                        (select string_agg(coalesce(i.closed_reason, 'open'), ',')
+                         from rentnerproxy.host_check_incidents i where i.policy_id = p.id) as reason
+                    from ${hostCheckPolicies} p where p.proxy_host_id = ${hostId}`)
+                return row
+            }
+            expect(await state(renamed!.id)).toEqual({ state: 'unhealthy', reason: 'open' })
+
+            const refused = await app.abort(first.digest, {
+                reason: 'unsupportedFormat',
+                detail: 'The manifest version is unknown to this app',
+            })
+            expect(refused).toMatchObject({
+                status: 200,
+                body: {
+                    domain: 'monitoring',
+                    state: 'platform',
+                    offered: true,
+                    refused: { reason: 'unsupportedFormat' },
+                },
+            })
+            // The restore ran inside the abort: the skipped reset is applied, the rest is retained.
+            expect(await state(renamed!.id)).toEqual({ state: 'unknown', reason: 'policy_changed' })
+            expect(await state(untouched!.id)).toEqual({ state: 'unhealthy', reason: 'open' })
+            const [journal] = await db
+                .select({ domain: legacyFeatureHandoffs.domain })
+                .from(legacyFeatureHandoffs)
+                .where(eq(legacyFeatureHandoffs.domain, 'monitoring'))
+            expect(journal).toBeUndefined()
+            const [counted] = await db.execute<{ count: number }>(sql`
+                select count(*)::integer as count from ${hostCheckPolicies} p
+                join ${proxyHosts} h on h.id = p.proxy_host_id where h.forward_host = ${marker}`)
+            expect(counted?.count).toBe(2)
+
+            // The fence is lifted: built-in monitoring claims and records again.
+            await db.execute(sql`
+                update ${hostCheckPolicies} set next_check_at = statement_timestamp() - interval '1 minute'
+                where proxy_host_id = ${untouched!.id}`)
+            const claims = await claimAll()
+            expect(claims.length).toBeGreaterThan(0)
+            expect(
+                await completeHostMonitoringClaim(
+                    claims[0]!,
+                    unhealthy,
+                    async () => true,
+                    fixtureContext,
+                ),
+            ).toBe(true)
+            const actorId = await createUser()
+            const service = createHostMonitoringService({
+                database: getAuthDatabase,
+                requireActor: async () => ({ id: actorId }),
+                rateLimit: async () => undefined,
+            })
+            const [policy] = await db
+                .select()
+                .from(hostCheckPolicies)
+                .where(eq(hostCheckPolicies.proxyHostId, untouched!.id))
+            await expect(
+                service.savePolicy({
+                    proxyHostId: untouched!.id,
+                    expectedVersion: policy!.version,
+                    settings: {
+                        domain: untouched!.domain,
+                        enabled: true,
+                        intervalSeconds: 60,
+                        timeoutMs: 3_000,
+                        expectedStatus: 200,
+                        failureThreshold: 1,
+                        recoveryThreshold: 2,
+                        retentionDays: 7,
+                        sampleLimit: 1_440,
+                        incidentLimit: 100,
+                    },
+                }),
+            ).resolves.toBeDefined()
+            // The app may begin again and gets a fresh export of the retained state.
+            expect(exported(await app.begin('begin-2')).partCount).toBeGreaterThan(0)
+        },
+        30_000,
+    )
+
+    integrationTest(
+        'a fresh platform without monitoring policies exports an empty state the app can commit',
+        async () => {
+            const { db } = await import('@/db/index.ts')
+            const [counted] = await db.execute<{ count: number }>(
+                sql`select count(*)::integer as count from ${hostCheckPolicies}`,
+            )
+            expect(counted?.count).toBe(0)
+            const app = await install('1.1.0')
+            expect((await app.status()).body).toEqual({
+                domain: 'monitoring',
+                state: 'platform',
+                offered: true,
+                refused: null,
+            })
+            const empty = exported(await app.begin())
+            // A manifest and an end part, without any row part in between.
+            expect(empty.partCount).toBe(2)
+            const { rows, end } = decode(await readParts(app, empty))
+            expect(rows).toEqual({ policies: [], observations: [], incidents: [] })
+            expect(end.counts).toEqual({ policies: 0, observations: 0, incidents: 0 })
+            const committed = await app.commit(empty.digest)
+            expect(committed).toEqual({
+                status: 200,
+                body: {
+                    domain: 'monitoring',
+                    state: 'committed',
+                    digest: empty.digest,
+                    offered: true,
+                    refused: null,
+                },
+            })
+            // Platform workers stay out for good, and the committed state is repeatable.
+            expect(await claimAll()).toEqual([])
+            expect(await app.commit(empty.digest, 'commit-2')).toEqual(committed)
+        },
+        30_000,
+    )
 
     integrationTest(
         'one App API begin exports the maximum history completely, deterministically and resumably',

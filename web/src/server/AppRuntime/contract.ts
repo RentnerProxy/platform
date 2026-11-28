@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { LEGACY_HANDOFF_LIMITS } from '@/config/legacy-handoff.config.ts'
+import {
+    LEGACY_HANDOFF_ABORT_REASONS,
+    LEGACY_HANDOFF_LIMITS,
+} from '@/config/legacy-handoff.config.ts'
 import { appProviderProfileSchema, appRecordId } from '@/lib/AppUi/identifiers.ts'
 
 export {
@@ -194,6 +197,24 @@ export const appLegacyHandoffPartRequest = z.strictObject({
         .max(LEGACY_HANDOFF_LIMITS.maximumParts - 1),
 })
 export const appLegacyHandoffCommit = z.strictObject({ digest: appLegacyHandoffDigest })
+// A protocol version number as the manifest contract writes it.
+const appProtocolVersion = z
+    .string()
+    .regex(/^(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})$/u)
+/** The versions an installation negotiated, which the core derives from the manifest ranges. */
+export const appNegotiatedVersions = z.strictObject({
+    appProtocol: appProtocolVersion,
+    platformApi: appProtocolVersion,
+    uiBridge: appProtocolVersion.optional(),
+})
+export const appLegacyHandoffAbort = z.strictObject({
+    digest: appLegacyHandoffDigest,
+    reason: z.enum(LEGACY_HANDOFF_ABORT_REASONS),
+    detail: z
+        .string()
+        .regex(/^[^\p{Cc}\p{Cs}]{1,500}$/u)
+        .optional(),
+})
 export const appAuditEvent = z.strictObject({
     action: appRecordId,
     outcome: z.enum(['succeeded', 'rejected', 'failed']),

@@ -103,6 +103,13 @@
                 "handoff": "Transfert en cours",
                 "app": "Transférée à une app"
             },
+            "refused": "{{app}} a refusé le transfert ({{reason}}) le {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "l'export était invalide",
+                "unsupportedFormat": "le format d'export n'est pas pris en charge",
+                "importFailed": "l'application n'a pas pu enregistrer l'export",
+                "other": "autre motif"
+            },
             "configured": {
                 "yes": "configurée",
                 "no": "non configurée",
@@ -2880,7 +2887,8 @@
                     "activated": "Activé",
                     "renewed": "Renouvelé",
                     "retry_scheduled": "Nouvel essai planifié",
-                    "failed": "Échec"
+                    "failed": "Échec",
+                    "abort": "Abandonner"
                 },
                 "resources": {
                     "session": "Session",
@@ -2907,7 +2915,8 @@
                     "npm-import": "Import NPM",
                     "config-import": "Import de configuration",
                     "config-export": "Export de configuration",
-                    "app-grants": "Autorisations d’applications"
+                    "app-grants": "Autorisations d’applications",
+                    "app-legacy-handoff": "Transfert vers une application"
                 }
             },
             "metadata": {
@@ -2927,7 +2936,9 @@
                 "occurredAt": "Survenu le",
                 "certificateErrorCode": "Code d’erreur du certificat",
                 "appId": "ID de l’application",
-                "installationId": "Installation de l’application"
+                "installationId": "Installation de l’application",
+                "handoffDomain": "Fonctionnalité transférée",
+                "handoffReason": "Motif du refus"
             },
             "details": {
                 "noMetadata": "Aucune autre métadonnée sûre."

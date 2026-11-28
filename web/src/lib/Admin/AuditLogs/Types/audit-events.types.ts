@@ -11,6 +11,8 @@ import type {
     AUDIT_FAILURE_CODES,
     AUDIT_CHANGED_FIELDS,
 } from '@/config/audit.config.ts'
+import type { LEGACY_HANDOFF_ABORT_REASONS } from '@/config/legacy-handoff.config.ts'
+import type { appProviderProfiles } from '@/lib/AppUi/identifiers.ts'
 
 type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number]
 
@@ -49,6 +51,8 @@ export interface AuditMetadata {
     readonly certificateErrorCode?: CertificateErrorCode
     readonly appId?: string
     readonly installationId?: string
+    readonly handoffDomain?: (typeof appProviderProfiles)[number]
+    readonly handoffReason?: (typeof LEGACY_HANDOFF_ABORT_REASONS)[number]
 }
 
 export interface AuditEventInput {

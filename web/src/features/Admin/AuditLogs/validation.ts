@@ -3,7 +3,8 @@ import {
     CERTIFICATE_ERROR_CODES,
     CERTIFICATE_OPERATION_STAGES,
 } from '@/config/certificates.config.ts'
-import { appIdSchema, appRecordId } from '@/lib/AppUi/identifiers.ts'
+import { LEGACY_HANDOFF_ABORT_REASONS } from '@/config/legacy-handoff.config.ts'
+import { appIdSchema, appProviderProfiles, appRecordId } from '@/lib/AppUi/identifiers.ts'
 
 import {
     AUDIT_ACTIONS,
@@ -60,6 +61,8 @@ export const auditMetadataSchema = z.strictObject({
     certificateErrorCode: z.enum(CERTIFICATE_ERROR_CODES).optional(),
     appId: appIdSchema.optional(),
     installationId: appRecordId.optional(),
+    handoffDomain: z.enum(appProviderProfiles).optional(),
+    handoffReason: z.enum(LEGACY_HANDOFF_ABORT_REASONS).optional(),
 })
 
 export const auditEventInputSchema = z
