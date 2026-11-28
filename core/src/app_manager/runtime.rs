@@ -303,6 +303,8 @@ impl Running {
         let m = &package.manifest;
         let data = Path::new(USERS).join(slot.uid.to_string()).join("data");
         let requirements = &m["requires"];
+        let negotiated = crate::app_install::negotiate_manifest_versions(m)?;
+        let negotiated = json!({"appProtocol":negotiated.app_protocol,"platformApi":negotiated.platform_api,"uiBridge":negotiated.ui_bridge});
         let mut frame = serde_json::to_vec(&json!({
             "appId":slot.app_id,"installationId":id,"generation":slot.generation,"uid":slot.uid,"gid":slot.uid,
             "executable":package.directory.join("bin/app"), "dataDirectory":data,
@@ -311,7 +313,8 @@ impl Running {
             "platformApi":requirements["platformApi"],"uiBridge":requirements.get("uiBridge"),
             "startupTimeoutMs":m["resources"]["startupTimeoutMs"].as_f64().map(|v|v as u64),
             "processLimit":m["resources"]["processLimit"].as_f64().map(|v|v as u64),
-            "providers":m.get("providers").cloned().unwrap_or_else(|| json!([]))
+            "providers":m.get("providers").cloned().unwrap_or_else(|| json!([])),
+            "negotiated":negotiated
         }))?;
         frame.push(b'\n');
         let mut command = Command::new(std::env::current_exe()?);

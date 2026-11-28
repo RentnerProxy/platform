@@ -34,7 +34,7 @@ use tokio::{
 };
 
 use super::{
-    Bootstrap, LaunchConfig, PROVIDER_PROFILES, VERSION, filesystem::connect_peer, lease,
+    Bootstrap, LaunchConfig, PROVIDER_PROFILES, PROVIDER_VERSION, filesystem::connect_peer, lease,
     record_id, wire_json,
 };
 
@@ -512,7 +512,7 @@ struct Operation {
     events: bool,
 }
 
-static APP_OPERATIONS: LazyLock<[HttpDescriptor; 18]> = LazyLock::new(|| {
+static APP_OPERATIONS: LazyLock<[HttpDescriptor; 19]> = LazyLock::new(|| {
     [
         HttpOperation::GetPlatformContext,
         HttpOperation::SubscribeToEvents,
@@ -532,6 +532,7 @@ static APP_OPERATIONS: LazyLock<[HttpDescriptor; 18]> = LazyLock::new(|| {
         HttpOperation::BeginLegacyHandoff,
         HttpOperation::ReadLegacyHandoffPart,
         HttpOperation::CommitLegacyHandoff,
+        HttpOperation::AbortLegacyHandoff,
     ]
     .map(HttpOperation::descriptor)
 });
@@ -812,7 +813,8 @@ async fn check_app_ready(
 ) -> Result<Vec<ProviderRegistration>, Failure> {
     let healthy: AppHealth = probe_app(bootstrap, uid, "/app/v1/health").await?;
     let ready: AppReady = probe_app(bootstrap, uid, "/app/v1/ready").await?;
-    if !healthy.healthy || !ready.ready || ready.protocol_version != VERSION {
+    if !healthy.healthy || !ready.ready || ready.protocol_version != bootstrap.versions.app_protocol
+    {
         return Err(Failure::Retry);
     }
     registrations(ready.providers, declared).map_err(Failure::Fatal)
@@ -833,7 +835,7 @@ fn registrations(value: Value, declared: &[String]) -> io::Result<Vec<ProviderRe
         .collect::<io::Result<Vec<_>>>()?;
     for (index, provider) in providers.iter().enumerate() {
         if !record_id(&provider.id)
-            || provider.version != VERSION
+            || provider.version != PROVIDER_VERSION
             || !declared.contains(&provider.profile)
             || providers[..index]
                 .iter()

@@ -49,7 +49,9 @@ pub(crate) use browse::CatalogEntry;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub(crate) use package::{UI_ASSET_LIMIT, UI_DOCUMENT_LIMIT, parse_ui_api};
-use rentnerproxy_app_contracts::{ContractError, Contracts, ManifestEnvironment};
+use rentnerproxy_app_contracts::{
+    ContractError, Contracts, ManifestEnvironment, NegotiatedVersions,
+};
 use rentnerproxy_artifacts::{invalid, parse_json, read_file};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,7 +83,7 @@ pub(crate) use transport::{Source, unreachable_source};
 /// same values (`web/src/config/app-requirements.config.ts`), so an older platform can check
 /// installed apps against a newer release before its image changes.
 pub(crate) const RUNTIME_PROFILE: &str = "rentnerproxy-linux-v1";
-pub(crate) const PROTOCOL_VERSION: &str = "1.0.0";
+pub(crate) const PROTOCOL_VERSION: &str = "1.1.0";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -314,8 +316,23 @@ impl Installer {
         manifest: &Value,
         environment: &ManifestEnvironment<'_>,
     ) -> io::Result<()> {
+        // An app is compatible when it negotiates versions and the manifest passes the check
+        // against exactly those versions: a range that ends below the offered version, such as
+        // `>=1.0.0 <1.1.0`, still runs with the version it negotiates.
+        let negotiated = self
+            .contracts
+            .negotiate_versions(manifest, environment)
+            .map_err(invalid_contract)?;
         self.contracts
-            .check_manifest_compatibility(manifest, environment)
+            .check_manifest_compatibility(
+                manifest,
+                &ManifestEnvironment {
+                    platform_api: &negotiated.platform_api,
+                    app_protocol: &negotiated.app_protocol,
+                    ui_bridge: negotiated.ui_bridge.as_deref(),
+                    ..*environment
+                },
+            )
             .map_err(invalid_contract)?;
         if declares_engine_providers(manifest, environment) {
             Ok(())
@@ -372,6 +389,30 @@ fn catalog_outage(error: io::Error, package_answers: impl FnOnce() -> Option<boo
         Some(false) => transport::SourceUnavailable::error(transport::Source::Network, error),
         _ => error,
     }
+}
+
+/// The protocol versions an app negotiates with this platform, from its manifest ranges. Every
+/// place that starts or reports an app uses this one answer, which is the shared contract rule.
+pub(crate) fn negotiate_manifest_versions(manifest: &Value) -> io::Result<NegotiatedVersions> {
+    static CONTRACTS: std::sync::LazyLock<Result<Contracts, ContractError>> =
+        std::sync::LazyLock::new(Contracts::new);
+    let contracts = CONTRACTS
+        .as_ref()
+        .map_err(|_| invalid("Contracts unavailable"))?;
+    contracts
+        .negotiate_versions(
+            manifest,
+            &ManifestEnvironment {
+                // Target, profile and engine capabilities are not part of the negotiation.
+                target: "",
+                runtime_profile: RUNTIME_PROFILE,
+                platform_api: PROTOCOL_VERSION,
+                app_protocol: PROTOCOL_VERSION,
+                ui_bridge: Some(PROTOCOL_VERSION),
+                engine_capabilities: &[],
+            },
+        )
+        .map_err(invalid_contract)
 }
 
 fn invalid_contract(error: rentnerproxy_app_contracts::ContractError) -> io::Error {

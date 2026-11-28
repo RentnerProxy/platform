@@ -18,7 +18,11 @@ export type AppRuntimeOperation =
     | LegacyHandoffOperation
 
 export type LegacyHandoffOperation =
-    'getLegacyHandoff' | 'beginLegacyHandoff' | 'readLegacyHandoffPart' | 'commitLegacyHandoff'
+    | 'getLegacyHandoff'
+    | 'beginLegacyHandoff'
+    | 'readLegacyHandoffPart'
+    | 'commitLegacyHandoff'
+    | 'abortLegacyHandoff'
 
 export interface AppRuntimeCall {
     readonly operation: AppRuntimeOperation

@@ -13,6 +13,7 @@ import {
     appCapabilitySchema,
     appGenerationSchema,
     appIncidentCategoriesSchema,
+    appNegotiatedVersions,
     appIdSchema,
     appProviderProfilesSchema,
     appProviderRegistrationsSchema,
@@ -50,6 +51,7 @@ const registration = lease.extend({
     providerProfiles: appProviderProfilesSchema.default([]),
     hasUi: z.boolean().optional(),
     incidentCategories: appIncidentCategoriesSchema.optional(),
+    versions: appNegotiatedVersions.optional(),
 })
 const providerUpdate = z.strictObject({
     identity: identitySchema,
@@ -103,6 +105,7 @@ export function manageAppRuntime(action: string, body: unknown, signal: AbortSig
                             providerProfiles,
                             hasUi,
                             incidentCategories,
+                            versions,
                         } = parseAppInput(registration, body)
                         return registerAppRuntimeGenerationInTransaction(transaction, {
                             identity,
@@ -112,6 +115,7 @@ export function manageAppRuntime(action: string, body: unknown, signal: AbortSig
                             ...(permissionKeys !== undefined && { permissionKeys }),
                             ...(hasUi !== undefined && { hasUi }),
                             ...(incidentCategories !== undefined && { incidentCategories }),
+                            ...(versions !== undefined && { versions }),
                         })
                     }
                     case 'providers': {

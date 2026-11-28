@@ -149,6 +149,14 @@ describe('private app gateway', () => {
             ).status,
         ).toBe(204)
         expect(
+            (
+                await send('POST', 'monitoring/abort', {
+                    key: 'abort-1',
+                    body: `{"digest":"${digest}","reason":"invalidExport","detail":"Wrong header"}`,
+                })
+            ).status,
+        ).toBe(204)
+        expect(
             calls.map(({ operation, resourceId, idempotencyKey, body }) => ({
                 operation,
                 resourceId,
@@ -180,9 +188,16 @@ describe('private app gateway', () => {
                 idempotencyKey: 'commit-1',
                 body: { digest },
             },
+            {
+                operation: 'abortLegacyHandoff',
+                resourceId: 'monitoring',
+                idempotencyKey: 'abort-1',
+                body: { digest, reason: 'invalidExport', detail: 'Wrong header' },
+            },
         ])
 
-        // Begin and commit need a key, reads refuse one, and only parts and commit carry JSON.
+        // Begin, commit and abort need a key, reads refuse one, and only parts, commit and abort
+        // carry JSON.
         const refused = [
             send('GET', 'monitoring', { key: 'read-1' }),
             send('POST', 'dns/begin'),
@@ -194,6 +209,8 @@ describe('private app gateway', () => {
             send('POST', 'oidc/parts'),
             send('POST', 'crowdsec/commit', { body: `{"digest":"${digest}"}` }),
             send('GET', 'Monitoring'),
+            send('POST', 'monitoring/abort', { body: `{"digest":"${digest}"}` }),
+            send('POST', 'monitoring/abort', { key: 'abort-1' }),
         ]
         expect((await Promise.all(refused)).map((response) => response.status)).toEqual(
             refused.map(() => 400),
@@ -202,12 +219,13 @@ describe('private app gateway', () => {
         const missing = [
             send('GET', 'monitoring/begin'),
             send('POST', 'monitoring', { body: '{}' }),
-            send('POST', 'monitoring/abort', { key: 'abort-1' }),
+            send('GET', 'monitoring/abort'),
+            send('POST', 'monitoring/abort/parts', { key: 'abort-1', body: '{}' }),
             send('GET', 'monitoring/parts/0'),
         ]
         expect((await Promise.all(missing)).map((response) => response.status)).toEqual(
             missing.map(() => 404),
         )
-        expect(calls).toHaveLength(4)
+        expect(calls).toHaveLength(5)
     })
 })

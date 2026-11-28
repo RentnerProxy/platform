@@ -417,6 +417,8 @@ async function verifyManager() {
                     runtimeProfile: 'rentnerproxy-linux-v1',
                     appProtocol: '>=1.0.0 <2.0.0',
                     platformApi: '>=1.0.0 <2.0.0',
+                    // The manager negotiates the lower bound of each range: 1.0.0 for >=1.0.0.
+                    negotiated: { appProtocol: '1.0.0', platformApi: '1.0.0' },
                     providers: [providerRegistration.profile],
                 }) + '\n',
             )

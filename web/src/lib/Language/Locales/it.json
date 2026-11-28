@@ -103,6 +103,13 @@
                 "handoff": "Trasferimento in corso",
                 "app": "Trasferita a un'app"
             },
+            "refused": "{{app}} ha rifiutato il passaggio ({{reason}}) il {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "l'esportazione non era valida",
+                "unsupportedFormat": "il formato di esportazione non è supportato",
+                "importFailed": "l'app non ha potuto salvare l'esportazione",
+                "other": "altro motivo"
+            },
             "configured": {
                 "yes": "configurata",
                 "no": "non configurata",
@@ -2892,7 +2899,8 @@
                     "activated": "Attivato",
                     "renewed": "Rinnovato",
                     "retry_scheduled": "Nuovo tentativo pianificato",
-                    "failed": "Non riuscito"
+                    "failed": "Non riuscito",
+                    "abort": "Interrompi"
                 },
                 "resources": {
                     "session": "Sessione",
@@ -2919,7 +2927,8 @@
                     "npm-import": "Importazione NPM",
                     "config-import": "Importazione configurazione",
                     "config-export": "Esportazione configurazione",
-                    "app-grants": "Autorizzazioni delle app"
+                    "app-grants": "Autorizzazioni delle app",
+                    "app-legacy-handoff": "Passaggio a un'app"
                 }
             },
             "metadata": {
@@ -2939,7 +2948,9 @@
                 "occurredAt": "Data e ora dell’evento",
                 "certificateErrorCode": "Codice di errore del certificato",
                 "appId": "ID dell’app",
-                "installationId": "Installazione dell’app"
+                "installationId": "Installazione dell’app",
+                "handoffDomain": "Funzione trasferita",
+                "handoffReason": "Motivo del rifiuto"
             },
             "details": {
                 "noMetadata": "Nessun altro metadato sicuro."

@@ -105,6 +105,13 @@
                 "handoff": "Trwa przekazanie",
                 "app": "Przekazana aplikacji"
             },
+            "refused": "{{app}} odrzuciła przekazanie ({{reason}}): {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "eksport był nieprawidłowy",
+                "unsupportedFormat": "format eksportu nie jest obsługiwany",
+                "importFailed": "aplikacja nie mogła zapisać eksportu",
+                "other": "inny powód"
+            },
             "configured": {
                 "yes": "skonfigurowana",
                 "no": "nieskonfigurowana",
@@ -2906,7 +2913,8 @@
                     "activated": "Aktywowano",
                     "renewed": "Odnowiono",
                     "retry_scheduled": "Zaplanowano ponowną próbę",
-                    "failed": "Niepowodzenie"
+                    "failed": "Niepowodzenie",
+                    "abort": "Przerwij"
                 },
                 "resources": {
                     "session": "Sesja",
@@ -2933,7 +2941,8 @@
                     "npm-import": "Import NPM",
                     "config-import": "Import konfiguracji",
                     "config-export": "Eksport konfiguracji",
-                    "app-grants": "Uprawnienia aplikacji"
+                    "app-grants": "Uprawnienia aplikacji",
+                    "app-legacy-handoff": "Przekazanie do aplikacji"
                 }
             },
             "metadata": {
@@ -2953,7 +2962,9 @@
                 "occurredAt": "Data zdarzenia",
                 "certificateErrorCode": "Kod błędu certyfikatu",
                 "appId": "ID aplikacji",
-                "installationId": "Instalacja aplikacji"
+                "installationId": "Instalacja aplikacji",
+                "handoffDomain": "Przekazywana funkcja",
+                "handoffReason": "Powód odrzucenia"
             },
             "details": {
                 "noMetadata": "Brak dodatkowych bezpiecznych metadanych."

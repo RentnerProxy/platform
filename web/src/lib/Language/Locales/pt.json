@@ -103,6 +103,13 @@
                 "handoff": "Transferência em curso",
                 "app": "Transferida para uma app"
             },
+            "refused": "{{app}} recusou a transferência ({{reason}}) em {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "a exportação era inválida",
+                "unsupportedFormat": "o formato de exportação não é suportado",
+                "importFailed": "a aplicação não conseguiu guardar a exportação",
+                "other": "outro motivo"
+            },
             "configured": {
                 "yes": "configurada",
                 "no": "não configurada",
@@ -2904,7 +2911,8 @@
                     "activated": "Ativado",
                     "renewed": "Renovado",
                     "retry_scheduled": "Nova tentativa agendada",
-                    "failed": "Falhou"
+                    "failed": "Falhou",
+                    "abort": "Cancelar"
                 },
                 "resources": {
                     "session": "Sessão",
@@ -2931,7 +2939,8 @@
                     "npm-import": "Importação NPM",
                     "config-import": "Importação de configuração",
                     "config-export": "Exportação de configuração",
-                    "app-grants": "Permissões de aplicações"
+                    "app-grants": "Permissões de aplicações",
+                    "app-legacy-handoff": "Transferência para aplicação"
                 }
             },
             "metadata": {
@@ -2951,7 +2960,9 @@
                 "occurredAt": "Ocorrido em",
                 "certificateErrorCode": "Código de erro do certificado",
                 "appId": "ID da aplicação",
-                "installationId": "Instalação da aplicação"
+                "installationId": "Instalação da aplicação",
+                "handoffDomain": "Funcionalidade transferida",
+                "handoffReason": "Motivo da recusa"
             },
             "details": {
                 "noMetadata": "Não há metadados seguros adicionais."

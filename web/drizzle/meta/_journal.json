@@ -288,6 +288,13 @@
       "when": 1795817335941,
       "tag": "0040_striped_winter_soldier",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795893951662,
+      "tag": "0041_early_sage",
+      "breakpoints": true
     }
   ]
 }

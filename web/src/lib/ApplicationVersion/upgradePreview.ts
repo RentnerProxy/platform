@@ -14,6 +14,7 @@ export interface LocalBuiltInFeature {
     readonly domain: BuiltInFeatureDomain
     readonly ownership: { readonly owner: UpgradePreviewFeature['owner'] }
     readonly inspection?: { readonly configured: boolean; readonly references: number }
+    readonly refusals?: UpgradePreviewFeature['refusals']
 }
 
 /**
@@ -56,6 +57,7 @@ export function evaluateUpgradePreview(
             configured: state?.inspection?.configured ?? null,
             references: state?.inspection?.references ?? null,
             providers,
+            ...(state?.refusals && state.refusals.length > 0 && { refusals: state.refusals }),
         }
         const unused = feature.configured === false && feature.references === 0
         if (transition.status === 'retired' && owner !== 'app' && !unused) {

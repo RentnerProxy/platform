@@ -66,6 +66,30 @@ describe('upgrade preview evaluation', () => {
         })
     })
 
+    test('refusals of a handoff reach the feature that the app refused', () => {
+        const refusal = {
+            appId: 'rentnerproxy.monitoring',
+            reason: 'invalidExport',
+            at: '2026-11-28T18:30:00.000Z',
+            detail: null,
+        } as const
+        const preview = evaluateUpgradePreview(
+            plan(),
+            [
+                { ...platformOwned('monitoring'), refusals: [refusal] },
+                { ...platformOwned('dns'), refusals: [] },
+            ],
+            [],
+        )
+        expect(preview.features.find(({ domain }) => domain === 'monitoring')?.refusals).toEqual([
+            refusal,
+        ])
+        // A feature nobody refused stays exactly as before.
+        expect(preview.features.find(({ domain }) => domain === 'dns')).not.toHaveProperty(
+            'refusals',
+        )
+    })
+
     test('an installed app the target would not run blocks the update', () => {
         const preview = evaluateUpgradePreview(
             plan(),

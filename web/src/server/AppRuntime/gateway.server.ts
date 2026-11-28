@@ -42,6 +42,7 @@ const resourceRoutes: readonly [RegExp, AppRuntimeOperation][] = [
     [/^POST \/platform\/v1\/legacy-handoffs\/([^/]+)\/begin$/u, 'beginLegacyHandoff'],
     [/^POST \/platform\/v1\/legacy-handoffs\/([^/]+)\/parts$/u, 'readLegacyHandoffPart'],
     [/^POST \/platform\/v1\/legacy-handoffs\/([^/]+)\/commit$/u, 'commitLegacyHandoff'],
+    [/^POST \/platform\/v1\/legacy-handoffs\/([^/]+)\/abort$/u, 'abortLegacyHandoff'],
 ]
 
 const keyedOperations: ReadonlySet<AppRuntimeOperation> = new Set([
@@ -52,6 +53,7 @@ const keyedOperations: ReadonlySet<AppRuntimeOperation> = new Set([
     'setIncident',
     'beginLegacyHandoff',
     'commitLegacyHandoff',
+    'abortLegacyHandoff',
 ])
 // These POST operations carry their whole request in the path and the idempotency key.
 const bodylessPosts: ReadonlySet<AppRuntimeOperation> = new Set([

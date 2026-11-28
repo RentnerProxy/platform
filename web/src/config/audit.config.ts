@@ -26,6 +26,7 @@ export const AUDIT_ACTIONS = [
     'renewed',
     'retry_scheduled',
     'failed',
+    'abort',
 ] as const
 
 export const AUDIT_RESOURCES = [
@@ -54,6 +55,7 @@ export const AUDIT_RESOURCES = [
     'config-import',
     'config-export',
     'app-grants',
+    'app-legacy-handoff',
 ] as const
 
 export const AUDIT_AUTHENTICATION_METHODS = [

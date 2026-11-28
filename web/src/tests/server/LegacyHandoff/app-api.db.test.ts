@@ -6,7 +6,9 @@ import {
     appRuntimeGenerations,
     appRuntimeGrants,
     appRuntimeInstallations,
+    auditEvents,
     legacyFeatureHandoffParts,
+    legacyFeatureHandoffRefusals,
     legacyFeatureHandoffRequests,
     legacyFeatureHandoffs,
 } from '@/db/schema.ts'
@@ -38,7 +40,7 @@ interface Reply {
 
 /** A synthetic built-in feature: its records stay until the committed handoff retires them. */
 function featureSource(domain: LegacyFeatureDomain, records: AppRuntimeJsonValue[]) {
-    const state = { exports: 0, retirements: 0, records }
+    const state = { exports: 0, retirements: 0, restores: 0, records }
     const source: LegacyFeatureHandoffSource = {
         domain,
         inspect: () => Promise.resolve({ configured: true, references: state.records.length }),
@@ -52,6 +54,10 @@ function featureSource(domain: LegacyFeatureDomain, records: AppRuntimeJsonValue
         retire: () => {
             state.retirements += 1
             state.records = []
+            return Promise.resolve()
+        },
+        restore: () => {
+            state.restores += 1
             return Promise.resolve()
         },
     }
@@ -132,12 +138,15 @@ async function createHarness(domains: readonly LegacyFeatureDomain[], encryption
         const gateway = gatewayFor(sources)
         return {
             status: (target: Identity, domain: string) => send(gateway, target, route(domain)),
+            context: (target: Identity) => send(gateway, target, '/platform/v1/context'),
             begin: (target: Identity, domain: string, key = 'begin-1') =>
                 send(gateway, target, route(domain, '/begin'), { key, method: 'POST' }),
             part: (target: Identity, domain: string, sequence: unknown, digest?: string) =>
                 send(gateway, target, route(domain, '/parts'), { body: { digest, sequence } }),
             commit: (target: Identity, domain: string, digest: string, key = 'commit-1') =>
                 send(gateway, target, route(domain, '/commit'), { body: { digest }, key }),
+            abort: (target: Identity, domain: string, body: unknown, key = 'abort-1') =>
+                send(gateway, target, route(domain, '/abort'), { body, key }),
         }
     }
 
@@ -192,6 +201,7 @@ async function createHarness(domains: readonly LegacyFeatureDomain[], encryption
         appId: string,
         providerProfiles: readonly LegacyFeatureDomain[],
         grants: ReturnType<typeof providerGrant>[],
+        negotiated?: string,
     ) => {
         const identity = {
             appId,
@@ -205,6 +215,9 @@ async function createHarness(domains: readonly LegacyFeatureDomain[], encryption
                 leaseExpiresAt: leaseExpiresAt(),
                 capabilities: [],
                 providerProfiles,
+                ...(negotiated !== undefined && {
+                    versions: { appProtocol: negotiated, platformApi: negotiated },
+                }),
             }),
         ).toBe(204)
         expect(await control('grants', identity, { grants })).toBe(204)
@@ -238,6 +251,9 @@ async function createHarness(domains: readonly LegacyFeatureDomain[], encryption
         const installationIds = identities.map(({ installationId }) => installationId)
         if (installationIds.length === 0) return
         await db.transaction(async (transaction) => {
+            await transaction
+                .delete(auditEvents)
+                .where(inArray(sql`${auditEvents.metadata}->>'installationId'`, installationIds))
             const owned = await transaction
                 .select({ domain: legacyFeatureHandoffs.domain })
                 .from(legacyFeatureHandoffs)
@@ -761,6 +777,379 @@ integrationTest(
                 await check?.catch(() => undefined)
                 await server.stop(true)
             }
+        } finally {
+            await harness.release()
+        }
+    },
+    handoffTestTimeoutMs,
+)
+
+const handoffAbort = (digest: string, extra: object = {}) => ({
+    digest,
+    reason: 'invalidExport',
+    ...extra,
+})
+
+integrationTest(
+    'abort gives the domain back, restores platform state and records the refusal until a commit',
+    async () => {
+        const harness = await createHarness(['dns'], 91)
+        const { db, install, activate, journalRows, partCount } = harness
+        try {
+            const secret = 'legacy-dns-' + crypto.randomUUID()
+            const dns = featureSource('dns', [{ credential: secret }, { zone: 'example.test' }])
+            const api = harness.handoffApi({ dns: dns.source })
+            const app = await install('test.abort', ['dns'], [providerGrant('dns')], '1.1.0')
+            await activate(app)
+            const rival = await install(
+                'test.abort-rival',
+                ['dns'],
+                [providerGrant('dns')],
+                '1.1.0',
+            )
+            await activate(rival)
+
+            // Nothing is offered back before a handoff: abort has nothing to undo and records nothing.
+            const nothing = await api.abort(app, 'dns', handoffAbort('c'.repeat(64)), 'abort-0')
+            expect(nothing).toEqual({
+                status: 200,
+                body: { domain: 'dns', state: 'platform', offered: true, refused: null },
+            })
+            expect(dns.state.restores).toBe(0)
+
+            const begun = await api.begin(app, 'dns')
+            const { digest } = begun.body as { digest: string }
+            expect(begun.body).toMatchObject({ state: 'exported', offered: true, refused: null })
+
+            // A malformed refusal is rejected before anything changes.
+            for (const body of [
+                { digest },
+                { digest, reason: 'because' },
+                handoffAbort(digest, { detail: 'a\nb' }),
+                handoffAbort(digest, { detail: '' }),
+                handoffAbort(digest, { detail: 'x'.repeat(501) }),
+                handoffAbort(digest, { other: true }),
+                handoffAbort('not-a-digest'),
+            ]) {
+                // oxlint-disable-next-line no-await-in-loop -- Each refusal is checked alone.
+                expect((await api.abort(app, 'dns', body, 'abort-bad')).status).toBe(400)
+            }
+            expect(await journalRows()).toHaveLength(1)
+
+            // Another installation, or another digest, cannot refuse this export.
+            expect(await api.abort(rival, 'dns', handoffAbort(digest), 'abort-r')).toMatchObject({
+                status: 409,
+                body: { code: 'conflict' },
+            })
+            expect(
+                await api.abort(app, 'dns', handoffAbort('d'.repeat(64)), 'abort-wrong'),
+            ).toMatchObject({ status: 409, body: { code: 'conflict' } })
+            expect(dns.state.restores).toBe(0)
+            expect(await journalRows()).toHaveLength(1)
+
+            const detail = 'The header row is not the one this app reads'
+            const body = handoffAbort(digest, { detail })
+            const refused = await api.abort(app, 'dns', body, 'abort-1')
+            expect(refused.status).toBe(200)
+            const { refused: seen } = refused.body as { refused: { reason: string; at: string } }
+            expect(refused.body).toEqual({
+                domain: 'dns',
+                state: 'platform',
+                offered: true,
+                refused: { reason: 'invalidExport', at: seen.at },
+            })
+            expect(new Date(seen.at).toISOString()).toBe(seen.at)
+            // The source's restore ran once, the export is gone and platform owns the domain again.
+            expect(dns.state.restores).toBe(1)
+            expect(await journalRows()).toEqual([])
+            expect(await partCount('dns')).toBe(0)
+            expect(await api.status(app, 'dns')).toEqual(refused)
+            const [stored] = await db
+                .select({
+                    reason: legacyFeatureHandoffRefusals.reason,
+                    detail: legacyFeatureHandoffRefusals.detail,
+                })
+                .from(legacyFeatureHandoffRefusals)
+                .where(eq(legacyFeatureHandoffRefusals.installationId, app.installationId))
+            expect(stored).toEqual({ reason: 'invalidExport', detail })
+            // Administrators see the refusal where they see the handoff state.
+            const { inspectLegacyFeaturesInTransaction } =
+                await import('@/server/LegacyHandoff/journal.server.ts')
+            const inspected = async () =>
+                (
+                    await db.transaction(
+                        (transaction) =>
+                            inspectLegacyFeaturesInTransaction(transaction, { dns: dns.source }),
+                        { accessMode: 'read only' },
+                    )
+                ).find(({ domain }) => domain === 'dns')
+            expect((await inspected())?.refusals).toEqual([
+                { appId: 'test.abort', reason: 'invalidExport', detail, at: seen.at },
+            ])
+
+            // A retry with the same key and input repeats the answer; nothing runs twice.
+            expect(await api.abort(app, 'dns', body, 'abort-1')).toEqual(refused)
+            expect(dns.state.restores).toBe(1)
+            // The same key with other input is a conflict, whichever member differs.
+            for (const other of [
+                handoffAbort(digest, { detail: 'another text' }),
+                handoffAbort(digest),
+                handoffAbort(digest, { detail, reason: 'other' }),
+                handoffAbort('e'.repeat(64), { detail }),
+            ]) {
+                // oxlint-disable-next-line no-await-in-loop -- Each variant is checked alone.
+                expect(await api.abort(app, 'dns', other, 'abort-1')).toMatchObject({
+                    status: 409,
+                    body: { code: 'idempotencyConflict' },
+                })
+            }
+            // Without a handoff a later abort is the idempotent platform answer and keeps the record.
+            expect(await api.abort(app, 'dns', body, 'abort-2')).toEqual(refused)
+            expect(dns.state.restores).toBe(1)
+
+            // The app begins again and works on a fresh export; the refusal stays visible meanwhile.
+            const again = await api.begin(app, 'dns', 'begin-2')
+            expect(again.body).toMatchObject({
+                state: 'exported',
+                offered: true,
+                refused: { reason: 'invalidExport', at: seen.at },
+            })
+            expect(dns.state.exports).toBe(2)
+            const exportedAgain = (again.body as { digest: string }).digest
+            // A second refusal replaces the record.
+            const second = await api.abort(
+                app,
+                'dns',
+                { digest: exportedAgain, reason: 'importFailed' },
+                'abort-3',
+            )
+            expect(second.body).toMatchObject({ refused: { reason: 'importFailed' } })
+            expect(dns.state.restores).toBe(2)
+            const [replaced] = await db
+                .select({ detail: legacyFeatureHandoffRefusals.detail })
+                .from(legacyFeatureHandoffRefusals)
+                .where(eq(legacyFeatureHandoffRefusals.installationId, app.installationId))
+            expect(replaced?.detail).toBeNull()
+
+            // Commit finishes the handoff and clears the refusal; abort is refused from then on.
+            const third = await api.begin(app, 'dns', 'begin-3')
+            const final = (third.body as { digest: string }).digest
+            expect(await api.commit(app, 'dns', final)).toEqual({
+                status: 200,
+                body: {
+                    domain: 'dns',
+                    state: 'committed',
+                    digest: final,
+                    offered: true,
+                    refused: null,
+                },
+            })
+            expect(
+                await db
+                    .select()
+                    .from(legacyFeatureHandoffRefusals)
+                    .where(eq(legacyFeatureHandoffRefusals.installationId, app.installationId)),
+            ).toEqual([])
+            expect(await inspected()).not.toHaveProperty('refusals')
+            // Another digest is no refusal of the committed export.
+            expect(
+                await api.abort(app, 'dns', handoffAbort('f'.repeat(64)), 'abort-wrong'),
+            ).toMatchObject({ status: 409, body: { code: 'conflict' } })
+            expect(await api.abort(app, 'dns', handoffAbort(final), 'abort-4')).toMatchObject({
+                status: 409,
+                body: { code: 'handoffCommitted' },
+            })
+            // The refused request left no key behind, and the committed state is untouched.
+            expect(await journalRows()).toEqual([
+                { domain: 'dns', installationId: app.installationId, state: 'committed' },
+            ])
+            expect(dns.state.restores).toBe(2)
+            // Another installation sees a conflict, never the committed state of this one.
+            expect(await api.abort(rival, 'dns', handoffAbort(final), 'abort-r2')).toMatchObject({
+                status: 409,
+                body: { code: 'conflict' },
+            })
+        } finally {
+            await harness.release()
+        }
+    },
+    handoffTestTimeoutMs,
+)
+
+integrationTest(
+    'offered and refused reach only apps that negotiated platform API 1.1.0',
+    async () => {
+        const harness = await createHarness(['dns', 'oidc'], 92)
+        const { install, activate, control } = harness
+        try {
+            const dns = featureSource('dns', [{ zone: 'example.test' }])
+            const api = harness.handoffApi({ dns: dns.source })
+            const grants = [providerGrant('dns'), providerGrant('oidc')]
+            const old = await install('test.availability-old', ['dns', 'oidc'], grants)
+            const current = await install('test.availability-new', ['dns', 'oidc'], grants, '1.1.0')
+            const later = await install('test.availability-later', ['dns', 'oidc'], grants, '1.1.0')
+            await Promise.all([old, current, later].map(activate))
+
+            // Negotiated versions must be versions, and a registration repeats them unchanged.
+            const registration = (negotiated: string) => ({
+                leaseExpiresAt: leaseExpiresAt(),
+                capabilities: [],
+                providerProfiles: ['dns', 'oidc'],
+                versions: { appProtocol: negotiated, platformApi: negotiated },
+            })
+            expect(await control('register', current, registration('1.1.0'))).toBe(204)
+            expect(await control('register', current, registration('1.0.0'))).toBe(409)
+            const stranger = { ...current, installationId: crypto.randomUUID(), uid: 59_999 }
+            for (const minimum of ['1.1', '>=1.1.0', '1.1.0 ', '01.1.0', '1.1.0.0']) {
+                // oxlint-disable-next-line no-await-in-loop -- Each value is checked alone.
+                expect(await control('register', stranger, registration(minimum))).toBe(400)
+            }
+
+            // The context reports what each installation negotiated, not one platform version.
+            for (const [app, version] of [
+                [old, '1.0.0'],
+                [current, '1.1.0'],
+                [later, '1.1.0'],
+            ] as const) {
+                // oxlint-disable-next-line no-await-in-loop -- Each app is checked alone.
+                expect((await api.context(app)).body).toMatchObject({
+                    versions: { appProtocol: version, platformApi: version },
+                })
+            }
+
+            // The status shape is closed for older SDKs: they get exactly the 1.0.0 members.
+            expect((await api.status(old, 'dns')).body).toStrictEqual({
+                domain: 'dns',
+                state: 'platform',
+            })
+            for (const app of [current, later]) {
+                // oxlint-disable-next-line no-await-in-loop -- Each app is checked alone.
+                expect((await api.status(app, 'dns')).body).toStrictEqual({
+                    domain: 'dns',
+                    state: 'platform',
+                    offered: true,
+                    refused: null,
+                })
+            }
+            // A domain without a source is not offered; begin answers 404 as documented.
+            expect((await api.status(old, 'oidc')).body).toStrictEqual({
+                domain: 'oidc',
+                state: 'platform',
+            })
+            expect((await api.status(current, 'oidc')).body).toStrictEqual({
+                domain: 'oidc',
+                state: 'platform',
+                offered: false,
+                refused: null,
+            })
+            expect((await api.begin(current, 'oidc')).status).toBe(404)
+
+            const begun = await api.begin(old, 'dns')
+            expect(begun.body).toStrictEqual({
+                domain: 'dns',
+                state: 'exported',
+                digest: (begun.body as { digest: string }).digest,
+                partCount: 1,
+            })
+            // Another installation's handoff is a conflict for the newer apps as well.
+            expect((await api.status(current, 'dns')).status).toBe(409)
+            const { digest } = begun.body as { digest: string }
+            // Abort is a protocol 1.1.0 operation: an app that negotiated 1.0.0 gets the answer of
+            // an unknown operation and its handoff stays as it was.
+            expect(await api.abort(old, 'dns', handoffAbort(digest), 'abort-1')).toMatchObject({
+                status: 404,
+                body: { code: 'notFound' },
+            })
+            expect((await api.status(old, 'dns')).body).toMatchObject({
+                state: 'exported',
+                digest,
+            })
+            expect(dns.state.restores).toBe(0)
+            expect((await api.status(current, 'dns')).status).toBe(409)
+        } finally {
+            await harness.release()
+        }
+    },
+    handoffTestTimeoutMs,
+)
+
+integrationTest(
+    'the audit event of an abort names the refusal and carries no export or detail text',
+    async () => {
+        const harness = await createHarness(['dns'], 93)
+        const { db, install, activate } = harness
+        try {
+            const secret = 'legacy-dns-' + crypto.randomUUID()
+            const detail = 'SECRET-DETAIL-' + crypto.randomUUID()
+            const dns = featureSource('dns', [{ credential: secret }])
+            const api = harness.handoffApi({ dns: dns.source })
+            const app = await install('test.abort-audit', ['dns'], [providerGrant('dns')], '1.1.0')
+            await activate(app)
+            const { digest } = (await api.begin(app, 'dns')).body as { digest: string }
+            const body = handoffAbort(digest, { detail, reason: 'unsupportedFormat' })
+            expect((await api.abort(app, 'dns', body, 'abort-1')).status).toBe(200)
+            // A repeat is no second refusal.
+            expect((await api.abort(app, 'dns', body, 'abort-1')).status).toBe(200)
+            const events = await db
+                .select()
+                .from(auditEvents)
+                .where(sql`${auditEvents.metadata}->>'installationId' = ${app.installationId}`)
+            expect(events).toHaveLength(1)
+            expect(events[0]).toMatchObject({
+                actorKind: 'system',
+                actorUserId: null,
+                action: 'abort',
+                resource: 'app-legacy-handoff',
+                result: 'success',
+                metadata: {
+                    appId: 'test.abort-audit',
+                    installationId: app.installationId,
+                    handoffDomain: 'dns',
+                    handoffReason: 'unsupportedFormat',
+                },
+            })
+            const text = JSON.stringify(events)
+            for (const forbidden of [detail, secret, digest]) expect(text).not.toContain(forbidden)
+        } finally {
+            await harness.release()
+        }
+    },
+    handoffTestTimeoutMs,
+)
+
+integrationTest(
+    'a migrated UI generation without a stored bridge version speaks 1.0.0 and replays its registration',
+    async () => {
+        const harness = await createHarness(['dns'], 94)
+        const { db, install, activate, control } = harness
+        try {
+            const api = harness.handoffApi({})
+            const ui = await install('test.migrated-ui', ['dns'], [providerGrant('dns')])
+            const headless = await install(
+                'test.migrated-headless',
+                ['dns'],
+                [providerGrant('dns')],
+            )
+            await Promise.all([ui, headless].map(activate))
+            // Register the UI app again as a UI generation, as a migrated row would be.
+            await db
+                .update(appRuntimeGenerations)
+                .set({ hasUi: true, uiBridgeVersion: null })
+                .where(eq(appRuntimeGenerations.installationId, ui.installationId))
+            expect((await api.context(ui)).body).toMatchObject({
+                versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
+            })
+            const replay = {
+                leaseExpiresAt: leaseExpiresAt(),
+                capabilities: [],
+                providerProfiles: ['dns'],
+                hasUi: true,
+                versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
+            }
+            expect(await control('register', ui, replay)).toBe(204)
+            // A headless row stays without a bridge.
+            const reply = (await api.context(headless)).body as { versions: object }
+            expect(reply.versions).toEqual({ appProtocol: '1.0.0', platformApi: '1.0.0' })
         } finally {
             await harness.release()
         }

@@ -326,7 +326,8 @@ export function executeAppRuntimeCall(
             case 'getLegacyHandoff':
             case 'beginLegacyHandoff':
             case 'readLegacyHandoffPart':
-            case 'commitLegacyHandoff': {
+            case 'commitLegacyHandoff':
+            case 'abortLegacyHandoff': {
                 const request = parseLegacyHandoffRequest(
                     call.operation,
                     resourceId,
@@ -347,7 +348,8 @@ export function executeAppRuntimeCall(
                 // The journal change is committed: built-in workers of the domain follow it now.
                 if (
                     request.operation === 'beginLegacyHandoff' ||
-                    request.operation === 'commitLegacyHandoff'
+                    request.operation === 'commitLegacyHandoff' ||
+                    request.operation === 'abortLegacyHandoff'
                 )
                     signalLegacyFeatureOwnership([request.domain])
                 return json(result)

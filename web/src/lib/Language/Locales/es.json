@@ -103,6 +103,13 @@
                 "handoff": "Traspaso en curso",
                 "app": "Traspasada a una app"
             },
+            "refused": "{{app}} rechazó el traspaso ({{reason}}) el {{time}}.",
+            "refusalReasons": {
+                "invalidExport": "la exportación no era válida",
+                "unsupportedFormat": "el formato de exportación no es compatible",
+                "importFailed": "la aplicación no pudo guardar la exportación",
+                "other": "otro motivo"
+            },
             "configured": {
                 "yes": "configurada",
                 "no": "sin configurar",
@@ -2880,7 +2887,8 @@
                     "activated": "Activado",
                     "renewed": "Renovado",
                     "retry_scheduled": "Reintento programado",
-                    "failed": "Fallido"
+                    "failed": "Fallido",
+                    "abort": "Cancelar"
                 },
                 "resources": {
                     "session": "Sesión",
@@ -2907,7 +2915,8 @@
                     "npm-import": "Importación de NPM",
                     "config-import": "Importación de configuración",
                     "config-export": "Exportación de configuración",
-                    "app-grants": "Permisos de aplicaciones"
+                    "app-grants": "Permisos de aplicaciones",
+                    "app-legacy-handoff": "Traspaso a aplicación"
                 }
             },
             "metadata": {
@@ -2927,7 +2936,9 @@
                 "occurredAt": "Ocurrió el",
                 "certificateErrorCode": "Código de error del certificado",
                 "appId": "ID de la aplicación",
-                "installationId": "Instalación de la aplicación"
+                "installationId": "Instalación de la aplicación",
+                "handoffDomain": "Función traspasada",
+                "handoffReason": "Motivo del rechazo"
             },
             "details": {
                 "noMetadata": "No hay más metadatos seguros."

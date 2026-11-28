@@ -149,9 +149,8 @@ describe('release app requirements generation', () => {
         expect(authority).toContain(
             `const appRuntimeProfile = '${APP_RUNTIME_ENVIRONMENT.runtimeProfile}'`,
         )
-        expect(authority).toContain(
-            `const appRuntimeVersion = '${APP_RUNTIME_ENVIRONMENT.platformApi}'`,
-        )
+        // The context reports what each installation negotiated, never one platform-wide version.
+        expect(authority).not.toContain('appRuntimeVersion')
         const dockerfile = await readFile(resolve(root, 'docker/production/Dockerfile'), 'utf8')
         expect(dockerfile).toContain(
             'COPY docker/production/apps/catalog/ /usr/share/rentnerproxy/app-catalog/',
