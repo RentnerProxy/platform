@@ -61,6 +61,7 @@ const idempotencyConflict = new AppRuntimeProblem(
     'idempotencyConflict',
     'Idempotency key was reused.',
 )
+const operationNotFound = new AppRuntimeProblem(404, 'notFound', 'App API operation was not found.')
 const handoffCommitted = new AppRuntimeProblem(
     409,
     'handoffCommitted',
@@ -291,6 +292,10 @@ export async function executeLegacyHandoffInTransaction(
     sources: LegacyFeatureHandoffSources,
 ): Promise<LegacyHandoffStatus | LegacyHandoffPart> {
     const authority = await authorizeDomain(transaction, credentials, request.domain)
+    // Abort exists since protocol 1.1.0: for an app that negotiated less it is an unknown
+    // operation, exactly as the gateway answers a route it does not have.
+    if (request.operation === 'abortLegacyHandoff' && !authority.reportsAvailability)
+        throw operationNotFound
     if (request.operation === 'beginLegacyHandoff')
         await bindRequestKey(transaction, authority, 'begin', request.key, [request.domain])
     if (request.operation === 'commitLegacyHandoff')

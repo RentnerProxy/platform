@@ -1054,15 +1054,18 @@ integrationTest(
             // Another installation's handoff is a conflict for the newer apps as well.
             expect((await api.status(current, 'dns')).status).toBe(409)
             const { digest } = begun.body as { digest: string }
-            // An old app may refuse too; it never sees the record it leaves behind.
-            const refused = await api.abort(old, 'dns', handoffAbort(digest), 'abort-1')
-            expect(refused.body).toStrictEqual({ domain: 'dns', state: 'platform' })
-            expect((await api.status(old, 'dns')).body).toStrictEqual({
-                domain: 'dns',
-                state: 'platform',
+            // Abort is a protocol 1.1.0 operation: an app that negotiated 1.0.0 gets the answer of
+            // an unknown operation and its handoff stays as it was.
+            expect(await api.abort(old, 'dns', handoffAbort(digest), 'abort-1')).toMatchObject({
+                status: 404,
+                body: { code: 'notFound' },
             })
-            // Records are per installation: the others never refused.
-            expect((await api.status(current, 'dns')).body).toMatchObject({ refused: null })
+            expect((await api.status(old, 'dns')).body).toMatchObject({
+                state: 'exported',
+                digest,
+            })
+            expect(dns.state.restores).toBe(0)
+            expect((await api.status(current, 'dns')).status).toBe(409)
         } finally {
             await harness.release()
         }
