@@ -29,7 +29,11 @@ import {
     isLocalAppRuntimePermissionKey,
     sameAppRuntimeCapability,
 } from './authority-policy.server.ts'
-import { isAppRuntimeIdentity, lockAppRuntimeInstallation } from './authority.server.ts'
+import {
+    effectiveUiBridgeVersion,
+    isAppRuntimeIdentity,
+    lockAppRuntimeInstallation,
+} from './authority.server.ts'
 import {
     appCapabilitySchema,
     appIncidentCategoriesSchema,
@@ -149,7 +153,7 @@ export async function registerAppRuntimeGenerationInTransaction(
             previous.hasUi === hasUi &&
             previous.appProtocolVersion === declaredVersions.appProtocol &&
             previous.platformApiVersion === declaredVersions.platformApi &&
-            previous.uiBridgeVersion === declaredVersions.uiBridge &&
+            effectiveUiBridgeVersion(previous) === declaredVersions.uiBridge &&
             JSON.stringify(previous.capabilities) === JSON.stringify(declaredCapabilities) &&
             JSON.stringify(previous.permissionKeys) === JSON.stringify(declaredPermissions) &&
             JSON.stringify(previous.providerProfiles) === JSON.stringify(declaredProviders) &&

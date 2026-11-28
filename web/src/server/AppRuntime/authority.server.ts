@@ -213,6 +213,17 @@ export async function readAppRuntimeLeaseInTransaction(
     return { expiresAt: generation.leaseExpiresAt.getTime() }
 }
 
+/**
+ * The bridge version of a generation. Rows written before negotiated versions existed have none:
+ * a generation with a UI then speaks 1.0.0, and a headless one has no bridge.
+ */
+export function effectiveUiBridgeVersion(row: {
+    readonly hasUi: boolean
+    readonly uiBridgeVersion: string | null
+}): string | null {
+    return row.uiBridgeVersion ?? (row.hasUi ? '1.0.0' : null)
+}
+
 export async function readAppRuntimeContextInTransaction(
     transaction: AuthTransaction,
     identity: AppRuntimeIdentity,
@@ -246,8 +257,8 @@ export async function readAppRuntimeContextInTransaction(
         versions: {
             appProtocol: generation.appProtocolVersion,
             platformApi: generation.platformApiVersion,
-            ...(generation.hasUi && generation.uiBridgeVersion !== null
-                ? { uiBridge: generation.uiBridgeVersion }
+            ...(generation.hasUi && effectiveUiBridgeVersion(generation) !== null
+                ? { uiBridge: effectiveUiBridgeVersion(generation) }
                 : {}),
         },
         capabilities: [...capabilities.values()],

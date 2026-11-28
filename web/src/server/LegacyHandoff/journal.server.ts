@@ -289,8 +289,10 @@ export async function refuseLegacyFeatureHandoffInTransaction(
     const row = await lockJournalRow(transaction, domain)
     if (!row) return false
     if (row.installationId !== installationId) throw new LegacyFeatureHandoffError('conflict')
-    if (row.state === 'committed') throw new LegacyFeatureHandoffError('committed')
+    // The digest names the export being refused, so another digest is a conflict even after a
+    // commit; only a refusal of the recorded export reports that the handoff is committed.
     if (row.digest !== digest) throw new LegacyFeatureHandoffError('conflict')
+    if (row.state === 'committed') throw new LegacyFeatureHandoffError('committed')
     await abortLegacyFeatureHandoffInTransaction(transaction, domain, installationId, source)
     const detail = refusal.detail ?? null
     await transaction

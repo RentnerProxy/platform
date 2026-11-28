@@ -951,6 +951,10 @@ integrationTest(
                     .where(eq(legacyFeatureHandoffRefusals.installationId, app.installationId)),
             ).toEqual([])
             expect(await inspected()).not.toHaveProperty('refusals')
+            // Another digest is no refusal of the committed export.
+            expect(
+                await api.abort(app, 'dns', handoffAbort('f'.repeat(64)), 'abort-wrong'),
+            ).toMatchObject({ status: 409, body: { code: 'conflict' } })
             expect(await api.abort(app, 'dns', handoffAbort(final), 'abort-4')).toMatchObject({
                 status: 409,
                 body: { code: 'handoffCommitted' },
@@ -1103,6 +1107,46 @@ integrationTest(
             })
             const text = JSON.stringify(events)
             for (const forbidden of [detail, secret, digest]) expect(text).not.toContain(forbidden)
+        } finally {
+            await harness.release()
+        }
+    },
+    handoffTestTimeoutMs,
+)
+
+integrationTest(
+    'a migrated UI generation without a stored bridge version speaks 1.0.0 and replays its registration',
+    async () => {
+        const harness = await createHarness(['dns'], 94)
+        const { db, install, activate, control } = harness
+        try {
+            const api = harness.handoffApi({})
+            const ui = await install('test.migrated-ui', ['dns'], [providerGrant('dns')])
+            const headless = await install(
+                'test.migrated-headless',
+                ['dns'],
+                [providerGrant('dns')],
+            )
+            await Promise.all([ui, headless].map(activate))
+            // Register the UI app again as a UI generation, as a migrated row would be.
+            await db
+                .update(appRuntimeGenerations)
+                .set({ hasUi: true, uiBridgeVersion: null })
+                .where(eq(appRuntimeGenerations.installationId, ui.installationId))
+            expect((await api.context(ui)).body).toMatchObject({
+                versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
+            })
+            const replay = {
+                leaseExpiresAt: leaseExpiresAt(),
+                capabilities: [],
+                providerProfiles: ['dns'],
+                hasUi: true,
+                versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
+            }
+            expect(await control('register', ui, replay)).toBe(204)
+            // A headless row stays without a bridge.
+            const reply = (await api.context(headless)).body as { versions: object }
+            expect(reply.versions).toEqual({ appProtocol: '1.0.0', platformApi: '1.0.0' })
         } finally {
             await harness.release()
         }

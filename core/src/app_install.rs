@@ -316,8 +316,23 @@ impl Installer {
         manifest: &Value,
         environment: &ManifestEnvironment<'_>,
     ) -> io::Result<()> {
+        // An app is compatible when it negotiates versions and the manifest passes the check
+        // against exactly those versions: a range that ends below the offered version, such as
+        // `>=1.0.0 <1.1.0`, still runs with the version it negotiates.
+        let negotiated = self
+            .contracts
+            .negotiate_versions(manifest, environment)
+            .map_err(invalid_contract)?;
         self.contracts
-            .check_manifest_compatibility(manifest, environment)
+            .check_manifest_compatibility(
+                manifest,
+                &ManifestEnvironment {
+                    platform_api: &negotiated.platform_api,
+                    app_protocol: &negotiated.app_protocol,
+                    ui_bridge: negotiated.ui_bridge.as_deref(),
+                    ..*environment
+                },
+            )
             .map_err(invalid_contract)?;
         if declares_engine_providers(manifest, environment) {
             Ok(())

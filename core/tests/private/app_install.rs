@@ -527,6 +527,9 @@ fn install_advertises_protocol_1_1_0_to_apps_that_require_it() {
         (">=1.1.0 <2.0.0", ">=1.1.0 <2.0.0", true),
         (">=1.2.0 <2.0.0", ">=1.0.0 <2.0.0", false),
         (">=1.0.0 <2.0.0", ">=1.2.0 <2.0.0", false),
+        // A capped range ends below the advertised version, yet the app negotiates 1.0.0.
+        (">=1.0.0 <1.1.0", ">=1.0.0 <1.1.0", true),
+        (">=1.0.0 <1.1.0", ">=1.2.0 <2.0.0", false),
     ] {
         let mut manifest = manifest();
         manifest["requires"]["platformApi"] = json!(platform_api);
@@ -551,6 +554,7 @@ fn apps_negotiate_the_lower_bound_of_each_manifest_range() {
     for (range, negotiated) in [
         (">=1.0.0 <2.0.0", Some("1.0.0")),
         (">=1.1.0 <2.0.0", Some("1.1.0")),
+        (">=1.0.0 <1.1.0", Some("1.0.0")),
         (">=1.2.0 <2.0.0", None),
     ] {
         let mut manifest = manifest();
