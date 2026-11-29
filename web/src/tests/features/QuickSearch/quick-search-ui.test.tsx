@@ -13,6 +13,7 @@ import useQuickAction from '@/shared/QuickActions/Hooks/useQuickActions.ts'
 import { useQuickActions } from '@/shared/QuickActions/Hooks/useQuickActions.ts'
 import { QUICK_SEARCH_ACTIONS } from '@/config/quick-search.config.ts'
 import type { QuickSearchActionId } from '@/lib/QuickSearch/Types/quick-search.types.ts'
+import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register()
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -29,6 +30,36 @@ await Promise.all(
         mock.module(`@/features/Admin/${path}/middleware.ts`, () => ({ [name!]: lookups[index] })),
     ),
 )
+
+// An app that declares pages; the provider is replaced so a test can set the inventory.
+const pagesApp: AppUiSummary = {
+    appId: 'test.extensions',
+    installationId: 'test-extensions',
+    generation: 1,
+    uiBridgeVersion: '1.2.0',
+    name: 'Watcher',
+    slots: ['search'],
+    routes: ['overview', 'checks'],
+    dialogs: [],
+    events: [],
+    permissionKeys: [],
+    extensionCatalog: '1.0.0',
+    pages: [
+        {
+            id: 'checks',
+            route: 'checks',
+            title: 'Health checks',
+            group: 'operations',
+            icon: 'activity',
+        },
+    ],
+}
+let appInventory: { apps: AppUiSummary[]; refresh: () => Promise<AppUiSummary[]> } | null = null
+const realAppUiProvider = await import('@/features/AppUi/AppUiProvider.tsx')
+await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
+    ...realAppUiProvider,
+    useAppUi: () => appInventory,
+}))
 
 const { act, useState } = await import('react')
 const { createRoot } = await import('react-dom/client')
@@ -119,6 +150,7 @@ async function mount(permissions: readonly string[] = allPermissions, platform =
                 '/ddns',
                 '/users',
                 '/roles',
+                '/apps/$installationId/{-$routeId}',
             ].map((path) => createRoute({ getParentRoute: () => routeRoot, path })),
         ),
         history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -212,6 +244,7 @@ afterEach(async () => {
     if (originalPlatform) Object.defineProperty(navigator, 'platform', originalPlatform)
     else Reflect.deleteProperty(navigator, 'platform')
     document.body.replaceChildren()
+    appInventory = null
     for (const lookup of lookups) {
         lookup.mockReset()
         lookup.mockImplementation(emptyLookup)
@@ -537,6 +570,30 @@ describe('global quick search', () => {
             expect(document.activeElement === input()).toBe(true)
         },
     )
+
+    test('finds a declared app page by its title or app name and opens its route', async () => {
+        appInventory = { apps: [pagesApp], refresh: async () => [pagesApp] }
+        const { trigger, router } = await mount([PERMISSIONS.APP_ACCESS])
+        await click(trigger)
+        await query('watcher')
+        // The app declares pages, so its old search slot no longer adds a second entry.
+        expect(document.querySelectorAll('[role="option"]')).toHaveLength(1)
+        expect(selectedText()).toContain('Health checks')
+        expect(selectedText()).toContain('Watcher')
+        await key(input(), 'Enter')
+        expect(router.state.location.pathname).toBe('/apps/test-extensions/checks')
+        expect(router.state.location.search).toEqual({})
+    })
+
+    test('reports an app page that disappeared before it opens', async () => {
+        appInventory = { apps: [pagesApp], refresh: async () => [{ ...pagesApp, pages: [] }] }
+        const { trigger, router } = await mount([PERMISSIONS.APP_ACCESS])
+        await click(trigger)
+        await query('health')
+        expect(selectedText()).toContain('Health checks')
+        await key(input(), 'Enter')
+        expect(router.state.location.pathname).toBe('/')
+    })
 
     test('searches every allowed category and confirms an exact target before keyboard navigation', async () => {
         for (const [index, lookup] of lookups.entries())

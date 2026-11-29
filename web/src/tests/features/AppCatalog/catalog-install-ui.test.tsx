@@ -176,6 +176,7 @@ test('installs the signed selection and opens it after authorized app discovery'
                 dialogs: [],
                 events: [],
                 permissionKeys: [],
+                pages: [],
             },
         ]
         await act(async () => button('Refresh catalog')!.click())

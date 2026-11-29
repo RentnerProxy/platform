@@ -20,6 +20,9 @@ const app: AppUiSummary = {
     dialogs: ['confirm-save'],
     events: [],
     permissionKeys: ['greeting-read', 'greeting-write'],
+    pages: [
+        { id: 'navigation', route: 'overview', title: 'Greeting', group: 'apps', icon: 'puzzle' },
+    ],
 }
 
 let theme: 'light' | 'dark' = 'light'

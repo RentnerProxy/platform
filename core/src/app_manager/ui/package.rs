@@ -31,6 +31,7 @@ const MAX_SCHEMA_PATTERNS: usize = 8;
 const MAX_PATTERN_BYTES: usize = 1024;
 const MAX_PATTERN_ENGINE_BYTES: usize = 32 * 1024;
 const MAX_NATIVE_PRESENTATION_BYTES: usize = 8 * 1024;
+const MAX_EXTENSIONS_BYTES: usize = 8 * 1024;
 
 #[cfg(test)]
 #[path = "../../../tests/private/app_ui_package.rs"]
@@ -53,6 +54,10 @@ pub(super) struct Metadata {
     events: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     native_presentation: Option<Value>,
+    /// The `x-rentnerproxy-extensions` document. The web validates its targets, so the core
+    /// only bounds it, the same way it bounds the native presentation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extensions: Option<Value>,
 }
 
 pub(in crate::app_manager) struct Package {
@@ -151,7 +156,16 @@ impl Package {
             return Err(invalid());
         }
         routes.insert(0, "overview".into());
-        let native_presentation = document.as_ref().and_then(read_native_presentation);
+        let native_presentation = document.as_ref().and_then(|document| {
+            read_bounded_object(
+                document,
+                "x-rentnerproxy-native-ui",
+                MAX_NATIVE_PRESENTATION_BYTES,
+            )
+        });
+        let extensions = document.as_ref().and_then(|document| {
+            read_bounded_object(document, "x-rentnerproxy-extensions", MAX_EXTENSIONS_BYTES)
+        });
         let operations = document.as_ref().map_or_else(BTreeMap::new, |document| {
             read_operations(document, &permission_keys, &capabilities)
         });
@@ -169,6 +183,7 @@ impl Package {
             dialogs,
             events,
             native_presentation,
+            extensions,
         };
         Ok(Some(Self {
             metadata,
@@ -182,11 +197,10 @@ impl Package {
     }
 }
 
-fn read_native_presentation(document: &Value) -> Option<Value> {
-    let presentation = document.get("x-rentnerproxy-native-ui")?;
-    (presentation.is_object()
-        && serde_json::to_vec(presentation).ok()?.len() <= MAX_NATIVE_PRESENTATION_BYTES)
-        .then(|| presentation.clone())
+/// A top-level declaration the web interprets: an object within the byte limit, or nothing.
+fn read_bounded_object(document: &Value, key: &str, limit: usize) -> Option<Value> {
+    let value = document.get(key)?;
+    (value.is_object() && serde_json::to_vec(value).ok()?.len() <= limit).then(|| value.clone())
 }
 
 fn invalid() -> io::Error {

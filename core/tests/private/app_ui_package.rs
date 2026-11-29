@@ -110,6 +110,9 @@ fn package_load_combines_manifest_and_openapi_metadata() {
     });
     let presentation = json!({"formatVersion": 1, "pages": []});
     document["x-rentnerproxy-native-ui"] = presentation.clone();
+    // The core passes the extension document through for the web to validate.
+    let extensions = json!({"version": "1.0.0", "extensions": [{"target": "future.target"}]});
+    document["x-rentnerproxy-extensions"] = extensions.clone();
     fs::write(temp.path().join("api.json"), document.to_string()).unwrap();
     let package = Package::load(&staged, "demo".into(), 7, 20_000)
         .unwrap()
@@ -121,19 +124,34 @@ fn package_load_combines_manifest_and_openapi_metadata() {
             "archiveSha256": "a".repeat(64), "name": "Example", "entrypoint": "ui/index.html",
             "slots": ["apps"], "permissionKeys": ["read"], "routes": ["overview", "settings"],
             "dialogs": ["edit"], "events": ["changed"], "nativePresentation": presentation,
+            "extensions": extensions,
         })
     );
     assert_eq!(package.operations.keys().collect::<Vec<_>>(), &["greeting"]);
 }
 
 #[test]
-fn native_presentation_stays_within_its_metadata_budget() {
-    assert!(read_native_presentation(&json!({})).is_none());
-    assert!(read_native_presentation(&json!({"x-rentnerproxy-native-ui": []})).is_none());
-    let oversized = json!({
-        "x-rentnerproxy-native-ui": {"label": "x".repeat(MAX_NATIVE_PRESENTATION_BYTES)}
-    });
-    assert!(read_native_presentation(&oversized).is_none());
+fn interpreted_declarations_stay_within_their_metadata_budgets() {
+    for (key, limit) in [
+        ("x-rentnerproxy-native-ui", MAX_NATIVE_PRESENTATION_BYTES),
+        ("x-rentnerproxy-extensions", MAX_EXTENSIONS_BYTES),
+    ] {
+        let declared = |value: Value| {
+            let mut document = json!({});
+            document[key] = value;
+            document
+        };
+        assert!(read_bounded_object(&json!({}), key, limit).is_none());
+        assert!(read_bounded_object(&declared(json!([])), key, limit).is_none());
+        let fitting = json!({"label": "x".repeat(limit - 12)});
+        assert_eq!(serde_json::to_vec(&fitting).unwrap().len(), limit);
+        assert_eq!(
+            read_bounded_object(&declared(fitting.clone()), key, limit),
+            Some(fitting)
+        );
+        let oversized = declared(json!({"label": "x".repeat(limit)}));
+        assert!(read_bounded_object(&oversized, key, limit).is_none());
+    }
 }
 
 #[test]
@@ -164,6 +182,7 @@ fn full_app_inventory_fits_with_maximum_presentation_metadata() {
         dialogs: ids.clone(),
         events: ids,
         native_presentation: Some(descriptor),
+        extensions: Some(json!({"label": "x".repeat(MAX_EXTENSIONS_BYTES - 12)})),
     };
     let inventory = serde_json::to_vec(&vec![&metadata; 256]).unwrap();
     assert!(inventory.len() <= super::super::MAX_LIST_RESPONSE_BYTES);

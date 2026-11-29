@@ -21,6 +21,8 @@ import {
 } from '@/lib/QuickSearch/quickSearchActions.ts'
 import { useQuickActions } from '@/shared/QuickActions/Hooks/useQuickActions.ts'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
+import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
+import { nativeText } from '@/lib/AppUi/native-presentation.ts'
 import { searchProxyHostsHandler } from '@/features/Admin/ProxyHostManagement/middleware.ts'
 import { searchRedirectHostsHandler } from '@/features/Admin/RedirectHostManagement/middleware.ts'
 import { searchCertificatesHandler } from '@/features/Admin/CertificateManagement/middleware.ts'
@@ -43,7 +45,7 @@ export default function useQuickSearchLogic({
     onNavigate,
 }: QuickSearchProps): QuickSearchLogicResult {
     const runAction = useAsyncAction()
-    const { t } = useTranslationStore()
+    const { t, locale } = useTranslationStore()
     const navigate = useNavigate()
     const actions = useQuickActions()
     const appUi = useAppUi()
@@ -96,18 +98,45 @@ export default function useQuickSearchLogic({
         ...getQuickSearchActions(permissions, term, t),
         ...getQuickSearchNavigation(permissions, term, t, roles),
     ]
+    const apps = appUi?.apps ?? []
     results.push(
-        ...(appUi?.apps ?? [])
-            .filter((app) => app.slots.includes('search') && matchesQuickSearch(term, app.name))
-            .slice(0, QUICK_SEARCH_LIMIT)
-            .map((app) => ({
-                id: `app:${app.installationId}`,
-                label: app.name,
-                detail: '',
-                category: 'apps' as const,
-                to: '/apps/$installationId/{-$routeId}' as const,
-                installationId: app.installationId,
-            })),
+        ...[
+            ...apps
+                .filter(
+                    (app) =>
+                        app.extensionCatalog === undefined &&
+                        app.slots.includes('search') &&
+                        matchesQuickSearch(term, app.name),
+                )
+                .map((app) => ({
+                    id: `app:${app.installationId}`,
+                    label: app.name,
+                    detail: '',
+                    category: 'apps' as const,
+                    to: '/apps/$installationId/{-$routeId}' as const,
+                    installationId: app.installationId,
+                })),
+            // Declared pages are found by their own title or by the app's name.
+            ...apps.flatMap((app) =>
+                app.extensionCatalog === undefined
+                    ? []
+                    : app.pages.flatMap((page) => {
+                          const label = nativeText(page.title, locale)
+                          if (!matchesQuickSearch(term, `${label} ${app.name}`)) return []
+                          return [
+                              {
+                                  id: `app-page:${app.installationId}:${page.id}`,
+                                  label,
+                                  detail: label === app.name ? '' : app.name,
+                                  category: 'apps' as const,
+                                  to: '/apps/$installationId/{-$routeId}' as const,
+                                  installationId: app.installationId,
+                                  pageId: page.id,
+                              },
+                          ]
+                      }),
+            ),
+        ].slice(0, QUICK_SEARCH_LIMIT),
     )
     let hasErrors = false
     let isLoading = canSearch && isDebouncing
@@ -181,18 +210,28 @@ export default function useQuickSearchLogic({
             if (result.to === '/account') {
                 await navigate({ to: '/account', search: { section: result.section } })
             } else if (result.to === '/apps/$installationId/{-$routeId}') {
-                const apps = await appUi?.refresh()
-                const app = apps?.find(
-                    (candidate) =>
-                        candidate.installationId === result.installationId &&
-                        candidate.slots.includes('search'),
+                const current = await appUi?.refresh()
+                const app = current?.find(
+                    (candidate) => candidate.installationId === result.installationId,
                 )
-                if (!app) throw new Error('unavailable')
+                // Re-check that the page, or the slot-only search entry, is still offered.
+                const page = app?.pages.find((candidate) => candidate.id === result.pageId)
+                if (
+                    !app ||
+                    (result.pageId === undefined
+                        ? app.extensionCatalog !== undefined || !app.slots.includes('search')
+                        : !page)
+                )
+                    throw new Error('unavailable')
                 if (attempt.current !== selection || selectionScope.current !== scope) return
                 await navigate({
                     to: result.to,
-                    params: { installationId: app.installationId, routeId: undefined },
-                    search: { slot: 'search' },
+                    params: {
+                        installationId: app.installationId,
+                        routeId:
+                            !page || page.route === appUiDefaultRoute(app) ? undefined : page.route,
+                    },
+                    search: page ? {} : { slot: 'search' },
                 })
             } else {
                 await navigate({ to: result.to })

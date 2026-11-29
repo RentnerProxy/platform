@@ -11,7 +11,6 @@ import {
     KeyRound,
     LayoutDashboard,
     PackageSearch,
-    Puzzle,
     Settings2,
     Network,
     Import,
@@ -22,6 +21,8 @@ import {
     UsersRound,
 } from 'lucide-react'
 
+import AppExtensionIcon from '@/features/AppUi/Components/AppExtensionIcon.tsx'
+import { nativeText } from '@/lib/AppUi/native-presentation.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 
 import useApplicationNavigationLogic from './Hooks/useApplicationNavigationLogic.ts'
@@ -37,7 +38,7 @@ export default function ApplicationNavigation({
     groupPreferences,
     onGroupChange,
 }: ApplicationNavigationProps) {
-    const { t } = useTranslationStore()
+    const { t, locale } = useTranslationStore()
     const { state, handler } = useApplicationNavigationLogic(items, groupPreferences, onGroupChange)
 
     return (
@@ -77,7 +78,7 @@ export default function ApplicationNavigation({
                             </span>
                             <span className="flex shrink-0 items-center gap-2 text-mist-400">
                                 <span className="tabular-nums">
-                                    {group.items.length + group.installedApps.length}
+                                    {group.items.length + group.appPages.length}
                                 </span>
                                 <ChevronDown
                                     aria-hidden="true"
@@ -218,26 +219,30 @@ export default function ApplicationNavigation({
                                     )}
                                 </Link>
                             ))}
-                            {group.installedApps.map((app) => (
+                            {group.appPages.map((page) => (
                                 <Link
-                                    key={app.installationId}
+                                    key={page.key}
                                     to="/apps/$installationId/{-$routeId}"
                                     params={{
-                                        installationId: app.installationId,
-                                        routeId: undefined,
+                                        installationId: page.installationId,
+                                        routeId: page.routeId,
                                     }}
                                     search={{}}
-                                    activeOptions={{ includeSearch: false }}
+                                    activeOptions={{ exact: page.exact, includeSearch: false }}
                                     onClick={onNavigate}
-                                    className={linkClassName}
-                                    activeProps={activeProps}
+                                    className={
+                                        page.active
+                                            ? `${linkClassName} ${activeProps.className}`
+                                            : linkClassName
+                                    }
                                 >
-                                    <Puzzle
-                                        aria-hidden="true"
+                                    <AppExtensionIcon
+                                        icon={page.icon}
                                         className="size-4 shrink-0"
-                                        strokeWidth={1.8}
                                     />
-                                    <span className="truncate">{app.name}</span>
+                                    <span className="truncate">
+                                        {nativeText(page.title, locale)}
+                                    </span>
                                 </Link>
                             ))}
                         </div>

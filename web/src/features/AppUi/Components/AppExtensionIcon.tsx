@@ -1,0 +1,92 @@
+import {
+    Activity,
+    Archive,
+    Bell,
+    Boxes,
+    Calendar,
+    ChartColumn,
+    ChartLine,
+    Cloud,
+    Container,
+    Cpu,
+    Database,
+    FileText,
+    Gauge,
+    Globe,
+    HardDrive,
+    HeartPulse,
+    KeyRound,
+    Layers,
+    ListChecks,
+    Lock,
+    Mail,
+    Map as MapIcon,
+    Network,
+    Puzzle,
+    Radar,
+    Route,
+    Scale,
+    Server,
+    Settings,
+    Shield,
+    ShieldCheck,
+    Terminal,
+    UsersRound,
+    Workflow,
+    Wrench,
+    Zap,
+    type LucideIcon,
+} from 'lucide-react'
+
+import type { AppUiIcon } from '@/lib/AppUi/contract.ts'
+
+const icons = {
+    activity: Activity,
+    archive: Archive,
+    bell: Bell,
+    boxes: Boxes,
+    calendar: Calendar,
+    'chart-column': ChartColumn,
+    'chart-line': ChartLine,
+    cloud: Cloud,
+    container: Container,
+    cpu: Cpu,
+    database: Database,
+    'file-text': FileText,
+    gauge: Gauge,
+    globe: Globe,
+    'hard-drive': HardDrive,
+    'heart-pulse': HeartPulse,
+    'key-round': KeyRound,
+    layers: Layers,
+    'list-checks': ListChecks,
+    lock: Lock,
+    mail: Mail,
+    map: MapIcon,
+    network: Network,
+    puzzle: Puzzle,
+    radar: Radar,
+    route: Route,
+    scale: Scale,
+    server: Server,
+    settings: Settings,
+    shield: Shield,
+    'shield-check': ShieldCheck,
+    terminal: Terminal,
+    'users-round': UsersRound,
+    workflow: Workflow,
+    wrench: Wrench,
+    zap: Zap,
+} satisfies Record<AppUiIcon, LucideIcon>
+
+/** An icon from the platform set an app extension names; apps never supply their own artwork. */
+export default function AppExtensionIcon({
+    icon,
+    className,
+}: {
+    icon: AppUiIcon
+    className?: string
+}) {
+    const Icon = icons[icon]
+    return <Icon aria-hidden="true" className={className} strokeWidth={1.8} />
+}
