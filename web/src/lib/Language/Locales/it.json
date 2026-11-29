@@ -437,7 +437,7 @@
             "dialogs": "Finestre di conferma",
             "dialogsHint": "Gli ID delle finestre che l'app può aprire, separati da virgole.",
             "host": "ID host",
-            "hostHint": "L'UUID dell'host proxy per cui si apre la finestra.",
+            "hostHint": "L'ID dell'host proxy per cui si apre la finestra.",
             "noHost": "Nessun host selezionato",
             "apply": "Applica",
             "reload": "Ricarica",

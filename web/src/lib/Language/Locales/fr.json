@@ -437,7 +437,7 @@
             "dialogs": "Dialogues de confirmation",
             "dialogsHint": "Les identifiants de dialogue que l'app peut ouvrir, séparés par des virgules.",
             "host": "ID de l'hôte",
-            "hostHint": "L'UUID de l'hôte proxy pour lequel le dialogue s'ouvre.",
+            "hostHint": "L'ID de l'hôte proxy pour lequel le dialogue s'ouvre.",
             "noHost": "Aucun hôte sélectionné",
             "apply": "Appliquer",
             "reload": "Recharger",

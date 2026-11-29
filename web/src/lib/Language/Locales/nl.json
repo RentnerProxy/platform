@@ -416,7 +416,7 @@
             "dialogs": "Bevestigingsdialogen",
             "dialogsHint": "De dialoog-ID’s die de app mag openen, gescheiden door komma’s.",
             "host": "Host-ID",
-            "hostHint": "De UUID van de proxyhost waarvoor de dialoog opent.",
+            "hostHint": "De ID van de proxyhost waarvoor de dialoog opent.",
             "noHost": "Geen host geselecteerd",
             "apply": "Toepassen",
             "reload": "Opnieuw laden",

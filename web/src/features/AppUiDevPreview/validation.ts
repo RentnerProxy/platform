@@ -19,7 +19,8 @@ export const appUiDevPreviewSearch = z.object({
     keys: z.string().regex(keyList).catch(''),
     dialogs: z.string().regex(keyList).catch(''),
     name: z.string().trim().min(1).max(80).catch('App preview'),
-    host: z.uuid().optional().catch(undefined),
+    // A platform host ID is a UUID; the dev stubs of apps also use readable record IDs.
+    host: z.string().regex(recordId).optional().catch(undefined),
 })
 
 export type AppUiDevPreviewSearch = z.infer<typeof appUiDevPreviewSearch>

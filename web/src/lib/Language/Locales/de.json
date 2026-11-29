@@ -435,7 +435,7 @@
             "dialogs": "Bestätigungsdialoge",
             "dialogsHint": "Die Dialog-IDs, die die App öffnen darf, durch Kommas getrennt.",
             "host": "Host-ID",
-            "hostHint": "Die UUID des Proxy-Hosts, für den sich der Dialog öffnet.",
+            "hostHint": "Die ID des Proxy-Hosts, für den sich der Dialog öffnet.",
             "noHost": "Kein Host ausgewählt",
             "apply": "Übernehmen",
             "reload": "Neu laden",

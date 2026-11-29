@@ -439,7 +439,7 @@
             "dialogs": "Okna potwierdzenia",
             "dialogsHint": "Identyfikatory okien, które aplikacja może otworzyć, oddzielone przecinkami.",
             "host": "ID hosta",
-            "hostHint": "UUID hosta proxy, dla którego otwiera się okno.",
+            "hostHint": "ID hosta proxy, dla którego otwiera się okno.",
             "noHost": "Nie wybrano hosta",
             "apply": "Zastosuj",
             "reload": "Załaduj ponownie",

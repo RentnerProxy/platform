@@ -128,7 +128,7 @@ describe('app UI dev preview settings', () => {
                 keys: 'Monitor',
                 dialogs: 'a,,b',
                 name: '   ',
-                host: 'not-a-host',
+                host: 'Not A Host!',
             }),
         ).toEqual({ ...defaults, route: undefined, host: undefined })
     })
