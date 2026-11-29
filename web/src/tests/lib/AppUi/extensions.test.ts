@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import { APP_EXTENSION_CATALOG } from '@/config/app-extensions.config.ts'
-import { appUiPages, resolveAppExtensions, type AppExtensionSource } from '@/lib/AppUi/extensions.ts'
+import {
+    appUiPages,
+    resolveAppExtensions,
+    type AppExtensionSource,
+} from '@/lib/AppUi/extensions.ts'
 
 const page = {
     target: 'app.page',
@@ -56,7 +60,10 @@ describe('resolveAppExtensions', () => {
             { version: '1.0.0', extensions: 'app.page' },
             {
                 version: '1.0.0',
-                extensions: Array.from({ length: APP_EXTENSION_CATALOG.maxEntries + 1 }, () => page),
+                extensions: Array.from(
+                    { length: APP_EXTENSION_CATALOG.maxEntries + 1 },
+                    () => page,
+                ),
             },
         ])
             expect(resolveAppExtensions(source(document))).toBeUndefined()
@@ -143,7 +150,13 @@ describe('appUiPages', () => {
     test('keeps one apps entry for a slot-only navigation app', () => {
         expect(appUiPages(source(undefined, ['navigation']), [])).toEqual({
             pages: [
-                { id: 'navigation', route: 'overview', title: 'Watcher', group: 'apps', icon: 'puzzle' },
+                {
+                    id: 'navigation',
+                    route: 'overview',
+                    title: 'Watcher',
+                    group: 'apps',
+                    icon: 'puzzle',
+                },
             ],
         })
         expect(appUiPages(source(undefined, ['proxyHostTab']), [])).toEqual({ pages: [] })

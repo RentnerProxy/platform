@@ -86,7 +86,10 @@ export default function InstalledAppCard({
                 {canOpen ? (
                     <Link
                         to="/apps/$installationId/{-$routeId}"
-                        params={{ installationId: installation.installationId, routeId: openRouteId }}
+                        params={{
+                            installationId: installation.installationId,
+                            routeId: openRouteId,
+                        }}
                         search={{}}
                         className={buttonClassName('secondary')}
                     >

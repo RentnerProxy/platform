@@ -26,7 +26,13 @@ const navigationApp: AppUiSummary = {
     events: [],
     permissionKeys: [],
     pages: [
-        { id: 'navigation', route: 'overview', title: 'Navigation app', group: 'apps', icon: 'puzzle' },
+        {
+            id: 'navigation',
+            route: 'overview',
+            title: 'Navigation app',
+            group: 'apps',
+            icon: 'puzzle',
+        },
     ],
 }
 const slotApps: AppUiSummary[] = [
@@ -392,11 +398,8 @@ describe('application navigation groups', () => {
                 ['Security1', ['Watcher']],
                 ['Apps1', ['App catalog']],
             ])
-            const [checks, watch] = ['Health checks', 'Watcher'].map(
-                (label) =>
-                    [...container.querySelectorAll('a')].find(
-                        (link) => link.textContent === label,
-                    )!,
+            const [checks, watch] = ['Health checks', 'Watcher'].map((label) =>
+                [...container.querySelectorAll('a')].find((link) => link.textContent === label)!,
             )
             expect(checks?.getAttribute('href')).toBe('/apps/test-extensions/checks')
             expect(watch?.getAttribute('href')).toBe('/apps/test-extensions')

@@ -236,8 +236,13 @@ export default function ApplicationNavigation({
                                             : linkClassName
                                     }
                                 >
-                                    <AppExtensionIcon icon={page.icon} className="size-4 shrink-0" />
-                                    <span className="truncate">{nativeText(page.title, locale)}</span>
+                                    <AppExtensionIcon
+                                        icon={page.icon}
+                                        className="size-4 shrink-0"
+                                    />
+                                    <span className="truncate">
+                                        {nativeText(page.title, locale)}
+                                    </span>
                                 </Link>
                             ))}
                         </div>

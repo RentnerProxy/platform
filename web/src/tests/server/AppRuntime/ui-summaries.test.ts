@@ -128,14 +128,26 @@ describe('listAuthorizedAppUis', () => {
                 installationId: 'keys',
                 extensionCatalog: undefined,
                 pages: [
-                    { id: 'navigation', route: 'overview', title: 'keys', group: 'apps', icon: 'puzzle' },
+                    {
+                        id: 'navigation',
+                        route: 'overview',
+                        title: 'keys',
+                        group: 'apps',
+                        icon: 'puzzle',
+                    },
                 ],
             },
             {
                 installationId: 'legacy',
                 extensionCatalog: undefined,
                 pages: [
-                    { id: 'navigation', route: 'overview', title: 'legacy', group: 'apps', icon: 'puzzle' },
+                    {
+                        id: 'navigation',
+                        route: 'overview',
+                        title: 'legacy',
+                        group: 'apps',
+                        icon: 'puzzle',
+                    },
                 ],
             },
             {
@@ -143,7 +155,13 @@ describe('listAuthorizedAppUis', () => {
                 extensionCatalog: '1.0.0',
                 // The settings page needs the admin key, which this user does not hold.
                 pages: [
-                    { id: 'status', route: 'overview', title: 'status', group: 'operations', icon: 'activity' },
+                    {
+                        id: 'status',
+                        route: 'overview',
+                        title: 'status',
+                        group: 'operations',
+                        icon: 'activity',
+                    },
                 ],
             },
         ])
