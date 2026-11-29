@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
 import { expect, test } from 'bun:test'
 import {
+    MANAGED_BACKUP_APPLIANCE_INSPECT_FORMAT,
+    isManagedBackupJobOutcome,
     isManagedBackupSmokeDiagnostic,
+    managedBackupApplianceDiagnostic,
     managedBackupFailureDiagnostic,
+    managedBackupJobOutcome,
     managedBackupSupervisorDiagnostic,
 } from '../../../../../.github/scripts/ci/managed-backup-diagnostics.ts'
 import { smokeProgress } from '../../../../../.github/scripts/ci/production-smoke-ci.ts'
+import { managedBackupJobSchema } from '@/lib/Backups/validation.ts'
+
+const jobErrors = managedBackupJobSchema.shape.error.unwrap().options
 
 test('managed backup failures retain fixed phase, category and approved source without raw operands', () => {
     const error = new assert.AssertionError({
@@ -106,4 +113,105 @@ test('failed interrupt captures distinguish appliance OOM and exact supervisor r
         'Managed backup supervisor fatal=private-value',
     ])
         expect(progress.consume(invalid)).toBeUndefined()
+})
+
+test('failed managed backup jobs are named only through the job schema enums', () => {
+    for (const state of ['failed', 'interrupted'] as const) {
+        for (const error of [...jobErrors, null]) {
+            const outcome = managedBackupJobOutcome({ state, error })
+            expect(outcome).toBe(`state=${state} error=${error ?? 'none'}`)
+            expect(isManagedBackupJobOutcome(outcome!)).toBe(true)
+            expect(isManagedBackupSmokeDiagnostic('Managed backup job ' + outcome)).toBe(true)
+        }
+    }
+    for (const job of [
+        undefined,
+        { state: 'queued', error: null },
+        { state: 'running', error: null },
+        { state: 'succeeded', error: null },
+        { state: 'failed', error: 'private-token' },
+        { state: 'failed', error: 'none' },
+        { state: 'failed', error: undefined },
+        { state: 'FAILED', error: null },
+        { state: 'failed\nprivate-token', error: null },
+        { state: 'private-token', error: 'execution_failed' },
+    ])
+        expect(managedBackupJobOutcome(job)).toBeUndefined()
+})
+
+test('job outcome recognition rejects other states, unknown errors and extra payloads', () => {
+    for (const value of [
+        'state=running error=none',
+        'state=succeeded error=none',
+        'state=queued error=execution_failed',
+        'state=failed error=private_token',
+        'state=failed error=null',
+        'state=failed error=None',
+        'state=failed error=execution_failed private-token',
+        'state=failed error=none state=failed error=none',
+        'state=failed  error=none',
+        ' state=failed error=none',
+        'state=failed',
+        'error=none state=failed',
+        'state=failed error=none\n',
+        'state=failed error=none\r',
+    ])
+        expect(isManagedBackupJobOutcome(value)).toBe(false)
+    for (const line of [
+        'Managed backup job ',
+        'Managed backup job state=succeeded error=none',
+        'Managed backup job state=failed error=private_token',
+        'Managed backup job state=failed error=execution_failed private-token',
+        'Managed backup job state=failed error=none\n::warning::private-value',
+        'Managed backup jobs state=failed error=none',
+    ])
+        expect(isManagedBackupSmokeDiagnostic(line)).toBe(false)
+})
+
+test('backup CI forwards the smoke job outcome and keeps it as the diagnostic', () => {
+    const progress = smokeProgress('backups')
+    const line = 'Managed backup job state=interrupted error=interrupted'
+    expect(progress.consume(line)).toBe(line)
+    expect(progress.consume(line + ' private-token')).toBeUndefined()
+    expect(progress.consume('Managed backup job state=failed error=private_token')).toBeUndefined()
+    expect(progress.result(1).diagnostic).toBe(line)
+    expect(smokeProgress('production').consume(line)).toBeUndefined()
+})
+
+test('stopped appliance facts accept only a bounded exit code and literal OOM flag', () => {
+    const rendered = MANAGED_BACKUP_APPLIANCE_INSPECT_FORMAT.replace('{{.State.Running}}', 'false')
+        .replace('{{.State.ExitCode}}', '137')
+        .replace('{{.State.OOMKilled}}', 'true')
+    expect(managedBackupApplianceDiagnostic(rendered + '\n')).toBe(
+        'Managed backup appliance running=false exitCode=137 oomKilled=true',
+    )
+    for (const [exitCode, oomKilled] of [
+        [0, false],
+        [1, false],
+        [255, true],
+    ] as const) {
+        const line = managedBackupApplianceDiagnostic(
+            JSON.stringify({ running: false, exitCode, oomKilled }),
+        )
+        expect(line).toBe(
+            `Managed backup appliance running=false exitCode=${exitCode} oomKilled=${oomKilled}`,
+        )
+        expect(smokeProgress('backups').consume(line)).toBe(line)
+    }
+    for (const inspect of [
+        '{"running":false,"exitCode":256,"oomKilled":false}',
+        '{"running":false,"exitCode":-1,"oomKilled":false}',
+        '{"running":false,"exitCode":1.5,"oomKilled":false}',
+        '{"running":false,"exitCode":"137","oomKilled":false}',
+        '{"running":false,"exitCode":137,"oomKilled":"true"}',
+        '{"running":false,"exitCode":137,"oomKilled":1}',
+        '{"running":false,"exitCode":137}',
+        '{"running":false,"exitCode":137,"oomKilled":false,"error":"private-token"}',
+        'private-token',
+        '',
+    ]) {
+        const line = managedBackupApplianceDiagnostic(inspect)
+        expect(line).toBe('Managed backup appliance unavailable')
+        expect(line).not.toContain('private-token')
+    }
 })

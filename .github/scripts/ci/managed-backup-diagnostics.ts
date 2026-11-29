@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
-import type { ManagedBackupSmokeStage } from './Types/managed-backup-diagnostics.types.ts'
+import { z } from 'zod'
+import { managedBackupJobSchema } from '../../../web/src/lib/Backups/validation.ts'
+import type {
+    ManagedBackupJobOutcome,
+    ManagedBackupSmokeStage,
+} from './Types/managed-backup-diagnostics.types.ts'
 
 export const MANAGED_BACKUP_SMOKE_STAGES = [
     'setup',
@@ -51,6 +56,50 @@ const fatalCategories: ReadonlySet<string> = new Set([
     'unknown',
     'unavailable',
 ])
+// Only the schema's closed enums can name a job outcome; a terminal failure is the only one reported.
+const failedJobState = managedBackupJobSchema.shape.state.extract(['failed', 'interrupted'])
+const jobError = managedBackupJobSchema.shape.error.unwrap()
+/** `docker inspect` template whose output is accepted only as these three validated scalars. */
+export const MANAGED_BACKUP_APPLIANCE_INSPECT_FORMAT =
+    '{"running":{{.State.Running}},"exitCode":{{.State.ExitCode}},"oomKilled":{{.State.OOMKilled}}}'
+const applianceStateSchema = z.strictObject({
+    running: z.boolean(),
+    exitCode: z.number().int().min(0).max(255),
+    oomKilled: z.boolean(),
+})
+
+/** Name a failed or interrupted job by its schema enums only; any other value yields nothing. */
+export function managedBackupJobOutcome(
+    job: ManagedBackupJobOutcome | undefined,
+): string | undefined {
+    const state = failedJobState.safeParse(job?.state)
+    const error = jobError.nullable().safeParse(job?.error)
+    return state.success && error.success
+        ? `state=${state.data} error=${error.data ?? 'none'}`
+        : undefined
+}
+
+/** Accept exactly one formatted outcome: a failed state and a schema error or `none`. */
+export function isManagedBackupJobOutcome(value: string): boolean {
+    const match = /^state=([a-z_]+) error=([a-z_]+)$/u.exec(value)
+    return (
+        match !== null &&
+        failedJobState.safeParse(match[1]).success &&
+        (match[2] === 'none' || jobError.safeParse(match[2]).success)
+    )
+}
+
+/** Report validated container state scalars from {@link MANAGED_BACKUP_APPLIANCE_INSPECT_FORMAT} output. */
+export function managedBackupApplianceDiagnostic(inspect: string): string {
+    try {
+        const state = applianceStateSchema.parse(JSON.parse(inspect))
+        const line = `Managed backup appliance running=${state.running} exitCode=${state.exitCode} oomKilled=${state.oomKilled}`
+        if (isManagedBackupSmokeDiagnostic(line)) return line
+    } catch {
+        // Unexpected inspect output is never echoed.
+    }
+    return 'Managed backup appliance unavailable'
+}
 
 /** Classify only complete known supervisor fatal lines; incidental messages and log payloads never escape. */
 export function managedBackupSupervisorDiagnostic(logs: string): string {
@@ -63,7 +112,7 @@ export function managedBackupSupervisorDiagnostic(logs: string): string {
     return 'Managed backup supervisor fatal=' + category
 }
 
-/** Accept only fixed checkpoints, error categories and bounded locations in the three owned smoke sources. */
+/** Accept only fixed checkpoints, validated process and job facts, and bounded locations in the three owned smoke sources. */
 export function isManagedBackupSmokeDiagnostic(line: string): boolean {
     if (line.includes('\n') || line.includes('\r')) return false
     const fatal = /^Managed backup supervisor fatal=([a-z-]+)$/u.exec(line)
@@ -81,6 +130,8 @@ export function isManagedBackupSmokeDiagnostic(line: string): boolean {
         )
     )
         return true
+    if (line.startsWith('Managed backup job '))
+        return isManagedBackupJobOutcome(line.slice('Managed backup job '.length))
     const match =
         /^Managed backup (?:stage=([^\s]+)|failure stage=([^\s]+) category=(?:assertion|timeout|command|other)(?: at \.github\/scripts\/ci\/(?:managed-backups-smoke|fixtures\/(?:managed-backup-probe|managed-restore-probe))\.ts:[1-9]\d{0,6}:[1-9]\d{0,6})?)$/u.exec(
             line,

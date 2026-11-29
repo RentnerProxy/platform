@@ -9,7 +9,10 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { isOnlineRestoreDiagnostic } from './online-restore-diagnostics.ts'
 import {
+    MANAGED_BACKUP_APPLIANCE_INSPECT_FORMAT,
+    managedBackupApplianceDiagnostic,
     managedBackupFailureDiagnostic,
+    managedBackupJobOutcome,
     managedBackupSupervisorDiagnostic,
 } from './managed-backup-diagnostics.ts'
 import type { ManagedBackupSmokeStage } from './Types/managed-backup-diagnostics.types.ts'
@@ -197,14 +200,14 @@ export async function runManagedBackupsSmoke(): Promise<number> {
         console.log('PASS ' + message)
     }
     /** Inspect only bounded facts and classify exact fatal literals before cleanup destroys failure evidence. */
-    async function diagnoseInterruptedProbe(container: string) {
+    async function diagnoseStoppedAppliance(container: string) {
         try {
             const result = await runMaintenanceProcess(
                 smokeDockerArguments([
                     'docker',
                     'inspect',
                     '--format',
-                    '{"running":{{.State.Running}},"exitCode":{{.State.ExitCode}},"oomKilled":{{.State.OOMKilled}}}',
+                    MANAGED_BACKUP_APPLIANCE_INSPECT_FORMAT,
                     container,
                 ]),
                 {
@@ -215,20 +218,8 @@ export async function runManagedBackupsSmoke(): Promise<number> {
                 },
             )
             if (result.failed || !result.stopped) throw new Error('failure inspect unavailable')
-            const state = z
-                .strictObject({
-                    running: z.boolean(),
-                    exitCode: z.number().int().min(0).max(255),
-                    oomKilled: z.boolean(),
-                })
-                .parse(JSON.parse(Buffer.from(result.stdout).toString('utf8')))
             console.error(
-                'Managed backup appliance running=' +
-                    state.running +
-                    ' exitCode=' +
-                    state.exitCode +
-                    ' oomKilled=' +
-                    state.oomKilled,
+                managedBackupApplianceDiagnostic(Buffer.from(result.stdout).toString('utf8')),
             )
         } catch {
             console.error('Managed backup appliance unavailable')
@@ -268,7 +259,7 @@ export async function runManagedBackupsSmoke(): Promise<number> {
                 operation === 'fixture probe online-restore-interrupt' &&
                 /^[a-f0-9]{12,64}$/u.test(args[2] ?? '')
             )
-                await diagnoseInterruptedProbe(args[2]!)
+                await diagnoseStoppedAppliance(args[2]!)
             if (
                 result.exitCode === null ||
                 (Number.isInteger(result.exitCode) &&
@@ -443,14 +434,15 @@ export async function runManagedBackupsSmoke(): Promise<number> {
         return JSON.parse(output) as unknown
     }
     async function status(container: string) {
-        assert.equal(
-            await command(
-                ['docker', 'inspect', '--format', '{{.State.Running}}', container],
-                'inspect owned fixture process',
-            ),
-            'true',
-            'owned fixture unexpectedly stopped',
+        const running = await command(
+            ['docker', 'inspect', '--format', '{{.State.Running}}', container],
+            'inspect owned fixture process',
         )
+        if (running !== 'true') {
+            // Name only the validated exit code, OOM flag and exact supervisor fatal reason.
+            await diagnoseStoppedAppliance(container)
+            assert.fail('owned fixture unexpectedly stopped')
+        }
         return managedBackupStatusSchema.parse(await probe(container, 'status'))
     }
     /** Requires post-tick control cleanup and verifies the artifact before returning a fresh retention view. */
@@ -460,8 +452,12 @@ export async function runManagedBackupsSmoke(): Promise<number> {
             async () => {
                 latest = await status(container)
                 const job = latest.jobs.find((entry) => entry.id === jobId)
-                if (job && ['failed', 'interrupted'].includes(job.state))
-                    assert.fail('backup did not succeed: ' + job.state)
+                // Defined only for a failed or interrupted job, from the schema's closed enums.
+                const outcome = managedBackupJobOutcome(job)
+                if (outcome) {
+                    console.error('Managed backup job ' + outcome)
+                    assert.fail('backup did not succeed: ' + outcome)
+                }
                 if (job?.state !== 'succeeded' || !job.retained) return false
                 // The agent removes its control files only after tick() finishes
                 // retention and releases execution admission; success alone is earlier.
