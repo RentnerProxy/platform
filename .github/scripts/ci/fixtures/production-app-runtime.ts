@@ -128,9 +128,12 @@ async function verifyApp(bootstrap: Bootstrap): Promise<void> {
             capabilities: [notifyCapability],
         })
         const authorization = { capability: notifyCapability, resourceId: identity.installationId }
-        assert.equal((await request('authorization', authorization)).status, 401)
+        // A preparing generation is told to repeat its calls until the manager activates it.
+        const early = await request('authorization', authorization)
+        assert.equal(early.status, 503)
+        assert.equal(((await early.json()) as { code?: unknown }).code, 'generationPreparing')
         // A preparing generation cannot read a provider registration, including its own.
-        assert.equal((await provider(providerRegistration.id)).status, 401)
+        assert.equal((await provider(providerRegistration.id)).status, 503)
 
         Bun.serve({
             unix: bootstrap.appSocket,

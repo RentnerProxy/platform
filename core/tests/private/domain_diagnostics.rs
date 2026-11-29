@@ -1875,7 +1875,8 @@ async fn host_exclusion_is_per_class_and_never_crosses_interactive_and_monitorin
     fixture.assert_pure();
 }
 
-const INSTALLATION: &str = "0198d98a-0000-7000-8000-0000000005a1";
+// The app manager names a catalog installation `app-` and 32 hex digits.
+const INSTALLATION: &str = "app-67166ded01d550cddf01dc91b56fdfc4";
 fn app_request(fixture: &Fixture, installation: &str) -> Request {
     let mut request = fixture.request();
     request.upstream_only = true;
@@ -1891,11 +1892,21 @@ fn installation_id_is_strict_and_only_valid_for_upstream_only_proxy_probes() {
     let parsed: Request = serde_json::from_value(valid.clone()).unwrap();
     assert_eq!(parsed.installation_id.as_deref(), Some(INSTALLATION));
     parsed.validate().unwrap();
+    // Any app record ID is an installation ID, a UUID as well.
+    for record in ["0198d98a-0000-7000-8000-0000000005a1", "a", &"a".repeat(64)] {
+        let mut request = valid.clone();
+        request["installationId"] = json!(record);
+        serde_json::from_value::<Request>(request)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
     for invalid in [
-        json!("0198D98A-0000-7000-8000-0000000005A1"),
-        json!("not-a-uuid"),
+        json!("APP-67166DED01D550CDDF01DC91B56FDFC4"),
+        json!("-app"),
+        json!("app 1"),
         json!(""),
-        json!(format!("{INSTALLATION}0")),
+        json!("a".repeat(65)),
     ] {
         let mut request = valid.clone();
         request["installationId"] = invalid;

@@ -151,8 +151,10 @@ integrationTest(
                     grants: [grant('dns'), grant('monitoring', false)],
                 }),
             ).toBe(204)
-            expect((await fetchProvider(identity, dns.id)).status).toBe(401)
-            expect((await authorizeInvocation(identity, dns.id)).status).toBe(401)
+            // Not live before activation: the app is told to repeat the read, not that it is stale,
+            // and the broker refuses an invocation as unavailable instead of a rejected identity.
+            expect((await fetchProvider(identity, dns.id)).status).toBe(503)
+            expect((await authorizeInvocation(identity, dns.id)).status).toBe(503)
 
             expect(await control('activate', identity, { leaseExpiresAt })).toBe(204)
             const served = await fetchProvider(identity, dns.id)
@@ -184,7 +186,7 @@ integrationTest(
             expect(await register(second, ['dns', 'monitoring'])).toBe(204)
             expect(await control('providers', second, { providers: [secondDns] })).toBe(204)
             expect(await control('grants', second, { grants: [] })).toBe(204)
-            expect((await fetchProvider(second, secondDns.id)).status).toBe(401)
+            expect((await fetchProvider(second, secondDns.id)).status).toBe(503)
             expect(await control('activate', second, { leaseExpiresAt })).toBe(204)
             expect((await fetchProvider(identity, dns.id)).status).toBe(401)
             expect((await authorizeInvocation(identity, dns.id)).status).toBe(401)

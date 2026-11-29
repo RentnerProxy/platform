@@ -444,7 +444,7 @@ pub(crate) fn within(manifest: &Value, grants: &[Grant], installation_id: &str) 
         && grants.iter().all(|grant| {
             targets.insert((&grant.capability, &grant.resource_id))
                 && declared_key(grant, &keys)
-                && ((grant.capability.is(SECRET) && record_id(&grant.resource_id))
+                && ((grant.capability.is(SECRET) && super::is_record_id(&grant.resource_id))
                     || items
                         .iter()
                         .any(|request| serves(request, grant, installation_id)))
@@ -533,15 +533,4 @@ fn platform_host_id(value: &str) -> bool {
             || value == "ffffffff-ffff-ffff-ffff-ffffffffffff"
             || ((b'1'..=b'8').contains(&bytes[14])
                 && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')))
-}
-
-/// An app record ID, as the web authority accepts it for a grant's resource.
-fn record_id(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 64
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-        })
 }

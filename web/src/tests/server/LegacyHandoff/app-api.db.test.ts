@@ -311,8 +311,11 @@ integrationTest(
             )
             const rival = await install('test.handoff-rival', ['dns'], [providerGrant('dns')])
 
-            // A preparing generation has no handoff authority yet.
-            expect((await api.status(app, 'dns')).status).toBe(401)
+            // A preparing generation has no handoff authority yet; it repeats the read after activation.
+            expect(await api.status(app, 'dns')).toMatchObject({
+                status: 503,
+                body: { code: 'generationPreparing' },
+            })
             await activate(app)
             await activate(rival)
 

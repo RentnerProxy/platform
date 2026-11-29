@@ -102,11 +102,14 @@ async function readAppRuntimeGeneration(
                 eq(appRuntimeGenerations.generation, identity.generation),
             ),
         )
-    if (
-        !generation ||
-        generation.leaseExpiresAt.getTime() <= Date.now() ||
-        (generation.state !== 'active' && !(allowPreparing && generation.state === 'preparing'))
-    )
+    if (!generation || generation.leaseExpiresAt.getTime() <= Date.now())
+        throw new AppRuntimeAuthorityError('unauthorized')
+    // The manager activates a registered generation only after the app reports ready, so an app
+    // that starts its work as soon as it serves calls before that. Its credential is valid and its
+    // lease bounds the wait: tell it to repeat the call instead of declaring the generation stale.
+    if (generation.state === 'preparing' && !allowPreparing)
+        throw new AppRuntimeAuthorityError('preparing')
+    if (generation.state !== 'active' && generation.state !== 'preparing')
         throw new AppRuntimeAuthorityError('unauthorized')
     return { ...generation, authorizationEpoch: installation.authorizationEpoch }
 }

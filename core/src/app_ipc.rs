@@ -19,6 +19,7 @@ use hyper::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use tokio::time::{timeout, timeout_at};
 
+use crate::app_install::is_record_id as record_id;
 pub use process::run_app_watchdog;
 pub(crate) use process::{has_exited, restrict_child};
 pub(crate) use provision::existing_database_password;
@@ -141,17 +142,6 @@ fn valid_slug(value: &str, max: usize) -> bool {
         && bytes
             .iter()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
-}
-
-fn record_id(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() <= 64
-        && bytes
-            .first()
-            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'-' | b'_')
-        })
 }
 
 type Version = (u32, u32, u32);

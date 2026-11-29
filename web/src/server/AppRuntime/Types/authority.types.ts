@@ -79,7 +79,14 @@ export type AppRuntimePrincipal = AppRuntimePrincipalBase &
     )
 
 type AppRuntimeAuthorityErrorCode =
-    'unauthorized' | 'forbidden' | 'not_found' | 'conflict' | 'cursor_expired' | 'invalid_input'
+    | 'unauthorized'
+    /** A registered generation that the manager has not activated yet. */
+    | 'preparing'
+    | 'forbidden'
+    | 'not_found'
+    | 'conflict'
+    | 'cursor_expired'
+    | 'invalid_input'
 
 export class AppRuntimeAuthorityError extends Error {
     constructor(readonly code: AppRuntimeAuthorityErrorCode) {
