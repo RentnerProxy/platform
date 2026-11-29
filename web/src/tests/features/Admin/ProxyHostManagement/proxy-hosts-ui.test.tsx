@@ -6,6 +6,7 @@ import type {
     HostMonitoringSummary,
 } from '@/lib/HostMonitoring/Types/host-monitoring.types.ts'
 import type { HostMonitoringAppSummary } from '@/lib/HostMonitoring/Types/host-monitoring-app.types.ts'
+import type { AppUiHostTable, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import BrowserCacheFields from '@/features/Admin/ProxyHostManagement/Components/BrowserCacheFields/index.tsx'
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -379,10 +380,51 @@ await mock.module('@/lib/HostMonitoring/hostMonitoringClient.ts', () => ({
 const appUiModule = await import('@/features/AppUi/AppUiProvider.tsx')
 const realUseAppUiSlot = appUiModule.useAppUiSlot
 let proxyHostTabApps: ReturnType<typeof realUseAppUiSlot> = []
+// App extensions read the inventory and one batched answer per host page.
+const watcherApp = {
+    appId: 'test.watcher',
+    installationId: 'watcher',
+    generation: 4,
+    uiBridgeVersion: '1.2.0',
+    name: 'Watcher',
+    slots: [],
+    routes: ['overview', 'host'],
+    dialogs: [],
+    events: [],
+    permissionKeys: ['read'],
+    extensionCatalog: '1.0.0',
+    pages: [],
+    hostColumns: [{ id: 'state', title: 'Watcher state', action: 'inspect' }],
+    hostActions: [{ id: 'inspect', title: { en: 'Inspect', de: 'Prüfen' }, route: 'host' }],
+} satisfies AppUiSummary
+let appInventory: { apps: AppUiSummary[]; sessionId: string } | null = null
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     ...appUiModule,
+    useAppUi: () =>
+        appInventory && {
+            ...appInventory,
+            isPending: false,
+            isRefreshing: false,
+            theme: 'light',
+            refresh: async () => appInventory?.apps ?? [],
+            openDialog: () => undefined,
+            cancelDialog: () => undefined,
+        },
     useAppUiSlot: (slot: Parameters<typeof realUseAppUiSlot>[0]) =>
         slot === 'proxyHostTab' ? proxyHostTabApps : realUseAppUiSlot(slot),
+}))
+const readAppHostTablesMock = mock(
+    async (_input: { data: { sessionId: string; proxyHostIds: string[] } }): Promise<
+        AppUiHostTable[]
+    > => [],
+)
+await mock.module('@/features/AppUi/middleware.ts', () => ({
+    listAppUisHandler: async () => [],
+    openAppUiHandler: async () => ({
+        ok: false,
+        problem: { type: 'about:blank', title: 'Unavailable', status: 503, code: 'unavailable', requestId: 'r' },
+    }),
+    readAppHostTablesHandler: readAppHostTablesMock,
 }))
 
 const { default: ProxyHostManagementPage } =
@@ -698,6 +740,8 @@ beforeEach(() => {
         .mockResolvedValue({ observations: [], incidents: [], nextCursor: null })
     saveHostMonitoringPolicyMock.mockReset().mockResolvedValue(monitoringPolicy)
     proxyHostTabApps = []
+    appInventory = null
+    readAppHostTablesMock.mockReset().mockResolvedValue([])
     getHostMonitoringAppSummaryMock.mockReset().mockImplementation(async (ids) => ({
         status: 'available',
         installationId: 'monitoring-app',
@@ -1324,6 +1368,91 @@ describe('ProxyHost management table', () => {
         await waitFor(() => getRows().length === 1)
         await setControlValue(document.querySelector('input[type="search"]')!, 'missing')
         await waitFor(() => document.body.textContent?.includes('No proxy hosts match') ?? false)
+    })
+})
+
+const watcherAnswer = (): AppUiHostTable[] => [
+    {
+        installationId: 'watcher',
+        generation: 4,
+        coveredHostIds: [enabledHost.id],
+        columns: [
+            {
+                id: 'state',
+                status: 'available',
+                cells: {
+                    [enabledHost.id]: {
+                        status: { tone: 'positive', label: { en: 'Up', de: 'Erreichbar' } },
+                        measure: { value: 16, unit: 'ms' },
+                    },
+                },
+            },
+        ],
+    },
+]
+
+describe('ProxyHost app extensions', () => {
+    test('adds the app column and offers its row action only for hosts the app covers', async () => {
+        appInventory = { apps: [watcherApp], sessionId: 'session' }
+        readAppHostTablesMock.mockResolvedValue(watcherAnswer())
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => getRows().length === 2 && readAppHostTablesMock.mock.calls.length > 0)
+        expect(readAppHostTablesMock.mock.calls[0]?.[0].data).toEqual({
+            sessionId: 'session',
+            proxyHostIds: expect.arrayContaining([enabledHost.id, disabledHost.id]),
+        })
+        await waitFor(() => findButtonContaining('Open the app action for app.example.com') !== null)
+        expect(document.body.textContent).toContain('Watcher state')
+        const cell = findButtonContaining('Open the app action for app.example.com')!
+        expect(cell.textContent).toContain('Up')
+        expect(cell.textContent).toContain('16 ms')
+        expect(cell.querySelector('svg')).not.toBeNull()
+        // The uncovered host has no cell and no action.
+        expect(findButtonContaining('Open the app action for disabled.example.com')).toBeNull()
+        expect(document.body.textContent).toContain('No data')
+        await openMenu(getButton('Open actions for disabled.example.com'))
+        expect(
+            [...document.querySelectorAll('[role="menuitem"]')].some((item) =>
+                item.textContent?.includes('Inspect'),
+            ),
+        ).toBe(false)
+        await openMenu(getButton('Open actions for app.example.com'))
+        await click(getMenuItem('Inspect'))
+        await waitFor(() => document.querySelector('[role="dialog"]') !== null)
+        const dialog = document.querySelector('[role="dialog"]')!
+        expect(dialog.textContent).toContain('Inspect')
+        expect(dialog.textContent).toContain('app.example.com, www.example.com, api.example.com')
+    })
+
+    test('opens the row action from its cell and shows failed answers as unavailable', async () => {
+        appInventory = { apps: [watcherApp], sessionId: 'session' }
+        readAppHostTablesMock.mockResolvedValue(watcherAnswer())
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => findButtonContaining('Open the app action for app.example.com') !== null)
+        await click(findButtonContaining('Open the app action for app.example.com')!)
+        await waitFor(() => document.querySelector('[role="dialog"]') !== null)
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Inspect')
+    })
+
+    test('a missing answer shows the declared column as unavailable, never as data', async () => {
+        appInventory = { apps: [watcherApp], sessionId: 'session' }
+        readAppHostTablesMock.mockResolvedValue([])
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => getRows().length === 2 && readAppHostTablesMock.mock.calls.length > 0)
+        await waitFor(() => (document.body.textContent?.match(/Unavailable/g) ?? []).length === 2)
+        expect(findButtonContaining('Open the app action for app.example.com')).toBeNull()
+    })
+
+    test('slot-only apps add nothing and send no request', async () => {
+        const { extensionCatalog: _catalog, ...slotOnly } = watcherApp
+        appInventory = {
+            apps: [{ ...slotOnly, hostColumns: [], hostActions: [] }],
+            sessionId: 'session',
+        }
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => getRows().length === 2)
+        expect(document.body.textContent).not.toContain('Watcher state')
+        expect(readAppHostTablesMock).not.toHaveBeenCalled()
     })
 })
 

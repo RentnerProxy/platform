@@ -16,10 +16,18 @@ import {
 import type { ProxyHostTableActionProps } from '../../../Types/proxy-host-table.types.ts'
 import ProxyHostMonitoringCell from '../Components/ProxyHostMonitoringCell.tsx'
 import ProxyHostAppMonitoringCell from '../Components/ProxyHostAppMonitoringCell.tsx'
+import ProxyHostAppExtensionCell from '../Components/ProxyHostAppExtensionCell.tsx'
+import type { AppHostTableColumn } from '@/features/AppUi/Types/app-host-table.types.ts'
 
 /** The monitoring app's column, shown instead of the built-in one once an app owns monitoring. */
 export interface AppMonitoringColumn {
     readonly onOpen?: ((host: ProxyHostSummary, installationId: string) => void) | undefined
+}
+
+/** The columns installed apps declare, and whether any app offers row actions. */
+export interface AppExtensionColumns {
+    readonly columns: readonly AppHostTableColumn[]
+    readonly hasActions: boolean
 }
 
 const dateFilter = createDateRangeFilter<ProxyHostSummary>()
@@ -45,6 +53,7 @@ export default function useProxyHostsTableColumns(
         onRequestCertificate,
     }: ProxyHostTableActionProps,
     appMonitoring?: AppMonitoringColumn,
+    appExtensions?: AppExtensionColumns,
 ) {
     const { t } = useTranslationStore()
 
@@ -159,6 +168,23 @@ export default function useProxyHostsTableColumns(
             })
         }
 
+        // App columns come after the built-in ones and before the creation date.
+        columns.splice(
+            columns.length - 1,
+            0,
+            ...(appExtensions?.columns ?? []).map(
+                (column): ColumnDef<ClientTableFeatures, ProxyHostSummary> => ({
+                    id: `app:${column.key}`,
+                    header: column.header,
+                    enableSorting: false,
+                    enableColumnFilter: false,
+                    enableGlobalFilter: false,
+                    cell: ({ row }) =>
+                        createElement(ProxyHostAppExtensionCell, { host: row.original, column }),
+                }),
+            ),
+        )
+
         if (
             canUpdate ||
             (canDuplicate && onDuplicate) ||
@@ -168,7 +194,8 @@ export default function useProxyHostsTableColumns(
             canRequestCertificate ||
             onConfig ||
             onDomainCheck ||
-            onMonitoring
+            onMonitoring ||
+            appExtensions?.hasActions
         ) {
             columns.push({
                 id: 'actions',
@@ -213,6 +240,7 @@ export default function useProxyHostsTableColumns(
         onDomainCheck,
         onMonitoring,
         appMonitoring,
+        appExtensions,
         onEdit,
         onDuplicate,
         onEnable,

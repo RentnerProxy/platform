@@ -3,6 +3,7 @@ import type { PermissionKey } from '@/config/Types/permissions-config.types.ts'
 
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import type { HostTableRemote } from '@/features/Admin/HostTags/Types/host-table.types.ts'
+import type { AppHostTableAction } from '@/features/AppUi/Types/app-host-table.types.ts'
 
 export interface ProxyHostsTableProps {
     readonly bulkPermissions?: readonly PermissionKey[]
@@ -21,6 +22,8 @@ export interface ProxyHostsTableProps {
     readonly onMonitoring?: (host: ProxyHostSummary) => void
     /** Open the host tab of the monitoring app, once an app owns monitoring. */
     readonly onAppMonitoring?: (host: ProxyHostSummary, installationId: string) => void
+    /** Open a row action an installed app adds to the host table. */
+    readonly onAppAction?: (host: ProxyHostSummary, action: AppHostTableAction) => void
     readonly onEdit: (host: ProxyHostSummary) => void
     readonly onDuplicate?: (host: ProxyHostSummary) => void
     readonly onConfig?: (host: ProxyHostSummary) => void

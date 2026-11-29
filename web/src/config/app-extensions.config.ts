@@ -7,7 +7,33 @@ export const APP_EXTENSION_CATALOG = {
     version: '1.0.0',
     maxEntries: 32,
     maxPages: 8,
+    maxHostColumns: 2,
+    maxHostActions: 4,
 } as const
+
+/**
+ * Host table extensions read one batch per visible page: the app answers `{ cells }` for the
+ * `{ proxyHostIds }` it is asked about, and the platform refreshes them like built-in columns.
+ */
+export const APP_HOST_TABLE = {
+    staleTimeMs: 10_000,
+    refetchIntervalMs: 20_000,
+    maxHosts: 100,
+    maxCellText: 120,
+} as const
+
+/** How a host cell's status badge looks; each tone has a fixed platform icon and color. */
+export const APP_HOST_CELL_TONES = [
+    'positive',
+    'negative',
+    'warning',
+    'neutral',
+    'paused',
+    'stale',
+] as const
+
+/** Units a host cell's measure may use; the platform formats the number for the user's locale. */
+export const APP_HOST_CELL_UNITS = ['ms', 's', 'percent', 'count'] as const
 
 /** Icons an app page may show in the navigation, named like their lucide-react icons. */
 export const APP_EXTENSION_ICONS = [

@@ -18,6 +18,8 @@ const app: AppUiSummary = {
     slots: ['navigation'],
     events: [],
     permissionKeys: [],
+    hostColumns: [],
+    hostActions: [],
     pages: [{ id: 'navigation', route: 'overview', title: 'Test app', group: 'apps', icon: 'puzzle' }],
 }
 

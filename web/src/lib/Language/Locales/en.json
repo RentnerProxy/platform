@@ -392,7 +392,15 @@
         "confirmDescription": "{{name}} requests confirmation for {{dialog}}.",
         "saved": "Changes saved in the app.",
         "saveFailed": "The app could not save the changes. Try again.",
-        "rows": "rows"
+        "rows": "rows",
+        "hostTable": {
+            "loading": "Loading…",
+            "unavailable": "Unavailable",
+            "unavailableHint": "The app could not answer for these hosts right now.",
+            "noData": "No data",
+            "open": "Open the app action for {{name}}",
+            "close": "Close"
+        }
     },
     "quickSearch": {
         "title": "Quick search",

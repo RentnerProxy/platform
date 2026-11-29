@@ -16,11 +16,13 @@ type FrameProps = {
     hostId?: string | undefined
     route?: string | undefined
     onNavigate?: ((route: string) => void) | undefined
+    /** Fill the height of a fixed-height container, such as a dialog body. */
+    fill?: boolean | undefined
 }
 
 type AppFrameSource = { nonce: string; url: string; frameToken: string }
 
-export default function AppUiFrame({ app, slot, hostId, route, onNavigate }: FrameProps) {
+export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill }: FrameProps) {
     const sessionId = useAppUi()?.sessionId
     const [localRoute, setLocalRoute] = useState<string>()
     const [attempt, setAttempt] = useState(0)
@@ -46,6 +48,7 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate }: Fra
             slot={slot}
             hostId={hostId}
             route={current}
+            fill={fill}
             onNavigate={onNavigate ?? setLocalRoute}
             onRetry={() => setAttempt((previous) => previous + 1)}
         />
@@ -60,6 +63,7 @@ function AppUiMount({
     route,
     onNavigate,
     onRetry,
+    fill,
 }: FrameProps & {
     sessionId: string
     route: string
@@ -132,6 +136,7 @@ function AppUiMount({
             source={source}
             route={route}
             slot={slot}
+            fill={fill}
             onNavigate={onNavigate}
             onDisconnect={(reason) => {
                 setSource(reason === 'revoked' ? 'revoked' : 'disconnected')
@@ -146,6 +151,7 @@ function OpenedAppFrame({
     source,
     slot,
     route,
+    fill,
     onNavigate,
     onDisconnect,
 }: {
@@ -153,6 +159,7 @@ function OpenedAppFrame({
     source: AppFrameSource
     slot: AppUiSlot | undefined
     route: string
+    fill: boolean | undefined
     onNavigate: (route: string) => void
     onDisconnect: (reason: Exclude<AppUiRevocation, 'unmounted'>) => void
 }) {
@@ -231,7 +238,7 @@ function OpenedAppFrame({
             title={app.name}
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
-            className={`block w-full rounded-xl border border-border bg-surface ${slot === 'dashboardWidget' ? 'min-h-64' : 'min-h-96'}`}
+            className={`block w-full rounded-xl border border-border bg-surface ${slot === 'dashboardWidget' ? 'min-h-64' : 'min-h-96'} ${fill ? 'h-full' : ''}`}
         />
     )
 }

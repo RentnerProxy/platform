@@ -1,6 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
-import type { AppUiProblem } from '@/lib/AppUi/contract.ts'
+import type { AppUiHostTable, AppUiProblem } from '@/lib/AppUi/contract.ts'
 import type { NativeAppPresentation } from '@/lib/AppUi/native-presentation.ts'
 import { getCurrentSessionService } from '@/server/Auth/Access/sessions.service.ts'
 import { getPublicOrigin } from '@/server/env.server.ts'
@@ -11,17 +11,37 @@ import {
     listAuthorizedAppUis,
 } from '@/server/AppRuntime/ui/access.server.ts'
 import { appUiFrameSource } from '@/server/AppRuntime/ui/assets.server.ts'
+import { readAppHostTables } from '@/server/AppRuntime/ui/host-table.server.ts'
 import {
     authorizedNativeOperations,
     resolveNativePresentation,
 } from '@/server/AppRuntime/ui/native-presentation.server.ts'
 import {
+    appHostTableInput,
     appUiEnabled,
     appUiOpenInput,
     appUiSession,
     appUiSignal,
     uiProblems,
 } from '@/server/AppRuntime/ui/transport.server.ts'
+
+/**
+ * The app columns and covered hosts for one page of the proxy host table. Any failure answers no
+ * tables, which the table shows as unavailable for the columns the inventory declares.
+ */
+export const readAppHostTablesHandler = createServerFn({ method: 'POST' })
+    .validator((input: unknown) => appHostTableInput.parse(input))
+    .handler(async ({ data }): Promise<AppUiHostTable[]> => {
+        setResponseHeader('Cache-Control', 'private, no-store')
+        const request = getRequest()
+        const origin = getPublicOrigin()
+        if (!appUiEnabled() || !origin || request.headers.get('origin') !== origin) return []
+        const session = await getCurrentSessionService().catch(() => null)
+        if (session?.id !== data.sessionId) return []
+        return readAppHostTables(session.id, data.proxyHostIds, appUiSignal(request)).catch(
+            () => [],
+        )
+    })
 
 export const listAppUisHandler = createServerFn({ method: 'GET' })
     .validator((input: unknown) => appUiSession.parse(input))

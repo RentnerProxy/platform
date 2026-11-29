@@ -6,6 +6,7 @@ import useProxyHostsTableLogic from './Hooks/useProxyHostsTableLogic.ts'
 import type { ProxyHostsTableProps } from '../../Types/proxy-host-table.types.ts'
 import { ProxyHostMonitoringContext } from './Components/ProxyHostMonitoringCell.tsx'
 import { ProxyHostAppMonitoringContext } from './Components/ProxyHostAppMonitoringCell.tsx'
+import { AppHostTableContext } from '@/features/AppUi/appHostTableContext.ts'
 
 export default function ProxyHostsTable(props: ProxyHostsTableProps) {
     const { action, loading, proxyHosts } = props
@@ -23,6 +24,7 @@ export default function ProxyHostsTable(props: ProxyHostsTableProps) {
         >
             <ProxyHostMonitoringContext value={state.monitoringRows}>
                 <ProxyHostAppMonitoringContext value={state.appMonitoring}>
+                <AppHostTableContext value={state.appHostTable}>
                     <div className="grid gap-3">
                         {state.bulkEnabled ? (
                             <HostBulkToolbar
@@ -73,6 +75,7 @@ export default function ProxyHostsTable(props: ProxyHostsTableProps) {
                             }
                         />
                     </div>
+                </AppHostTableContext>
                 </ProxyHostAppMonitoringContext>
             </ProxyHostMonitoringContext>
         </HostBulkSelectionContext>

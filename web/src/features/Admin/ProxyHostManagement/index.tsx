@@ -1,3 +1,4 @@
+import AppHostActionDialog from '@/features/AppUi/Components/AppHostActionDialog.tsx'
 import DomainCheckDialog from '@/features/Admin/RuntimeDiagnostics/Components/DomainCheckDialog/index.tsx'
 import { lazy, Suspense } from 'react'
 import useProxyHostManagementLogic from './Hooks/useProxyHostManagementLogic.ts'
@@ -107,6 +108,7 @@ export default function ProxyHostManagementPage(props: ProxyHostManagementPagePr
                         ? {
                               onMonitoring: handler.openMonitoring,
                               onAppMonitoring: handler.openAppMonitoring,
+                              onAppAction: handler.openAppAction,
                           }
                         : {})}
                     onEdit={handler.openEditor}
@@ -144,6 +146,17 @@ export default function ProxyHostManagementPage(props: ProxyHostManagementPagePr
                         permissions={props.permissions}
                     />
                 </Suspense>
+            ) : null}
+            {state.appActionTarget ? (
+                <AppHostActionDialog
+                    key={state.appActionTarget.host.id + state.appActionTarget.action.key}
+                    open
+                    onOpenChange={handler.setAppActionOpen}
+                    installationId={state.appActionTarget.action.installationId}
+                    actionId={state.appActionTarget.action.actionId}
+                    hostId={state.appActionTarget.host.id}
+                    hostDomains={state.appActionTarget.host.domains}
+                />
             ) : null}
             {state.configTarget ? (
                 <ProxyConfigEditorModal

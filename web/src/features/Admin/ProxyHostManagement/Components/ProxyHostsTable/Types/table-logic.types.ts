@@ -1,3 +1,5 @@
+import type { ContextType } from 'react'
+import type { AppHostTableContext } from '@/features/AppUi/appHostTableContext.ts'
 import type { UseClientTableReturn } from '@/shared/Table/Types/table.types.ts'
 import type { TableColumnFilterConfigs } from '@/shared/Table/Types/table.types.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
@@ -15,6 +17,7 @@ export type ProxyHostsTableLogicResult = {
     readonly state: BulkHostTableState & {
         readonly monitoringRows: ReadonlyMap<string, ProxyHostMonitoringRow>
         readonly appMonitoring: HostMonitoringAppRows
+        readonly appHostTable: NonNullable<ContextType<typeof AppHostTableContext>>
         readonly showMonitoring: boolean
         readonly searchInput: string
         readonly showColumnFilters: boolean

@@ -18,4 +18,12 @@ export interface ProxyHostTableActionInputs {
     readonly onEnable: (value: ProxyHostSummary) => void
     readonly onConfig?: (value: ProxyHostSummary) => void
     readonly onRequestCertificate?: (value: ProxyHostSummary) => void
+    /** Row actions installed apps add for this host, already limited to apps covering it. */
+    readonly appActions?: readonly ProxyHostAppActionItem[]
+}
+
+export interface ProxyHostAppActionItem {
+    readonly key: string
+    readonly label: string
+    readonly onSelect: () => void
 }

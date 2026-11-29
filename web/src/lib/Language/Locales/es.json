@@ -394,7 +394,15 @@
         "confirmDescription": "{{name}} solicita confirmación para {{dialog}}.",
         "saved": "Cambios guardados en la aplicación.",
         "saveFailed": "La aplicación no pudo guardar los cambios. Inténtalo de nuevo.",
-        "rows": "filas"
+        "rows": "filas",
+        "hostTable": {
+            "loading": "Cargando…",
+            "unavailable": "No disponible",
+            "unavailableHint": "La aplicación no pudo responder por estos hosts en este momento.",
+            "noData": "Sin datos",
+            "open": "Abrir la acción de la aplicación para {{name}}",
+            "close": "Cerrar"
+        }
     },
     "quickSearch": {
         "title": "Búsqueda rápida",

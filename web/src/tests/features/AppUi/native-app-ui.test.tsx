@@ -43,6 +43,8 @@ const app: AppUiSummary = {
     slots: ['navigation'],
     events: [],
     permissionKeys: ['read', 'write'],
+    hostColumns: [],
+    hostActions: [],
     pages: [{ id: 'navigation', route: 'overview', title: 'Example', group: 'apps', icon: 'puzzle' }],
 }
 const openedApp = {

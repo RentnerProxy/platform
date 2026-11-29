@@ -373,7 +373,15 @@
         "confirmDescription": "{{name}} vraagt om bevestiging voor {{dialog}}.",
         "saved": "Wijzigingen opgeslagen in de app.",
         "saveFailed": "De app kon de wijzigingen niet opslaan. Probeer het opnieuw.",
-        "rows": "rijen"
+        "rows": "rijen",
+        "hostTable": {
+            "loading": "Laden…",
+            "unavailable": "Niet beschikbaar",
+            "unavailableHint": "De app kon nu niet antwoorden voor deze hosts.",
+            "noData": "Geen gegevens",
+            "open": "App-actie voor {{name}} openen",
+            "close": "Sluiten"
+        }
     },
     "quickSearch": {
         "title": "Snel zoeken",

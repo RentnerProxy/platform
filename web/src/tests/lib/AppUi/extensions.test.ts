@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
 import { APP_EXTENSION_CATALOG } from '@/config/app-extensions.config.ts'
-import { appUiPages, resolveAppExtensions, type AppExtensionSource } from '@/lib/AppUi/extensions.ts'
+import {
+    appUiExtensions,
+    parseHostCells,
+    resolveAppExtensions,
+    type AppExtensionSource,
+} from '@/lib/AppUi/extensions.ts'
 
 const page = {
     target: 'app.page',
@@ -10,6 +15,21 @@ const page = {
     permission: 'read',
     entry: 'checks',
     navigation: { group: 'operations', icon: 'activity' },
+}
+const column = {
+    target: 'proxyHosts.table.column',
+    id: 'availability',
+    title: 'Upstream availability',
+    permission: 'read',
+    entry: 'get-host-availability',
+    action: 'monitoring',
+}
+const action = {
+    target: 'proxyHosts.table.rowAction',
+    id: 'monitoring',
+    title: 'Monitoring',
+    permission: 'read',
+    entry: 'details',
 }
 
 function source(extensions?: unknown, slots: AppExtensionSource['slots'] = []): AppExtensionSource {
@@ -23,8 +43,10 @@ function source(extensions?: unknown, slots: AppExtensionSource['slots'] = []): 
 }
 
 describe('resolveAppExtensions', () => {
-    test('reads declared pages and negotiates the lower catalog version', () => {
-        expect(resolveAppExtensions(source({ version: '1.0.0', extensions: [page] }))).toEqual({
+    test('reads every target and negotiates the lower catalog version', () => {
+        expect(
+            resolveAppExtensions(source({ version: '1.0.0', extensions: [page, column, action] })),
+        ).toEqual({
             catalog: '1.0.0',
             pages: [
                 {
@@ -35,6 +57,18 @@ describe('resolveAppExtensions', () => {
                     icon: 'activity',
                     permission: 'read',
                 },
+            ],
+            hostColumns: [
+                {
+                    id: 'availability',
+                    title: 'Upstream availability',
+                    operation: 'get-host-availability',
+                    action: 'monitoring',
+                    permission: 'read',
+                },
+            ],
+            hostActions: [
+                { id: 'monitoring', title: 'Monitoring', route: 'details', permission: 'read' },
             ],
         })
         // A later 1.x catalog may add optional members; this platform renders what it knows.
@@ -76,41 +110,60 @@ describe('resolveAppExtensions', () => {
                     { ...page, id: 'new-group', navigation: { group: 'billing', icon: 'zap' } },
                     { ...page, id: 'long-title', title: 'x'.repeat(61) },
                     { ...page, id: 'blank-title', title: { en: ' ' } },
+                    { ...action, id: 'action-route', entry: 'unknown' },
+                    { ...column, id: 'column-key', permission: 'admin' },
                     page,
                     { ...page, title: 'Duplicate' },
+                    { ...column, id: 'checks' },
                     { ...page, id: 'open', permission: undefined, entry: 'overview' },
                 ],
             }),
         )
         expect(resolved?.pages.map(({ id }) => id)).toEqual(['checks', 'open'])
         expect(resolved?.pages[1]).not.toHaveProperty('permission')
+        expect(resolved?.hostColumns).toEqual([])
+        expect(resolved?.hostActions).toEqual([])
     })
 
-    test('limits the number of pages', () => {
+    test('limits each target and drops a cell action the app does not declare', () => {
         const resolved = resolveAppExtensions(
             source({
                 version: '1.0.0',
-                extensions: Array.from({ length: 10 }, (_, index) => ({
-                    ...page,
-                    id: `page-${index}`,
-                })),
+                extensions: [
+                    ...Array.from({ length: 10 }, (_, index) => ({ ...page, id: `page-${index}` })),
+                    ...Array.from({ length: 4 }, (_, index) => ({
+                        ...column,
+                        id: `column-${index}`,
+                        action: 'undeclared',
+                    })),
+                    ...Array.from({ length: 6 }, (_, index) => ({
+                        ...action,
+                        id: `action-${index}`,
+                    })),
+                ],
             }),
         )
         expect(resolved?.pages).toHaveLength(APP_EXTENSION_CATALOG.maxPages)
+        expect(resolved?.hostColumns).toHaveLength(APP_EXTENSION_CATALOG.maxHostColumns)
+        expect(resolved?.hostColumns.every((entry) => entry.action === undefined)).toBeTrue()
+        expect(resolved?.hostActions).toHaveLength(APP_EXTENSION_CATALOG.maxHostActions)
     })
 })
 
-describe('appUiPages', () => {
+describe('appUiExtensions', () => {
     const document = {
         version: '1.0.0',
         extensions: [
             page,
             { ...page, id: 'overview', title: 'Watcher', permission: undefined, entry: 'overview' },
+            column,
+            action,
+            { ...column, id: 'open-column', permission: undefined },
         ],
     }
 
-    test('offers only the pages whose permission the user holds, without the key', () => {
-        expect(appUiPages(source(document), ['read'])).toEqual({
+    test('offers only the entries whose permission the user holds, without the key', () => {
+        expect(appUiExtensions(source(document), ['read'])).toEqual({
             extensionCatalog: '1.0.0',
             pages: [
                 {
@@ -128,24 +181,89 @@ describe('appUiPages', () => {
                     icon: 'activity',
                 },
             ],
+            hostColumns: [
+                { id: 'availability', title: 'Upstream availability', action: 'monitoring' },
+                { id: 'open-column', title: 'Upstream availability', action: 'monitoring' },
+            ],
+            hostActions: [{ id: 'monitoring', title: 'Monitoring', route: 'details' }],
         })
-        expect(appUiPages(source(document), []).pages.map(({ id }) => id)).toEqual(['overview'])
+        // Without the key the action is gone, so the open column's cells open nothing.
+        expect(appUiExtensions(source(document), [])).toEqual({
+            extensionCatalog: '1.0.0',
+            pages: [
+                {
+                    id: 'overview',
+                    route: 'overview',
+                    title: 'Watcher',
+                    group: 'operations',
+                    icon: 'activity',
+                },
+            ],
+            hostColumns: [{ id: 'open-column', title: 'Upstream availability' }],
+            hostActions: [],
+        })
     })
 
-    test('ignores slots once the app declares extensions, even without pages', () => {
+    test('ignores slots once the app declares extensions, even without entries', () => {
         expect(
-            appUiPages(source({ version: '1.0.0', extensions: [] }, ['navigation', 'search']), [
+            appUiExtensions(source({ version: '1.0.0', extensions: [] }, ['navigation', 'search']), [
                 'read',
             ]),
-        ).toEqual({ extensionCatalog: '1.0.0', pages: [] })
+        ).toEqual({ extensionCatalog: '1.0.0', pages: [], hostColumns: [], hostActions: [] })
     })
 
-    test('keeps one apps entry for a slot-only navigation app', () => {
-        expect(appUiPages(source(undefined, ['navigation']), [])).toEqual({
+    test('keeps one apps entry for a slot-only navigation app and no host extensions', () => {
+        expect(appUiExtensions(source(undefined, ['navigation', 'proxyHostTab']), [])).toEqual({
             pages: [
                 { id: 'navigation', route: 'overview', title: 'Watcher', group: 'apps', icon: 'puzzle' },
             ],
+            hostColumns: [],
+            hostActions: [],
         })
-        expect(appUiPages(source(undefined, ['proxyHostTab']), [])).toEqual({ pages: [] })
+        expect(appUiExtensions(source(undefined, ['proxyHostTab']), [])).toEqual({
+            pages: [],
+            hostColumns: [],
+            hostActions: [],
+        })
+    })
+})
+
+describe('parseHostCells', () => {
+    const first = '0198d98a-0000-7000-8000-000000000001'
+    const second = '0198d98a-0000-7000-8000-000000000002'
+    const third = '0198d98a-0000-7000-8000-000000000003'
+
+    test('keeps valid cells of the requested hosts and drops everything else', () => {
+        expect(
+            parseHostCells(
+                [
+                    {
+                        proxyHostId: first,
+                        status: { tone: 'positive', label: { en: 'Healthy', de: 'Gesund' } },
+                        time: '2026-11-29T16:53:31.825Z',
+                        measure: { value: 16, unit: 'ms' },
+                        extra: 'ignored',
+                    },
+                    { proxyHostId: second, text: 'Paused' },
+                    // Not requested, malformed, empty, or answered twice: no data for that host.
+                    { proxyHostId: '0198d98a-0000-7000-8000-000000000009', text: 'Other' },
+                    { proxyHostId: first.toUpperCase(), text: 'Upper' },
+                    { proxyHostId: third, status: { tone: 'rainbow', label: 'Odd' } },
+                    { proxyHostId: third, measure: { value: Number.NaN, unit: 'ms' } },
+                    { proxyHostId: third, time: 'yesterday' },
+                    { proxyHostId: third, text: 'x'.repeat(121) },
+                    { proxyHostId: third },
+                    { proxyHostId: second, text: 'Duplicate' },
+                    'cell',
+                ],
+                new Set([first, second, third]),
+            ),
+        ).toEqual({
+            [first]: {
+                status: { tone: 'positive', label: { en: 'Healthy', de: 'Gesund' } },
+                time: '2026-11-29T16:53:31.825Z',
+                measure: { value: 16, unit: 'ms' },
+            },
+        })
     })
 })

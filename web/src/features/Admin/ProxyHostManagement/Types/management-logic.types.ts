@@ -1,3 +1,4 @@
+import type { AppHostTableAction } from '@/features/AppUi/Types/app-host-table.types.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import type { ProxyRuntimeSyncStatus } from '@/lib/ProxyRuntime/Types/proxy-runtime.types.ts'
 import type { HostTableRemote } from '@/features/Admin/HostTags/Types/host-table.types.ts'
@@ -20,6 +21,10 @@ export interface ProxyHostManagementLogicResult {
         readonly canUpdate: boolean
         readonly domainCheckTarget: ProxyHostSummary | null
         readonly monitoringTarget: ProxyHostSummary | null
+        readonly appActionTarget: {
+            readonly host: ProxyHostSummary
+            readonly action: AppHostTableAction
+        } | null
         readonly deleteTarget: ProxyHostSummary | null
         readonly disableTarget: ProxyHostSummary | null
         readonly isDeleting: boolean
@@ -50,6 +55,8 @@ export interface ProxyHostManagementLogicResult {
         readonly openMonitoring: (host: ProxyHostSummary) => void
         readonly openAppMonitoring: (host: ProxyHostSummary, installationId: string) => void
         readonly setMonitoringOpen: (open: boolean) => void
+        readonly openAppAction: (host: ProxyHostSummary, action: AppHostTableAction) => void
+        readonly setAppActionOpen: (open: boolean) => void
         readonly setDomainCheckOpen: (open: boolean) => void
         readonly openCreate: () => void
         readonly openDuplicate: (host: ProxyHostSummary) => void

@@ -19,6 +19,8 @@ const app: AppUiSummary = {
     slots: ['navigation'],
     events: [],
     permissionKeys: ['read'],
+    hostColumns: [],
+    hostActions: [],
     pages: [{ id: 'navigation', route: 'overview', title: 'Test app', group: 'apps', icon: 'puzzle' }],
 }
 let sessionId: string | null = 'test-session'
