@@ -1492,9 +1492,15 @@ describe('ProxyHost app extensions', () => {
             () => getRows().length === 2 && getHostMonitoringAppSummaryMock.mock.calls.length > 0,
         )
         await waitFor(() => readAppHostTablesMock.mock.calls.length > 0)
-        await waitFor(() => findButtonContaining(APP_CELL) === null)
+        // The handoff column leaves once its answer names the owning app, which declares extensions.
+        const headers = () => (document.body.textContent?.match(/Upstream availability/g) ?? []).length
+        await waitFor(() => headers() === 1 && findButtonContaining(APP_CELL) === null)
+        await act(async () => {
+            await Bun.sleep(50)
+        })
+        expect(headers()).toBe(1)
+        expect(findButtonContaining(APP_CELL)).toBeNull()
         expect(document.body.textContent).toContain('Healthy')
-        expect((document.body.textContent?.match(/Upstream availability/g) ?? []).length).toBe(1)
     })
 
     test('slot-only apps add nothing and send no request', async () => {
