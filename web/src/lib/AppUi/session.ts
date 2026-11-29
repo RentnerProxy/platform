@@ -3,8 +3,11 @@ import {
     appUiReady,
     type AppUiApiRequest,
     type AppUiDialogRequest,
+    type AppUiRendering,
+    type AppUiToast,
 } from './bridge.ts'
 import type { AppUiResult, AppUiSummary } from './contract.ts'
+import type { RemoteUiEvent } from './remote-tree.ts'
 
 type AppUiContextMessage = {
     theme: 'light' | 'dark'
@@ -14,21 +17,30 @@ type AppUiContextMessage = {
 }
 export type AppUiRevocation = 'stale' | 'revoked' | 'disconnected' | 'unmounted'
 type AppUiCallbacks = {
-    onConnected: () => AppUiContextMessage
+    onConnected: (rendering: AppUiRendering) => AppUiContextMessage
     onNavigate: (route: string) => void
     onDialog: (
         request: AppUiDialogRequest,
         settle: (outcome: 'confirmed' | 'cancelled') => void,
     ) => void
     onApiRequest: (request: AppUiApiRequest, signal: AbortSignal) => Promise<AppUiResult>
+    /** Applies one checked batch to the drawn tree; false retires the frame. */
+    onRemoteMutate: (records: readonly unknown[]) => boolean
+    onToast: (toast: AppUiToast) => void
     onRevoked: (reason: AppUiRevocation) => void
 }
+export type AppUiRemoteEventDetail = Readonly<Record<string, unknown>>
 
 const maxPendingRequests = 8
 const maxMessagesPerWindow = 64
 const messageWindowMs = 10_000
 const handshakeTimeoutMs = 15_000
 const requestTimeoutMs = 15_000
+// Remote rendering sends a batch per update, so batches get their own, larger budget. Records are
+// counted as well, because one batch may carry up to a thousand of them.
+const maxRemoteBatchesPerWindow = 600
+const maxRemoteRecordsPerWindow = 20_000
+const maxToastsPerWindow = 3
 
 /** Whether a negotiated `major.minor.patch` version is at least `minimum`; invalid is never. */
 function atLeastVersion(version: string, minimum: string): boolean {
@@ -41,6 +53,33 @@ function atLeastVersion(version: string, minimum: string): boolean {
         if (difference !== 0) return difference > 0
     }
     return true
+}
+
+/** Whether the app's negotiated UI bridge lets it draw through the platform's UI kit. */
+export function supportsRemoteRendering(app: Pick<AppUiSummary, 'uiBridgeVersion'>) {
+    return atLeastVersion(app.uiBridgeVersion, '1.3.0')
+}
+
+/** A fixed-window counter; `take` reports whether the window still has room for `amount`. */
+function windowBudget(limit: number) {
+    let used = 0
+    let started = performance.now()
+    return {
+        take(amount = 1) {
+            if (performance.now() - started >= messageWindowMs) {
+                started = performance.now()
+                used = 0
+            }
+            used += amount
+            return used <= limit
+        },
+    }
+}
+
+function isRemoteBatchMessage(data: unknown) {
+    return (
+        typeof data === 'object' && data !== null && Reflect.get(data, 'type') === 'remote:mutate'
+    )
 }
 
 function bridgeProblem(
@@ -69,6 +108,7 @@ export function bindAppUiFrame(
     // An app on UI bridge 1.2.0 or newer always gets `permissionKeys`, empty when the user holds
     // none. The strict validators of older bridges reject unknown members, so they never do.
     const sendsPermissionKeys = atLeastVersion(app.uiBridgeVersion, '1.2.0')
+    const uiKitBridge = supportsRemoteRendering(app)
     const expectedWindow = frame.contentWindow
     const pending = new Set<string>()
     const sessionAbort = new AbortController()
@@ -76,9 +116,12 @@ export function bindAppUiFrame(
     let sessionPort: MessagePort | undefined
     let closed = false
     let connected = false
+    let rendering: AppUiRendering = 'frame'
     let loaded = false
-    let messageCount = 0
-    let windowStarted = performance.now()
+    const messages = windowBudget(maxMessagesPerWindow)
+    const remoteBatches = windowBudget(maxRemoteBatchesPerWindow)
+    const remoteRecords = windowBudget(maxRemoteRecordsPerWindow)
+    const toasts = windowBudget(maxToastsPerWindow)
 
     function revoke(reason: AppUiRevocation) {
         if (closed) return
@@ -117,6 +160,11 @@ export function bindAppUiFrame(
                 [],
             )
         }
+    }
+
+    function sendRemoteEvent(node: string, event: RemoteUiEvent, detail: AppUiRemoteEventDetail) {
+        if (closed || !connected || rendering !== 'remote') return
+        sessionPort?.postMessage({ type: 'remote:event', ...binding, node, event, detail }, [])
     }
 
     function sendApiResult(requestId: string, result: AppUiResult) {
@@ -160,12 +208,8 @@ export function bindAppUiFrame(
         for (const transferred of event.ports) transferred.close()
         if (closed) return
 
-        if (performance.now() - windowStarted >= messageWindowMs) {
-            windowStarted = performance.now()
-            messageCount = 0
-        }
-        messageCount += 1
-        if (messageCount > maxMessagesPerWindow) {
+        const budget = isRemoteBatchMessage(event.data) ? remoteBatches : messages
+        if (!budget.take()) {
             revoke('disconnected')
             return
         }
@@ -184,8 +228,9 @@ export function bindAppUiFrame(
         if (!connected) {
             if (message.type !== 'connected') return
             connected = true
+            rendering = uiKitBridge && message.rendering === 'remote' ? 'remote' : 'frame'
             window.clearTimeout(handshakeTimeout)
-            sendContext(callbacks.onConnected())
+            sendContext(callbacks.onConnected(rendering))
             return
         }
 
@@ -225,6 +270,18 @@ export function bindAppUiFrame(
                 break
             case 'apiRequest':
                 void dispatchApiRequest(message).catch(() => revoke('disconnected'))
+                break
+            case 'remote:mutate':
+                // A frame-rendered app has no drawn tree; its batches are ignored.
+                if (rendering !== 'remote') return
+                if (
+                    !remoteRecords.take(message.records.length) ||
+                    !callbacks.onRemoteMutate(message.records)
+                )
+                    revoke('disconnected')
+                break
+            case 'toast':
+                if (uiKitBridge && toasts.take()) callbacks.onToast(message)
                 break
             case 'connected':
                 break
@@ -276,5 +333,5 @@ export function bindAppUiFrame(
     window.addEventListener('message', receiveReady)
     frame.addEventListener('load', receiveLoad)
 
-    return { sendContext, close: () => revoke('unmounted') }
+    return { sendContext, sendRemoteEvent, close: () => revoke('unmounted') }
 }

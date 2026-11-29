@@ -2,11 +2,12 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { APP_HOST_TABLE } from '@/config/app-extensions.config.ts'
-import type { AppUiHostCell, AppUiHostCellUnit } from '@/lib/AppUi/contract.ts'
+import type { AppUiHostCell } from '@/lib/AppUi/contract.ts'
 import { nativeText } from '@/lib/AppUi/native-presentation.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { useAppUi } from '../AppUiProvider.tsx'
+import { appUiMeasureFormats } from '../appUiPresentation.ts'
 import { readAppHostTablesHandler } from '../middleware.ts'
 import type {
     AppHostCellView,
@@ -14,13 +15,6 @@ import type {
     AppHostTableColumn,
     AppHostTableView,
 } from '../Types/app-host-table.types.ts'
-
-const units: Record<AppUiHostCellUnit, Intl.NumberFormatOptions> = {
-    ms: { style: 'unit', unit: 'millisecond', unitDisplay: 'short' },
-    s: { style: 'unit', unit: 'second', unitDisplay: 'short' },
-    percent: { style: 'unit', unit: 'percent', unitDisplay: 'short' },
-    count: {},
-}
 
 /**
  * The app columns and row actions of the proxy host table for the visible hosts. One request per
@@ -109,9 +103,10 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
                 time: { value: cell.time, label: timeFormatter.format(new Date(cell.time)) },
             }),
             ...(cell.measure && {
-                measure: new Intl.NumberFormat(locale, units[cell.measure.unit]).format(
-                    cell.measure.value,
-                ),
+                measure: new Intl.NumberFormat(
+                    locale,
+                    appUiMeasureFormats[cell.measure.unit],
+                ).format(cell.measure.value),
             }),
         })
         return {

@@ -402,6 +402,14 @@
             "noData": "Sin datos",
             "open": "Abrir la acción de la aplicación para {{name}}",
             "close": "Cerrar"
+        },
+        "remote": {
+            "states": {
+                "loading": "Cargando…",
+                "empty": "Todavía no hay nada aquí",
+                "error": "Algo salió mal"
+            },
+            "unsupported": "Esta parte de la app no se puede mostrar en esta versión de la plataforma."
         }
     },
     "quickSearch": {

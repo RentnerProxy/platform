@@ -381,6 +381,14 @@
             "noData": "Geen gegevens",
             "open": "App-actie voor {{name}} openen",
             "close": "Sluiten"
+        },
+        "remote": {
+            "states": {
+                "loading": "Laden…",
+                "empty": "Hier staat nog niets",
+                "error": "Er is iets misgegaan"
+            },
+            "unsupported": "Dit deel van de app kan in deze platformversie niet worden weergegeven."
         }
     },
     "quickSearch": {

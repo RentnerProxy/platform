@@ -1,36 +1,9 @@
-import {
-    CheckCircle2,
-    CircleHelp,
-    Clock3,
-    LoaderCircle,
-    PauseCircle,
-    TriangleExclamationPoint,
-    XCircle,
-} from 'lucide-react'
+import { LoaderCircle, TriangleExclamationPoint } from 'lucide-react'
 
-import type { AppUiHostCellTone } from '@/lib/AppUi/contract.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
+import { appUiBadgeClassName as badgeClassName, appUiTones as tones } from '../appUiPresentation.ts'
 import type { AppHostTableCellProps } from '../Types/app-host-table.types.ts'
 
-const badgeClassName =
-    'inline-flex w-fit items-center gap-1.5 rounded-full border px-2 py-1 text-xs font-bold'
-const tones: Record<AppUiHostCellTone, { className: string; Icon: typeof CheckCircle2 }> = {
-    positive: {
-        className: 'border-success-text/20 bg-success-bg text-success-text',
-        Icon: CheckCircle2,
-    },
-    negative: {
-        className: 'border-danger-text/20 bg-danger-bg text-danger-text',
-        Icon: XCircle,
-    },
-    warning: {
-        className: 'border-warning-text/20 bg-warning-bg text-warning-text',
-        Icon: TriangleExclamationPoint,
-    },
-    neutral: { className: 'border-border bg-surface-raised text-muted', Icon: CircleHelp },
-    paused: { className: 'border-border bg-surface-raised text-muted', Icon: PauseCircle },
-    stale: { className: 'border-border bg-surface-raised text-muted', Icon: Clock3 },
-}
 const buttonClassName =
     'grid cursor-pointer gap-1.5 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-ring'
 

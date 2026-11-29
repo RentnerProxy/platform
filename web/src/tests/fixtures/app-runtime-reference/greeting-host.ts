@@ -100,6 +100,8 @@ function mountFrame(target: HTMLElement, hostDialog: HTMLDialogElement) {
                 hostDialog.showModal()
             },
             onApiRequest: requestGreeting,
+            onRemoteMutate: () => false,
+            onToast() {},
             onRevoked() {
                 settleDialog = undefined
                 if (hostDialog.open) hostDialog.close()

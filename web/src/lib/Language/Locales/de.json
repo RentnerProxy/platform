@@ -400,6 +400,14 @@
             "noData": "Keine Daten",
             "open": "App-Aktion für {{name}} öffnen",
             "close": "Schließen"
+        },
+        "remote": {
+            "states": {
+                "loading": "Wird geladen…",
+                "empty": "Noch nichts vorhanden",
+                "error": "Etwas ist schiefgelaufen"
+            },
+            "unsupported": "Dieser Teil der App kann in dieser Plattform-Version nicht angezeigt werden."
         }
     },
     "quickSearch": {
