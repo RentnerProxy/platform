@@ -51,6 +51,12 @@ const authorityProblems = {
         'unauthorized',
         'App authority has expired or is invalid.',
     ),
+    // Retryable: the SDK clients repeat a 503 read or keyed change, and activation follows readiness.
+    preparing: new AppRuntimeProblem(
+        503,
+        'generationPreparing',
+        'App generation is not active yet.',
+    ),
     forbidden: new AppRuntimeProblem(
         403,
         'scopeDenied',

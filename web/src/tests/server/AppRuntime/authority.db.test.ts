@@ -352,10 +352,11 @@ integrationTest(
                         generation: 1,
                         capabilities: [read],
                     })
+                    // Registered but not activated: a retryable state, not a stale generation.
                     await expect(
                         resolveAppRuntimePrincipalInTransaction(transaction, { identity }),
                     ).rejects.toMatchObject({
-                        code: 'unauthorized',
+                        code: 'preparing',
                     })
                     await expect(
                         readAppRuntimeContextInTransaction(transaction, {
@@ -841,7 +842,11 @@ integrationTest(
             ).toBe(204)
             expect((await api('context')).status).toBe(200)
             const authorization = { capability: publish, resourceId: identity.installationId }
-            expect((await api('authorization', authorization)).status).toBe(401)
+            // Before activation the credential is valid but the generation is not live yet: the
+            // app repeats the call instead of treating its generation as stale.
+            const preparing = await api('authorization', authorization)
+            expect(preparing.status).toBe(503)
+            expect(await preparing.json()).toMatchObject({ code: 'generationPreparing' })
             const { events, audit, secret } = APP_RUNTIME_SUPPORT_CAPABILITIES
             const secretGrants = [assignedSecret, retiredSecret].map((resourceId) => ({
                 capability: secret,
@@ -910,6 +915,11 @@ integrationTest(
                 'X-App-Generation': String(abandoned.generation),
             })
             expect(await abandonedContext.json()).toMatchObject({ capabilities: [] })
+            const abandonedCall = () =>
+                send('/platform/v1/authorization', authorization, {
+                    'X-App-Generation': String(abandoned.generation),
+                })
+            expect((await abandonedCall()).status).toBe(503)
             expect(await (await api('authorization', authorization)).json()).toEqual({
                 allowed: true,
             })
@@ -942,6 +952,10 @@ integrationTest(
                 }),
             ).rejects.toBe(failedActivation)
             expect((await control('revoke', { identity: abandoned })).status).toBe(204)
+            // A revoked generation is stale for good.
+            const revoked = await abandonedCall()
+            expect(revoked.status).toBe(401)
+            expect(await revoked.json()).toMatchObject({ code: 'unauthorized' })
             expect(await (await api('authorization', authorization)).json()).toEqual({
                 allowed: true,
             })
