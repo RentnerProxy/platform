@@ -29,7 +29,7 @@ export const appUiTones: Record<AppUiTone, { readonly className: string; readonl
             Icon: XCircle,
         },
         warning: {
-            className: 'border-warning-text/20 bg-warning-text/10 text-warning-text',
+            className: 'border-warning-text/20 bg-warning-bg text-warning-text',
             Icon: TriangleExclamationPoint,
         },
         info: { className: 'border-info-text/20 bg-info-bg text-info-text', Icon: Info },

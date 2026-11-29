@@ -26,7 +26,7 @@ const alertTones = {
         tone: 'positive',
     },
     warning: {
-        className: 'border-warning-text/20 bg-warning-text/10 text-warning-text',
+        className: 'border-warning-text/20 bg-warning-bg text-warning-text',
         tone: 'warning',
     },
     negative: { className: 'border-danger-text/20 bg-danger-bg text-danger-text', tone: 'negative' },

@@ -1,4 +1,3 @@
-import type { KeyboardEvent } from 'react'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import type {
     HostMonitoringPolicyView,
@@ -61,7 +60,6 @@ export interface MonitoringDialogState {
 export interface MonitoringDialogHandler {
     readonly handleOpenChange: (open: boolean) => void
     readonly handleTab: (tab: MonitoringTab) => void
-    readonly handleTabKey: (event: KeyboardEvent<HTMLButtonElement>) => void
     readonly handleStatus: (value: string | null) => void
     readonly handlePeriod: (value: string | null) => void
     readonly handleMore: () => void
