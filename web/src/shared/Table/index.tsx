@@ -22,6 +22,7 @@ export default function DataTable<TData extends RowData>({
     searchInput,
     searchLabel,
     searchPlaceholder,
+    enableSearch = true,
     showColumnFilters,
     enableColumnFilters = true,
     onSearchChange,
@@ -47,13 +48,15 @@ export default function DataTable<TData extends RowData>({
             description={description}
             toolbar={
                 <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center xl:justify-end">
-                    <TableToolbar
-                        searchInput={searchInput}
-                        searchId={state.searchId}
-                        searchLabel={searchLabel}
-                        searchPlaceholder={searchPlaceholder}
-                        onSearchChange={onSearchChange}
-                    />
+                    {enableSearch ? (
+                        <TableToolbar
+                            searchInput={searchInput}
+                            searchId={state.searchId}
+                            searchLabel={searchLabel}
+                            searchPlaceholder={searchPlaceholder}
+                            onSearchChange={onSearchChange}
+                        />
+                    ) : null}
                     {action}
                 </div>
             }

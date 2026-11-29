@@ -154,8 +154,9 @@ test('draws the app tree with platform components and sends only the events it l
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Stale data')
     expect(container.querySelector('nav')?.getAttribute('aria-label')).toBe('Sections')
     expect(container.querySelector('[aria-current="page"]')?.textContent).toBe('Overview')
-    // Elements of a later slice draw an honest placeholder instead of nothing.
-    expect(container.textContent).toContain('cannot be shown on this platform version')
+    // A table without a heading or rows draws the platform table with its own empty state.
+    expect(container.querySelector('section[aria-labelledby] h2')?.textContent).toBe('Entries')
+    expect(container.textContent).toContain('Nothing here yet')
 
     await act(async () => button('Refresh')?.click())
     expect(onEvent).toHaveBeenLastCalledWith('3', 'press', {})

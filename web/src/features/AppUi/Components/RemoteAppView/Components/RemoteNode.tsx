@@ -24,7 +24,7 @@ import {
     RemotePageHeader,
     RemoteStack,
 } from './RemoteLayoutElements.tsx'
-import RemoteUnsupportedElement from './RemoteUnsupportedElement.tsx'
+import { RemoteDataTable, RemoteStatusStrip, RemoteTimeSeriesChart } from './RemoteDataElements.tsx'
 import { RemoteDialog, RemoteTabPanel, RemoteTabs } from './RemoteDialogElements.tsx'
 import {
     RemoteNumberField,
@@ -60,9 +60,9 @@ const elements: Record<UiKitElement, ComponentType<RemoteElementProps>> = {
     'ui-number-field': RemoteNumberField,
     'ui-toggle': RemoteToggle,
     'ui-select': RemoteSelect,
-    'ui-data-table': RemoteUnsupportedElement,
-    'ui-time-series-chart': RemoteUnsupportedElement,
-    'ui-status-strip': RemoteUnsupportedElement,
+    'ui-data-table': RemoteDataTable,
+    'ui-time-series-chart': RemoteTimeSeriesChart,
+    'ui-status-strip': RemoteStatusStrip,
 }
 
 function RemoteElement({ entry }: { readonly entry: RemoteUiElementEntry }) {

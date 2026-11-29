@@ -1,4 +1,6 @@
+import type { uiKitCatalog } from '@rentnerproxy/app-contracts'
 import type { ReactNode } from 'react'
+import type { z } from 'zod'
 
 import type { RemoteFormStore } from '@/lib/AppUi/remote-forms.ts'
 import type { RemoteUiElementEntry, RemoteUiEvent, RemoteUiStore } from '@/lib/AppUi/remote-tree.ts'
@@ -79,4 +81,31 @@ export interface RemoteFieldBinding<Value> {
     readonly readOnly: boolean
     readonly disabled: boolean
     readonly id: string
+}
+
+type DataTableProperties = z.output<(typeof uiKitCatalog)['ui-data-table']['properties']>
+export type RemoteTableColumn = DataTableProperties['columns'][number]
+export type RemoteTableRow = DataTableProperties['rows'][number]
+export type RemoteTableCellValue = RemoteTableRow['cells'][string]
+export type RemoteMeasureUnit = 'ms' | 's' | 'percent' | 'count'
+
+/** Locale formats shared by every cell of one table. */
+export interface RemoteCellFormats {
+    readonly number: Intl.NumberFormat
+    readonly time: (value: string) => string
+    readonly measure: (value: number, unit: RemoteMeasureUnit) => string
+}
+
+export interface RemoteTableCellProps {
+    readonly kind: RemoteTableColumn['kind']
+    readonly cell: RemoteTableCellValue | undefined
+    readonly formats: RemoteCellFormats
+}
+
+/** What the app hears when a remote table needs other rows. */
+export interface RemoteTableQuery {
+    readonly search: string
+    readonly filters: readonly { readonly column: string; readonly value: unknown }[]
+    readonly sort: { readonly column: string; readonly desc: boolean } | null
+    readonly page: { readonly index: number; readonly size: number }
 }

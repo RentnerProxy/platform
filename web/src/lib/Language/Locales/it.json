@@ -409,7 +409,13 @@
                 "empty": "Ancora niente qui",
                 "error": "Qualcosa è andato storto"
             },
-            "unsupported": "Questa parte dell’app non può essere mostrata in questa versione della piattaforma.",
+            "table": {
+                "title": "Voci",
+                "search": "Cerca",
+                "searchPlaceholder": "Cerca voci…",
+                "filteredEmptyTitle": "Nessuna voce corrispondente",
+                "filteredEmptyDescription": "Modifica o reimposta i filtri per vedere più voci."
+            },
             "form": {
                 "conflict": "I valori salvati sono cambiati nel frattempo. Annulla le modifiche per continuare con i valori attuali."
             }

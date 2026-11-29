@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 export interface TableLayoutProps {
     readonly titleId: string
     readonly title: string
-    readonly eyebrow: string
+    readonly eyebrow?: string | undefined
     readonly description?: string | undefined
     readonly toolbar?: ReactNode
     readonly filterToggle?: ReactNode

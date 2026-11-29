@@ -409,7 +409,13 @@
                 "empty": "Rien pour l’instant",
                 "error": "Une erreur est survenue"
             },
-            "unsupported": "Cette partie de l’app ne peut pas être affichée dans cette version de la plateforme.",
+            "table": {
+                "title": "Entrées",
+                "search": "Rechercher",
+                "searchPlaceholder": "Rechercher des entrées…",
+                "filteredEmptyTitle": "Aucune entrée correspondante",
+                "filteredEmptyDescription": "Modifie ou réinitialise les filtres pour voir plus d’entrées."
+            },
             "form": {
                 "conflict": "Les valeurs enregistrées ont changé entre-temps. Abandonne tes modifications pour continuer avec les valeurs actuelles."
             }
