@@ -1453,6 +1453,50 @@ describe('ProxyHost app extensions', () => {
         expect(findButtonContaining('Open the app action for app.example.com')).toBeNull()
     })
 
+    test('an owning app that declares extensions replaces the handoff column with its own', async () => {
+        getHostMonitoringSummaryMock.mockReset().mockImplementation(async () => {
+            throw new HostMonitoringClientError('handed_off')
+        })
+        proxyHostTabApps = [
+            { installationId: 'monitoring-app', slots: ['proxyHostTab'] },
+        ] as unknown as typeof proxyHostTabApps
+        appInventory = {
+            apps: [
+                {
+                    ...watcherApp,
+                    installationId: 'monitoring-app',
+                    hostColumns: [{ id: 'state', title: 'Upstream availability' }],
+                    hostActions: [],
+                },
+            ],
+            sessionId: 'session',
+        }
+        readAppHostTablesMock.mockResolvedValue([
+            {
+                installationId: 'monitoring-app',
+                generation: 4,
+                coveredHostIds: [enabledHost.id],
+                columns: [
+                    {
+                        id: 'state',
+                        status: 'available',
+                        cells: {
+                            [enabledHost.id]: { status: { tone: 'positive', label: 'Healthy' } },
+                        },
+                    },
+                ],
+            },
+        ])
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW, PERMISSIONS.PROXY_HOSTS_UPDATE])
+        await waitFor(
+            () => getRows().length === 2 && getHostMonitoringAppSummaryMock.mock.calls.length > 0,
+        )
+        await waitFor(() => readAppHostTablesMock.mock.calls.length > 0)
+        await waitFor(() => findButtonContaining(APP_CELL) === null)
+        expect(document.body.textContent).toContain('Healthy')
+        expect((document.body.textContent?.match(/Upstream availability/g) ?? []).length).toBe(1)
+    })
+
     test('slot-only apps add nothing and send no request', async () => {
         const { extensionCatalog: _catalog, ...slotOnly } = watcherApp
         appInventory = {

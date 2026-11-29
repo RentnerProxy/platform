@@ -79,6 +79,14 @@ void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
         })
     },
 }))
+/** The hosts the platform knows; a requested ID outside them is never sent to an app. */
+let knownHostIds: string[]
+const realProxyHosts = await import('@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts')
+void mock.module('@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts', () => ({
+    ...realProxyHosts,
+    readProxyHostSummariesInTransaction: (_transaction: unknown, ids: readonly string[]) =>
+        Promise.resolve(ids.filter((id) => knownHostIds.includes(id)).map((id) => ({ id }))),
+}))
 void mock.module('@/server/AppRuntime/services.server.ts', () => ({
     ...realServices,
     appRuntimeTransaction: (_signal: unknown, run: (transaction: unknown) => unknown) =>
@@ -104,6 +112,7 @@ const read = (ids = [hostA, hostB, hostC]) =>
 
 beforeEach(() => {
     calls.length = 0
+    knownHostIds = [hostA, hostB, hostC]
     policies = { 'get-cells': resultsPolicy }
     answers = {
         'get-cells': () => ({
@@ -119,6 +128,14 @@ beforeEach(() => {
 })
 
 describe('readAppHostTables', () => {
+    test('never asks an app about a host the platform does not know', async () => {
+        knownHostIds = [hostB]
+        access = { watcher: { grants: ['all'], held: ['read'] } }
+        const [table] = await read([hostA, hostB])
+        expect(table?.coveredHostIds).toEqual([hostB])
+        expect(calls).toEqual([{ operationId: 'get-cells', payload: { proxyHostIds: [hostB] } }])
+    })
+
     test('asks each app about the hosts its grants cover and keeps only their cells', async () => {
         expect(await read()).toEqual([
             {

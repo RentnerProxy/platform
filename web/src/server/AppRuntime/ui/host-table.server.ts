@@ -7,6 +7,7 @@ import {
     type AppHostColumnExtension,
     type ResolvedAppExtensions,
 } from '@/lib/AppUi/extensions.ts'
+import { readProxyHostSummariesInTransaction } from '@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts'
 import { sameAppRuntimeCapability } from '../authority-policy.server.ts'
 import {
     isAppRuntimeAuthorized,
@@ -53,6 +54,13 @@ export async function readAppHostTables(
     if (targets.length === 0) return []
     const scopes = await appRuntimeTransaction(signal, async (transaction) => {
         const actor = await readAppUiActorInTransaction(transaction, sessionId)
+        // Apps are asked only about hosts that exist, in the order the table shows them.
+        const existing = new Set(
+            (await readProxyHostSummariesInTransaction(transaction, proxyHostIds)).map(
+                ({ id }) => id,
+            ),
+        )
+        const hostIds = proxyHostIds.filter((id) => existing.has(id))
         const visible: HostTableScope[] = []
         for (const { app, extensions } of targets) {
             try {
@@ -71,7 +79,7 @@ export async function readAppHostTables(
                             qualifyAppRuntimePermission(app.appId, key),
                         ),
                     ),
-                    coveredHostIds: proxyHostIds.filter((id) =>
+                    coveredHostIds: hostIds.filter((id) =>
                         isAppRuntimeAuthorized(principal, readHosts, id),
                     ),
                 })

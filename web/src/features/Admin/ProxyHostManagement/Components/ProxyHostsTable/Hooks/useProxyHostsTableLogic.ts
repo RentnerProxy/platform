@@ -18,6 +18,7 @@ import useProxyHostsTableColumns from './useProxyHostsTableColumns.ts'
 import useHostMonitoringSummaries from '../../../Hooks/useHostMonitoringSummaries.ts'
 import useHostMonitoringAppSummaries from '../../../Hooks/useHostMonitoringAppSummaries.ts'
 import useAppHostTable from '@/features/AppUi/Hooks/useAppHostTable.ts'
+import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import type { AppHostTableColumn } from '@/features/AppUi/Types/app-host-table.types.ts'
 
 const getProxyHostRowId = (host: ProxyHostSummary) => host.id
@@ -59,7 +60,16 @@ export default function useProxyHostsTableLogic(
         props.proxyHosts,
         monitoring.handedOff && Boolean(props.onMonitoring),
     )
-    const showAppMonitoring = monitoring.handedOff && Boolean(props.onMonitoring)
+    // An owning app that declares extensions shows its own column instead of the handoff column.
+    const appUi = useAppUi()
+    const ownerExtended =
+        appMonitoring.installationId !== null &&
+        (appUi?.apps ?? []).some(
+            (app) =>
+                app.installationId === appMonitoring.installationId &&
+                app.extensionCatalog !== undefined,
+        )
+    const showAppMonitoring = monitoring.handedOff && Boolean(props.onMonitoring) && !ownerExtended
     const appColumn = useMemo(
         () => (showAppMonitoring ? { onOpen: props.onAppMonitoring } : undefined),
         [props.onAppMonitoring, showAppMonitoring],
