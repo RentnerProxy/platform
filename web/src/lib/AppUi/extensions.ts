@@ -1,8 +1,20 @@
 import { z } from 'zod'
 
-import { APP_EXTENSION_CATALOG, APP_EXTENSION_ICONS } from '@/config/app-extensions.config.ts'
+import {
+    APP_EXTENSION_CATALOG,
+    APP_EXTENSION_ICONS,
+    APP_HOST_CELL_TONES,
+    APP_HOST_CELL_UNITS,
+    APP_HOST_TABLE,
+} from '@/config/app-extensions.config.ts'
 import { NAVIGATION_GROUP_IDS } from '@/config/navigation.config.ts'
-import type { AppUiPage, AppUiSlot } from './contract.ts'
+import type {
+    AppUiHostAction,
+    AppUiHostCell,
+    AppUiHostColumn,
+    AppUiPage,
+    AppUiSlot,
+} from './contract.ts'
 import { appRecordId } from './identifiers.ts'
 
 const label = z.string().trim().min(1).max(60)
@@ -14,23 +26,40 @@ const catalogVersion = z.string().regex(/^1\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,
  * Entries are read leniently: a later 1.x catalog may add optional members, which this platform
  * ignores. Required members are still checked, and the SDK validates the document strictly.
  */
-const appPageExtension = z.object({
-    target: z.literal('app.page'),
+const entry = {
     id: appRecordId,
     title: appText,
     permission: permissionKey.optional(),
     entry: appRecordId,
-    navigation: z.object({
-        group: z.enum(NAVIGATION_GROUP_IDS),
-        icon: z.enum(APP_EXTENSION_ICONS),
+}
+const target = z.discriminatedUnion('target', [
+    z.object({
+        ...entry,
+        target: z.literal('app.page'),
+        navigation: z.object({
+            group: z.enum(NAVIGATION_GROUP_IDS),
+            icon: z.enum(APP_EXTENSION_ICONS),
+        }),
     }),
-})
+    // `entry` names the app operation that answers the column for a batch of hosts.
+    z.object({
+        ...entry,
+        target: z.literal('proxyHosts.table.column'),
+        action: appRecordId.optional(),
+    }),
+    // `entry` names the app route the action opens for one host.
+    z.object({ ...entry, target: z.literal('proxyHosts.table.rowAction') }),
+])
 const extensionDocument = z.object({
     version: catalogVersion,
     extensions: z.array(z.unknown()).max(APP_EXTENSION_CATALOG.maxEntries),
 })
 
-type AppPageExtension = AppUiPage & { permission?: string }
+type Restricted<T> = T & { permission?: string }
+
+export type AppPageExtension = Restricted<AppUiPage>
+export type AppHostColumnExtension = Restricted<AppUiHostColumn> & { operation: string }
+export type AppHostActionExtension = Restricted<AppUiHostAction>
 
 export interface AppExtensionSource {
     readonly name: string
@@ -44,6 +73,8 @@ export interface ResolvedAppExtensions {
     /** The catalog version both sides understand: the lower of the app's and the platform's. */
     readonly catalog: string
     readonly pages: readonly AppPageExtension[]
+    readonly hostColumns: readonly AppHostColumnExtension[]
+    readonly hostActions: readonly AppHostActionExtension[]
 }
 
 function versionParts(version: string): number[] {
@@ -60,7 +91,7 @@ function lowerVersion(left: string, right: string): string {
  * Reads the app's `x-rentnerproxy-extensions` document. An app without a readable 1.x document
  * keeps the slot behavior, so a document for a later major catalog falls back to its slots.
  * Entries for unknown targets, invalid entries, repeated IDs, undeclared routes or permissions and
- * pages beyond the limit are skipped one by one; they never hide the app's other extensions.
+ * entries beyond a target's limit are skipped one by one; they never hide the app's other entries.
  */
 export function resolveAppExtensions(app: AppExtensionSource): ResolvedAppExtensions | undefined {
     if (app.extensions === undefined) return undefined
@@ -68,52 +99,137 @@ export function resolveAppExtensions(app: AppExtensionSource): ResolvedAppExtens
     if (!document.success) return undefined
     const ids = new Set<string>()
     const pages: AppPageExtension[] = []
-    for (const entry of document.data.extensions) {
-        const page = appPageExtension.safeParse(entry)
-        if (!page.success || ids.has(page.data.id)) continue
-        const { id, title, permission, entry: route, navigation } = page.data
-        if (
-            !app.routes.includes(route) ||
-            (permission !== undefined && !app.permissionKeys.includes(permission)) ||
-            pages.length === APP_EXTENSION_CATALOG.maxPages
-        )
+    const hostColumns: AppHostColumnExtension[] = []
+    const hostActions: AppHostActionExtension[] = []
+    for (const candidate of document.data.extensions) {
+        const parsed = target.safeParse(candidate)
+        if (!parsed.success || ids.has(parsed.data.id)) continue
+        const extension = parsed.data
+        const { id, title, permission } = extension
+        if (permission !== undefined && !app.permissionKeys.includes(permission)) continue
+        const restricted = permission === undefined ? {} : { permission }
+        if (extension.target === 'proxyHosts.table.column') {
+            if (hostColumns.length === APP_EXTENSION_CATALOG.maxHostColumns) continue
+            hostColumns.push({
+                id,
+                title,
+                operation: extension.entry,
+                ...(extension.action !== undefined && { action: extension.action }),
+                ...restricted,
+            })
+        } else if (!app.routes.includes(extension.entry)) {
             continue
+        } else if (extension.target === 'app.page') {
+            if (pages.length === APP_EXTENSION_CATALOG.maxPages) continue
+            const { group, icon } = extension.navigation
+            pages.push({ id, route: extension.entry, title, group, icon, ...restricted })
+        } else {
+            if (hostActions.length === APP_EXTENSION_CATALOG.maxHostActions) continue
+            hostActions.push({ id, title, route: extension.entry, ...restricted })
+        }
         ids.add(id)
-        pages.push({
-            id,
-            route,
-            title,
-            group: navigation.group,
-            icon: navigation.icon,
-            ...(permission !== undefined && { permission }),
-        })
+    }
+    // A cell opens an action only when the app declares that action.
+    for (const column of hostColumns) {
+        if (column.action !== undefined && !hostActions.some(({ id }) => id === column.action))
+            delete column.action
     }
     return {
         catalog: lowerVersion(document.data.version, APP_EXTENSION_CATALOG.version),
         pages,
+        hostColumns,
+        hostActions,
     }
 }
 
+function allowed<T extends { permission?: string }>(
+    entries: readonly T[],
+    heldKeys: readonly string[],
+): Omit<T, 'permission'>[] {
+    return entries
+        .filter(({ permission }) => permission === undefined || heldKeys.includes(permission))
+        .map(({ permission: _permission, ...rest }) => rest)
+}
+
+export interface AppUiExtensions {
+    extensionCatalog?: string
+    pages: AppUiPage[]
+    hostColumns: AppUiHostColumn[]
+    hostActions: AppUiHostAction[]
+}
+
 /**
- * The pages one user may open. An app that declares extensions gets exactly the pages it declares
- * and the user holds the permission for; a slot-only app keeps one entry in the apps group.
+ * The extensions one user may use. An app that declares extensions gets exactly the entries it
+ * declares and the user holds the permission for; a slot-only app keeps one entry in the apps
+ * group for its navigation slot and adds nothing to the host table.
  */
-export function appUiPages(
+export function appUiExtensions(
     app: AppExtensionSource,
     heldKeys: readonly string[],
-): { extensionCatalog?: string; pages: AppUiPage[] } {
+): AppUiExtensions {
     const extensions = resolveAppExtensions(app)
     if (!extensions) {
-        if (!app.slots.includes('navigation')) return { pages: [] }
+        if (!app.slots.includes('navigation'))
+            return { pages: [], hostColumns: [], hostActions: [] }
         const route = app.routes.includes('overview') ? 'overview' : (app.routes[0] ?? 'overview')
         return {
             pages: [{ id: 'navigation', route, title: app.name, group: 'apps', icon: 'puzzle' }],
+            hostColumns: [],
+            hostActions: [],
         }
     }
+    const hostActions = allowed(extensions.hostActions, heldKeys)
     return {
         extensionCatalog: extensions.catalog,
-        pages: extensions.pages
-            .filter(({ permission }) => permission === undefined || heldKeys.includes(permission))
-            .map(({ permission: _permission, ...page }) => page),
+        pages: allowed(extensions.pages, heldKeys),
+        hostColumns: allowed(extensions.hostColumns, heldKeys).map(
+            ({ operation: _operation, action, ...column }): AppUiHostColumn =>
+                action !== undefined && hostActions.some(({ id }) => id === action)
+                    ? Object.assign(column, { action })
+                    : column,
+        ),
+        hostActions,
     }
+}
+
+const hostCell = z.object({
+    proxyHostId: z.uuid().refine((value) => value === value.toLowerCase()),
+    status: z.object({ tone: z.enum(APP_HOST_CELL_TONES), label: appText }).optional(),
+    text: z.string().trim().min(1).max(APP_HOST_TABLE.maxCellText).optional(),
+    time: z.iso.datetime({ offset: true }).optional(),
+    measure: z
+        .object({
+            value: z.number().min(-1e12).max(1e12),
+            unit: z.enum(APP_HOST_CELL_UNITS),
+        })
+        .optional(),
+})
+
+/**
+ * The cells of one column answer, keyed by host. Only the requested hosts count; a malformed or
+ * repeated cell, or one that shows nothing, is dropped and its host shows no data.
+ */
+export function parseHostCells(
+    cells: readonly unknown[],
+    requested: ReadonlySet<string>,
+): Record<string, AppUiHostCell> {
+    const parsed: Record<string, AppUiHostCell> = {}
+    const seen = new Set<string>()
+    const repeated = new Set<string>()
+    for (const candidate of cells) {
+        const cell = hostCell.safeParse(candidate)
+        if (!cell.success || !requested.has(cell.data.proxyHostId)) continue
+        const { proxyHostId, status, text, time, measure } = cell.data
+        if (seen.has(proxyHostId)) repeated.add(proxyHostId)
+        seen.add(proxyHostId)
+        const value: AppUiHostCell = {
+            ...(status && { status }),
+            ...(text !== undefined && { text }),
+            ...(time !== undefined && { time }),
+            ...(measure && { measure }),
+        }
+        if (Object.keys(value).length > 0) parsed[proxyHostId] = value
+    }
+    for (const id of repeated) delete parsed[id]
+    return parsed
 }

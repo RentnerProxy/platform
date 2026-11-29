@@ -25,6 +25,8 @@ const navigationApp: AppUiSummary = {
     dialogs: [],
     events: [],
     permissionKeys: [],
+    hostColumns: [],
+    hostActions: [],
     pages: [
         {
             id: 'navigation',

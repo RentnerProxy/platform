@@ -28,6 +28,7 @@ export function getProxyHostTableActionItems(
         onEnable,
         onRequestCertificate,
         host,
+        appActions = [],
     }: ProxyHostTableActionInputs,
     t: Translate,
 ): Array<ActionMenuItem> {
@@ -39,6 +40,15 @@ export function getProxyHostTableActionItems(
             label: t('admin.hostMonitoring.action'),
             id: 'monitoring',
             onSelect: () => onMonitoring(host),
+            disabled: isPending,
+        })
+    }
+
+    for (const action of appActions) {
+        items.push({
+            label: action.label,
+            id: `app:${action.key}`,
+            onSelect: action.onSelect,
             disabled: isPending,
         })
     }

@@ -392,7 +392,15 @@
         "confirmDescription": "{{name}} bittet um Bestätigung für {{dialog}}.",
         "saved": "Änderungen in der App gespeichert.",
         "saveFailed": "Die App konnte die Änderungen nicht speichern. Versuche es erneut.",
-        "rows": "Zeilen"
+        "rows": "Zeilen",
+        "hostTable": {
+            "loading": "Wird geladen…",
+            "unavailable": "Nicht verfügbar",
+            "unavailableHint": "Die App konnte für diese Hosts gerade nicht antworten.",
+            "noData": "Keine Daten",
+            "open": "App-Aktion für {{name}} öffnen",
+            "close": "Schließen"
+        }
     },
     "quickSearch": {
         "title": "Schnell suchen",

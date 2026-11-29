@@ -44,6 +44,8 @@ const pagesApp: AppUiSummary = {
     events: [],
     permissionKeys: [],
     extensionCatalog: '1.0.0',
+    hostColumns: [],
+    hostActions: [],
     pages: [
         {
             id: 'checks',

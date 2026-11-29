@@ -1,4 +1,8 @@
-import type { APP_EXTENSION_ICONS } from '@/config/app-extensions.config.ts'
+import type {
+    APP_EXTENSION_ICONS,
+    APP_HOST_CELL_TONES,
+    APP_HOST_CELL_UNITS,
+} from '@/config/app-extensions.config.ts'
 import type { NavigationGroupId } from '@/config/Types/navigation-config.types.ts'
 import type { NativeAppText } from './native-presentation.ts'
 
@@ -13,6 +17,44 @@ export type AppUiPage = {
     title: NativeAppText
     group: NavigationGroupId
     icon: AppUiIcon
+}
+
+/** A column an app adds to the proxy host table; `action` opens that row action from a cell. */
+export type AppUiHostColumn = {
+    id: string
+    title: NativeAppText
+    action?: string
+}
+
+/** A row action an app adds to the proxy host table; it opens the app's `route` for the host. */
+export type AppUiHostAction = {
+    id: string
+    title: NativeAppText
+    route: string
+}
+
+export type AppUiHostCellTone = (typeof APP_HOST_CELL_TONES)[number]
+export type AppUiHostCellUnit = (typeof APP_HOST_CELL_UNITS)[number]
+
+/** One host's value in an app column, drawn with platform components. */
+export type AppUiHostCell = {
+    status?: { tone: AppUiHostCellTone; label: NativeAppText }
+    text?: string
+    /** An ISO 8601 instant, shown in the user's locale. */
+    time?: string
+    measure?: { value: number; unit: AppUiHostCellUnit }
+}
+
+export type AppUiHostColumnData =
+    | { id: string; status: 'available'; cells: Record<string, AppUiHostCell> }
+    | { id: string; status: 'unavailable' }
+
+/** One app's answer for the visible hosts: the hosts its grants cover and its column cells. */
+export type AppUiHostTable = {
+    installationId: string
+    generation: number
+    coveredHostIds: string[]
+    columns: AppUiHostColumnData[]
 }
 
 export type AppUiSummary = {
@@ -36,6 +78,10 @@ export type AppUiSummary = {
      * slot has one page in the apps group, as before extensions existed.
      */
     pages: AppUiPage[]
+    /** The proxy host table columns this user may see. */
+    hostColumns: AppUiHostColumn[]
+    /** The proxy host row actions this user may open. */
+    hostActions: AppUiHostAction[]
 }
 
 type AppUiJson = null | boolean | number | string | AppUiJson[] | AppUiPayload

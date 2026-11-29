@@ -1,4 +1,5 @@
 import useAsyncAction from '@/shared/Feedback/Hooks/useAsyncAction.ts'
+import type { AppHostTableAction } from '@/features/AppUi/Types/app-host-table.types.ts'
 import useQuickAction from '@/shared/QuickActions/Hooks/useQuickActions.ts'
 import { invalidateAccessPoliciesCache } from '@/lib/Admin/AccessPolicyManagement/accessPolicyManagementCache.ts'
 import type { ProxyHostManagementLogicResult } from '../Types/management-logic.types.ts'
@@ -81,6 +82,20 @@ export default function useProxyHostManagementLogic({
         },
         [canView],
     )
+    // An app's row action opens for the host as the list shows it now.
+    const [appActionTarget, setAppActionTarget] = useState<{
+        readonly host: ProxyHostSummary
+        readonly action: AppHostTableAction
+    } | null>(null)
+    const openAppAction = useCallback(
+        (host: ProxyHostSummary, action: AppHostTableAction) => {
+            if (canView) setAppActionTarget({ host, action })
+        },
+        [canView],
+    )
+    const setAppActionOpen = useCallback((open: boolean) => {
+        if (!open) setAppActionTarget(null)
+    }, [])
     const setMonitoringOpen = useCallback((open: boolean) => {
         if (!open) setMonitoringTarget(null)
     }, [])
@@ -333,6 +348,7 @@ export default function useProxyHostManagementLogic({
             canView,
             domainCheckTarget: currentDomainCheckTarget,
             monitoringTarget: canView ? currentMonitoringTarget : null,
+            appActionTarget: canView ? appActionTarget : null,
             canApply,
             canAssignCertificates,
             canAssignPolicies,
@@ -384,6 +400,8 @@ export default function useProxyHostManagementLogic({
             openMonitoring,
             openAppMonitoring,
             setMonitoringOpen,
+            openAppAction,
+            setAppActionOpen,
             setDomainCheckOpen,
             apply,
             confirmDelete,

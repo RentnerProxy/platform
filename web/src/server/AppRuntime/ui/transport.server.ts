@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import { z } from 'zod'
+import { APP_HOST_TABLE } from '@/config/app-extensions.config.ts'
 import type { AppUiPayload } from '@/lib/AppUi/contract.ts'
 
 import {
@@ -105,6 +106,13 @@ export const appUiOpenInput = appUiBinding.extend({
     ...appUiSession.shape,
     native: z.literal(true).optional(),
 })
+export const appHostTableInput = appUiSession.extend({
+    proxyHostIds: z
+        .array(z.uuid().refine((id) => id === id.toLowerCase()))
+        .min(1)
+        .max(APP_HOST_TABLE.maxHosts)
+        .refine((ids) => new Set(ids).size === ids.length),
+})
 const appUiPayload = z.custom<AppUiPayload>(
     (value: unknown) =>
         value !== null &&
@@ -121,6 +129,11 @@ const appUiCallInput = appUiBinding.extend({
 })
 export type NativeAppUi = z.infer<typeof nativeApp>
 export type AppUiCallInput = z.infer<typeof appUiCallInput>
+/** What the core needs to run an operation; a frame call also carries its frame binding. */
+export type AppUiOperationCall = Pick<
+    AppUiCallInput,
+    'installationId' | 'generation' | 'operationId' | 'idempotencyKey' | 'payload'
+>
 export type AppUiOperationPolicy = z.infer<typeof operationPolicy>
 
 export function appUiEnabled(): boolean {
@@ -261,7 +274,7 @@ export function nativeAppUiPolicy(input: Binding & { operationId: string }, sign
     return nativeAppRuntimeJson(operationPolicy, path, signal)
 }
 
-export function nativeAppUiCall(input: AppUiCallInput, signal: AbortSignal) {
+export function nativeAppUiCall(input: AppUiOperationCall, signal: AbortSignal) {
     const path = nativePath(input) + '/operations/' + input.operationId
     return nativeAppRuntimeJson(appUiPayload, path, signal, {
         method: 'POST',

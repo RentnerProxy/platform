@@ -20,6 +20,8 @@ const app: AppUiSummary = {
     dialogs: ['confirm-save'],
     events: [],
     permissionKeys: ['greeting-read', 'greeting-write'],
+    hostColumns: [],
+    hostActions: [],
     pages: [
         { id: 'navigation', route: 'overview', title: 'Greeting', group: 'apps', icon: 'puzzle' },
     ],

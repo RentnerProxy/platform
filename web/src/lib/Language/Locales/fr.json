@@ -394,7 +394,15 @@
         "confirmDescription": "{{name}} demande une confirmation pour {{dialog}}.",
         "saved": "Modifications enregistrées dans l’application.",
         "saveFailed": "L’application n’a pas pu enregistrer les modifications. Réessayez.",
-        "rows": "lignes"
+        "rows": "lignes",
+        "hostTable": {
+            "loading": "Chargement…",
+            "unavailable": "Indisponible",
+            "unavailableHint": "L’application n’a pas pu répondre pour ces hôtes pour le moment.",
+            "noData": "Aucune donnée",
+            "open": "Ouvrir l’action de l’application pour {{name}}",
+            "close": "Fermer"
+        }
     },
     "quickSearch": {
         "title": "Recherche rapide",

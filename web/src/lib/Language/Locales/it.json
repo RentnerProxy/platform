@@ -394,7 +394,15 @@
         "confirmDescription": "{{name}} chiede una conferma per {{dialog}}.",
         "saved": "Modifiche salvate nell’app.",
         "saveFailed": "L’app non ha potuto salvare le modifiche. Riprova.",
-        "rows": "righe"
+        "rows": "righe",
+        "hostTable": {
+            "loading": "Caricamento…",
+            "unavailable": "Non disponibile",
+            "unavailableHint": "L’app non è riuscita a rispondere per questi host in questo momento.",
+            "noData": "Nessun dato",
+            "open": "Apri l’azione dell’app per {{name}}",
+            "close": "Chiudi"
+        }
     },
     "quickSearch": {
         "title": "Ricerca rapida",

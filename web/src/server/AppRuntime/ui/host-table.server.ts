@@ -1,0 +1,157 @@
+import '@tanstack/react-start/server-only'
+
+import type { AppUiHostColumnData, AppUiHostTable } from '@/lib/AppUi/contract.ts'
+import {
+    parseHostCells,
+    resolveAppExtensions,
+    type AppHostColumnExtension,
+    type ResolvedAppExtensions,
+} from '@/lib/AppUi/extensions.ts'
+import { readProxyHostSummariesInTransaction } from '@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts'
+import { sameAppRuntimeCapability } from '../authority-policy.server.ts'
+import {
+    isAppRuntimeAuthorized,
+    qualifyAppRuntimePermission,
+    readAppUiActorInTransaction,
+    readAppUiPrincipalInTransaction,
+} from '../authority.server.ts'
+import { readHosts } from '../hosts.server.ts'
+import { appRuntimeTransaction } from '../services.server.ts'
+import { AppRuntimeAuthorityError } from '../Types/authority.types.ts'
+import { runAppUiOperation } from './access.server.ts'
+import {
+    appUiEnabled,
+    nativeAppUiPolicy,
+    nativeAppUis,
+    type NativeAppUi,
+} from './transport.server.ts'
+
+interface HostTableScope {
+    readonly app: NativeAppUi
+    readonly extensions: ResolvedAppExtensions
+    readonly heldKeys: readonly string[]
+    readonly coveredHostIds: string[]
+}
+
+/**
+ * The host table extensions of every app for one page of hosts. Each app learns only about the
+ * hosts its grants cover for this user; an app the user cannot use is left out, and a column whose
+ * operation fails is unavailable without affecting the other columns.
+ */
+export async function readAppHostTables(
+    sessionId: string,
+    proxyHostIds: readonly string[],
+    signal: AbortSignal,
+): Promise<AppUiHostTable[]> {
+    if (!appUiEnabled() || proxyHostIds.length === 0) return []
+    const targets = (await nativeAppUis(signal)).flatMap((app) => {
+        const extensions = resolveAppExtensions(app)
+        return extensions &&
+            (extensions.hostColumns.length > 0 || extensions.hostActions.length > 0)
+            ? [{ app, extensions }]
+            : []
+    })
+    if (targets.length === 0) return []
+    const scopes = await appRuntimeTransaction(signal, async (transaction) => {
+        const actor = await readAppUiActorInTransaction(transaction, sessionId)
+        // Apps are asked only about hosts that exist, in the order the table shows them.
+        const existing = new Set(
+            (await readProxyHostSummariesInTransaction(transaction, proxyHostIds)).map(
+                ({ id }) => id,
+            ),
+        )
+        const hostIds = proxyHostIds.filter((id) => existing.has(id))
+        const visible: HostTableScope[] = []
+        for (const { app, extensions } of targets) {
+            try {
+                // oxlint-disable-next-line no-await-in-loop -- Keep installation locks ordered on one connection.
+                const principal = await readAppUiPrincipalInTransaction(
+                    transaction,
+                    app,
+                    actor,
+                    true,
+                )
+                visible.push({
+                    app,
+                    extensions,
+                    heldKeys: app.permissionKeys.filter((key) =>
+                        principal.appPermissions.includes(
+                            qualifyAppRuntimePermission(app.appId, key),
+                        ),
+                    ),
+                    coveredHostIds: hostIds.filter((id) =>
+                        isAppRuntimeAuthorized(principal, readHosts, id),
+                    ),
+                })
+            } catch (error) {
+                if (!(error instanceof AppRuntimeAuthorityError)) throw error
+            }
+        }
+        return visible
+    })
+    const tables: AppUiHostTable[] = []
+    for (const { app, extensions, heldKeys, coveredHostIds } of scopes) {
+        const columns: AppUiHostColumnData[] = []
+        for (const column of extensions.hostColumns) {
+            if (column.permission !== undefined && !heldKeys.includes(column.permission)) continue
+            // oxlint-disable-next-line no-await-in-loop -- The core runs a few calls per installation.
+            columns.push(await readColumn(sessionId, app, column, coveredHostIds, signal))
+        }
+        tables.push({
+            installationId: app.installationId,
+            generation: app.generation,
+            coveredHostIds,
+            columns,
+        })
+    }
+    return tables
+}
+
+async function readColumn(
+    sessionId: string,
+    app: NativeAppUi,
+    column: AppHostColumnExtension,
+    coveredHostIds: string[],
+    signal: AbortSignal,
+): Promise<AppUiHostColumnData> {
+    if (coveredHostIds.length === 0) return { id: column.id, status: 'available', cells: {} }
+    const binding = {
+        installationId: app.installationId,
+        generation: app.generation,
+        operationId: column.operation,
+    }
+    try {
+        const policy = await nativeAppUiPolicy(binding, signal)
+        const { results } = policy
+        // A column operation answers per host, so the platform can drop every cell the user's
+        // grants do not cover, even if the app returns more.
+        if (
+            policy.resource ||
+            !results ||
+            results.listField !== 'cells' ||
+            results.resourceIdField !== 'proxyHostId' ||
+            !sameAppRuntimeCapability(results.capability, readHosts)
+        )
+            return { id: column.id, status: 'unavailable' }
+        const answer = await runAppUiOperation(
+            sessionId,
+            app,
+            policy,
+            {
+                ...binding,
+                idempotencyKey: crypto.randomUUID(),
+                payload: { proxyHostIds: coveredHostIds },
+            },
+            signal,
+        )
+        const cells = Array.isArray(answer.cells) ? answer.cells : []
+        return {
+            id: column.id,
+            status: 'available',
+            cells: parseHostCells(cells, new Set(coveredHostIds)),
+        }
+    } catch (error) {
+        if (signal.aborted) throw error
+        return { id: column.id, status: 'unavailable' }
+    }
+}

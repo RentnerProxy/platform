@@ -396,7 +396,15 @@
         "confirmDescription": "{{name}} prosi o potwierdzenie dla {{dialog}}.",
         "saved": "Zmiany zostały zapisane w aplikacji.",
         "saveFailed": "Aplikacja nie mogła zapisać zmian. Spróbuj ponownie.",
-        "rows": "wiersze"
+        "rows": "wiersze",
+        "hostTable": {
+            "loading": "Wczytywanie…",
+            "unavailable": "Niedostępne",
+            "unavailableHint": "Aplikacja nie mogła teraz odpowiedzieć dla tych hostów.",
+            "noData": "Brak danych",
+            "open": "Otwórz akcję aplikacji dla {{name}}",
+            "close": "Zamknij"
+        }
     },
     "quickSearch": {
         "title": "Szybkie wyszukiwanie",

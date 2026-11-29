@@ -1,7 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import type { AppUiPayload, AppUiSummary } from '@/lib/AppUi/contract.ts'
-import { appUiPages } from '@/lib/AppUi/extensions.ts'
+import { appUiExtensions } from '@/lib/AppUi/extensions.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import {
     isAppRuntimeAuthorized,
@@ -23,6 +23,7 @@ import {
     nativeAppUiPolicy,
     uiProblems,
     type AppUiCallInput,
+    type AppUiOperationCall,
     type AppUiOperationPolicy,
     type NativeAppUi,
 } from './transport.server.ts'
@@ -58,7 +59,7 @@ async function summarize(
             events,
             ...(resolveNativePresentation(app) && { native: true as const }),
             permissionKeys,
-            ...appUiPages(app, permissionKeys),
+            ...appUiExtensions(app, permissionKeys),
         }
     } catch (error) {
         if (error instanceof AppRuntimeAuthorityError) return null
@@ -153,14 +154,28 @@ export async function executeAppUiCall(
     const app = await activeAppUi(input, signal)
     if (app.appId !== expected.appId || app.uid !== expected.uid) throw uiProblems.frameRevoked
     const policy = await nativeAppUiPolicy(input, signal)
-    await authorizeAppUi(sessionId, app, signal, policy, input.payload)
-    const result = await nativeAppUiCall(input, signal)
+    return runAppUiOperation(sessionId, app, policy, input, signal)
+}
+
+/**
+ * Runs one app operation for the signed-in user: the permission and declared resource are checked
+ * before the call, and again afterwards, together with the result filter when one is declared.
+ */
+export async function runAppUiOperation(
+    sessionId: string,
+    app: AppRuntimeIdentity,
+    policy: AppUiOperationPolicy,
+    call: AppUiOperationCall,
+    signal: AbortSignal,
+): Promise<AppUiPayload> {
+    await authorizeAppUi(sessionId, app, signal, policy, call.payload)
+    const result = await nativeAppUiCall(call, signal)
     if (!policy.results) {
-        await authorizeAppUi(sessionId, app, signal, policy, input.payload)
+        await authorizeAppUi(sessionId, app, signal, policy, call.payload)
         return result
     }
     return authorizeAndFilterAppUiResult(sessionId, app, signal, policy, policy.results, {
-        payload: input.payload,
+        payload: call.payload,
         result,
     })
 }
