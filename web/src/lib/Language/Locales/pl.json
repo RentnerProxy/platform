@@ -421,6 +421,32 @@
             "form": {
                 "conflict": "Zapisane wartości zmieniły się w międzyczasie. Odrzuć zmiany, aby kontynuować z aktualnymi wartościami."
             }
+        },
+        "devPreview": {
+            "eyebrow": "Programowanie",
+            "title": "Podgląd interfejsu aplikacji",
+            "description": "Otwórz interfejs aplikacji, nad którym pracujesz, w ramce platformy, tak jakby aplikacja była zainstalowana.",
+            "settings": "Ustawienia podglądu",
+            "surface": "Powierzchnia",
+            "surfacePage": "Strona",
+            "surfaceDialog": "Okno wiersza hosta",
+            "bridge": "Most UI",
+            "name": "Nazwa aplikacji",
+            "routes": "Trasy",
+            "routesHint": "Oddzielone przecinkami; pierwsza otwiera się domyślnie.",
+            "keys": "Klucze uprawnień",
+            "keysHint": "Klucze manifestu, które ma użytkownik podglądu, oddzielone przecinkami.",
+            "dialogs": "Okna potwierdzenia",
+            "dialogsHint": "Identyfikatory okien, które aplikacja może otworzyć, oddzielone przecinkami.",
+            "host": "ID hosta",
+            "hostHint": "UUID hosta proxy, dla którego otwiera się okno.",
+            "noHost": "Nie wybrano hosta",
+            "apply": "Zastosuj",
+            "reload": "Załaduj ponownie",
+            "openDialog": "Otwórz okno",
+            "missingDirectory": "Ustaw APP_UI_DEV_DIR na bezwzględny folder zbudowanego interfejsu aplikacji i uruchom ponownie serwer deweloperski.",
+            "missingApi": "Ustaw APP_UI_DEV_API na lokalny (loopback) host deweloperski aplikacji, aby podgląd mógł odpowiadać na operacje.",
+            "ended": "Ramka aplikacji została zakończona ({{reason}})."
         }
     },
     "quickSearch": {

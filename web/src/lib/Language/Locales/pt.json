@@ -419,6 +419,32 @@
             "form": {
                 "conflict": "Os valores guardados mudaram entretanto. Descarta as tuas alterações para continuar com os valores atuais."
             }
+        },
+        "devPreview": {
+            "eyebrow": "Desenvolvimento",
+            "title": "Pré-visualização da UI da app",
+            "description": "Abra a interface da app que está a desenvolver no quadro da plataforma, como se a app estivesse instalada.",
+            "settings": "Definições da pré-visualização",
+            "surface": "Superfície",
+            "surfacePage": "Página",
+            "surfaceDialog": "Diálogo de linha de host",
+            "bridge": "Ponte de UI",
+            "name": "Nome da app",
+            "routes": "Rotas",
+            "routesHint": "Separadas por vírgulas; a primeira abre por predefinição.",
+            "keys": "Chaves de permissão",
+            "keysHint": "As chaves do manifesto que o utilizador da pré-visualização tem, separadas por vírgulas.",
+            "dialogs": "Diálogos de confirmação",
+            "dialogsHint": "Os IDs de diálogo que a app pode abrir, separados por vírgulas.",
+            "host": "ID do host",
+            "hostHint": "O UUID do host proxy para o qual o diálogo abre.",
+            "noHost": "Nenhum host selecionado",
+            "apply": "Aplicar",
+            "reload": "Recarregar",
+            "openDialog": "Abrir diálogo",
+            "missingDirectory": "Defina APP_UI_DEV_DIR com a pasta absoluta da UI compilada da sua app e reinicie o servidor de desenvolvimento.",
+            "missingApi": "Defina APP_UI_DEV_API com o host de desenvolvimento loopback da sua app para que a pré-visualização possa responder às operações.",
+            "ended": "O quadro da app terminou ({{reason}})."
         }
     },
     "quickSearch": {

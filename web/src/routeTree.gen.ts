@@ -43,6 +43,7 @@ import { Route as ApiMigrationRouteImport } from './routes/api/migration'
 import { Route as ApiNpmImportRouteImport } from './routes/api/npm-import'
 import { Route as HealthLiveRouteImport } from './routes/health/live'
 import { Route as HealthReadyRouteImport } from './routes/health/ready'
+import { Route as AuthenticatedDevAppUiRouteImport } from './routes/_authenticated/dev.app-ui'
 import { Route as PublicLoginIndexRouteImport } from './routes/_public/login.index'
 import { Route as PublicLoginTwoFactorRouteImport } from './routes/_public/login.two-factor'
 import { Route as ApiMigrationExportRouteImport } from './routes/api/migration/export'
@@ -244,6 +245,11 @@ const HealthReadyRoute = HealthReadyRouteImport.update({
   path: '/health/ready',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedDevAppUiRoute = AuthenticatedDevAppUiRouteImport.update({
+  id: '/dev/app-ui',
+  path: '/dev/app-ui',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const PublicLoginIndexRoute = PublicLoginIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -412,6 +418,7 @@ export interface FileRoutesByFullPath {
   '/api/npm-import': typeof ApiNpmImportRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
+  '/dev/app-ui': typeof AuthenticatedDevAppUiRoute
   '/login/two-factor': typeof PublicLoginTwoFactorRoute
   '/api/migration/export': typeof ApiMigrationExportRoute
   '/media/avatars/$userId': typeof MediaAvatarsUserIdRoute
@@ -470,6 +477,7 @@ export interface FileRoutesByTo {
   '/api/npm-import': typeof ApiNpmImportRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
+  '/dev/app-ui': typeof AuthenticatedDevAppUiRoute
   '/login/two-factor': typeof PublicLoginTwoFactorRoute
   '/api/migration/export': typeof ApiMigrationExportRoute
   '/media/avatars/$userId': typeof MediaAvatarsUserIdRoute
@@ -532,6 +540,7 @@ export interface FileRoutesById {
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
+  '/_authenticated/dev/app-ui': typeof AuthenticatedDevAppUiRoute
   '/_public/login/two-factor': typeof PublicLoginTwoFactorRoute
   '/api/migration/export': typeof ApiMigrationExportRoute
   '/media/avatars/$userId': typeof MediaAvatarsUserIdRoute
@@ -593,6 +602,7 @@ export interface FileRouteTypes {
     | '/api/npm-import'
     | '/health/live'
     | '/health/ready'
+    | '/dev/app-ui'
     | '/login/two-factor'
     | '/api/migration/export'
     | '/media/avatars/$userId'
@@ -651,6 +661,7 @@ export interface FileRouteTypes {
     | '/api/npm-import'
     | '/health/live'
     | '/health/ready'
+    | '/dev/app-ui'
     | '/login/two-factor'
     | '/api/migration/export'
     | '/media/avatars/$userId'
@@ -712,6 +723,7 @@ export interface FileRouteTypes {
     | '/health/live'
     | '/health/ready'
     | '/_authenticated/'
+    | '/_authenticated/dev/app-ui'
     | '/_public/login/two-factor'
     | '/api/migration/export'
     | '/media/avatars/$userId'
@@ -1009,6 +1021,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HealthReadyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/dev/app-ui': {
+      id: '/_authenticated/dev/app-ui'
+      path: '/dev/app-ui'
+      fullPath: '/dev/app-ui'
+      preLoaderRoute: typeof AuthenticatedDevAppUiRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_public/login/': {
       id: '/_public/login/'
       path: '/'
@@ -1210,6 +1229,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSecurityRoute: typeof AuthenticatedSecurityRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
+  AuthenticatedDevAppUiRoute: typeof AuthenticatedDevAppUiRoute
   AuthenticatedAppsInstallationIdChar123RouteIdChar125Route: typeof AuthenticatedAppsInstallationIdChar123RouteIdChar125Route
 }
 
@@ -1236,6 +1256,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSecurityRoute: AuthenticatedSecurityRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
+  AuthenticatedDevAppUiRoute: AuthenticatedDevAppUiRoute,
   AuthenticatedAppsInstallationIdChar123RouteIdChar125Route:
     AuthenticatedAppsInstallationIdChar123RouteIdChar125Route,
 }

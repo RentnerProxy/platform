@@ -398,6 +398,32 @@
             "form": {
                 "conflict": "De opgeslagen waarden zijn intussen gewijzigd. Verwerp je wijzigingen om verder te gaan met de huidige waarden."
             }
+        },
+        "devPreview": {
+            "eyebrow": "Ontwikkeling",
+            "title": "App-UI-voorbeeld",
+            "description": "Open de app-interface waaraan je werkt in het kader van het platform, alsof de app geïnstalleerd is.",
+            "settings": "Voorbeeldinstellingen",
+            "surface": "Weergave",
+            "surfacePage": "Pagina",
+            "surfaceDialog": "Dialoog van een hostrij",
+            "bridge": "UI-bridge",
+            "name": "App-naam",
+            "routes": "Routes",
+            "routesHint": "Gescheiden door komma’s; de eerste opent standaard.",
+            "keys": "Rechtensleutels",
+            "keysHint": "De manifestsleutels die de voorbeeldgebruiker heeft, gescheiden door komma’s.",
+            "dialogs": "Bevestigingsdialogen",
+            "dialogsHint": "De dialoog-ID’s die de app mag openen, gescheiden door komma’s.",
+            "host": "Host-ID",
+            "hostHint": "De UUID van de proxyhost waarvoor de dialoog opent.",
+            "noHost": "Geen host geselecteerd",
+            "apply": "Toepassen",
+            "reload": "Opnieuw laden",
+            "openDialog": "Dialoog openen",
+            "missingDirectory": "Stel APP_UI_DEV_DIR in op de absolute map van de gebouwde UI van je app en herstart de dev-server.",
+            "missingApi": "Stel APP_UI_DEV_API in op de loopback-dev-host van je app, zodat het voorbeeld bewerkingen kan beantwoorden.",
+            "ended": "Het app-kader is beëindigd ({{reason}})."
         }
     },
     "quickSearch": {
