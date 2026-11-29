@@ -253,22 +253,9 @@ jobs:
               with:
                   bun-version: 1.4.5
 
-            - name: Install locked platform and fixture dependencies and Chromium
-              if: env.RUN_CHECK == 'true'
-              shell: bash
-              run: |
-                  bun install --no-env-file --frozen-lockfile --ignore-scripts
-                  cd web/src/tests/fixtures/remote-ui-browser
-                  bun install --no-env-file --frozen-lockfile
-                  node node_modules/@playwright/test/cli.js install --only-shell chromium
-                  shell=$(find "$HOME/.cache/ms-playwright" -type f \( -name chrome-headless-shell -o -name headless_shell \) -print -quit)
-                  if [ -z "$shell" ] || ldd "$shell" | grep -q 'not found'; then
-                      node node_modules/@playwright/test/cli.js install-deps chromium
-                  fi
-
             - name: Verify remote rendering over the real frame transport
               if: env.RUN_CHECK == 'true'
-              run: bun --no-env-file web/src/tests/fixtures/remote-ui-browser/browser.mts "$RUNNER_TEMP/remote-ui-browser.json"
+              run: bash .github/scripts/ci/fixtures/remote-ui-browser.sh "$RUNNER_TEMP/remote-ui-browser.json"
 
             - name: Upload browser evidence
               if: env.RUN_CHECK == 'true'
