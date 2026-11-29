@@ -1648,7 +1648,7 @@ async fn an_app_that_is_not_ready_keeps_retrying_without_registration() {
     for ready in [
         json!({"ready": false, "protocolVersion": VERSION, "providers": []}),
         json!({"ready": true, "protocolVersion": "9.9.9", "providers": []}),
-        json!({"ready": true, "protocolVersion": "1.3.0", "providers": []}),
+        json!({"ready": true, "protocolVersion": "1.4.0", "providers": []}),
         json!({"ready": true, "protocolVersion": "2.0.0", "providers": []}),
         json!({"ready": true, "protocolVersion": "1.1", "providers": []}),
         json!({"ready": true, "protocolVersion": "1.01.0", "providers": []}),
@@ -1878,7 +1878,7 @@ async fn privileged_controller_validates_launch_pipe_and_bootstrap_paths() {
             .contains("Invalid manager launch request")
     );
     let mut incompatible = launch.clone();
-    incompatible["uiBridge"] = json!(">=1.3.0 <2.0.0");
+    incompatible["uiBridge"] = json!(">=1.4.0 <2.0.0");
     assert!(
         send(format!("{incompatible}\n"))
             .await
@@ -2161,8 +2161,8 @@ async fn restricted_child_fixture() {
 }
 
 #[test]
-fn the_platform_advertises_protocol_1_2_0_and_keeps_provider_registrations_at_1_0_0() {
-    assert_eq!(VERSION, "1.2.0");
+fn the_platform_advertises_protocol_1_3_0_and_keeps_provider_registrations_at_1_0_0() {
+    assert_eq!(VERSION, "1.3.0");
     assert_eq!(VERSION, rentnerproxy_app_contracts::PROTOCOL_VERSION);
     assert_eq!(PROVIDER_VERSION, "1.0.0");
 }
@@ -2173,10 +2173,12 @@ fn launch_ranges_admit_apps_that_require_the_advertised_protocol() {
         (">=1.0.0 <2.0.0", true),
         (">=1.1.0 <2.0.0", true),
         (">=1.2.0 <2.0.0", true),
+        (">=1.3.0 <2.0.0", true),
         (">=1.0.0 <1.1.0", true),
         (">=1.1.1 <2.0.0", true),
-        (">=1.2.1 <2.0.0", false),
-        (">=1.3.0 <2.0.0", false),
+        (">=1.2.1 <2.0.0", true),
+        (">=1.3.1 <2.0.0", false),
+        (">=1.4.0 <2.0.0", false),
         (">=2.0.0 <3.0.0", false),
         (">=1.1.0 <1.1.0", false),
         (">=1.0.0 <3.0.0", false),
@@ -2197,9 +2199,12 @@ fn launch_validation_admits_only_negotiated_versions_inside_the_manifest_ranges(
         ("1.1.0", ">=1.1.0 <2.0.0", true),
         ("1.2.0", ">=1.0.0 <2.0.0", true),
         ("1.2.0", ">=1.2.0 <2.0.0", true),
+        ("1.3.0", ">=1.0.0 <2.0.0", true),
+        ("1.3.0", ">=1.3.0 <2.0.0", true),
         ("1.0.0", ">=1.1.0 <2.0.0", false),
         ("1.1.0", ">=1.2.0 <2.0.0", false),
-        ("1.3.0", ">=1.0.0 <2.0.0", false),
+        ("1.2.0", ">=1.3.0 <2.0.0", false),
+        ("1.4.0", ">=1.0.0 <2.0.0", false),
         ("2.0.0", ">=1.0.0 <3.0.0", false),
         ("1.1.0", ">=1.0.0 <1.1.0", false),
         ("1.1", ">=1.0.0 <2.0.0", false),
@@ -2248,11 +2253,14 @@ async fn readiness_expects_exactly_the_negotiated_protocol() {
         ("1.0.0", "1.0.0", true),
         ("1.1.0", "1.1.0", true),
         ("1.2.0", "1.2.0", true),
+        ("1.3.0", "1.3.0", true),
         // An app negotiated 1.0.0 must not claim more, nor an app of 1.1.0 less.
         ("1.0.0", "1.1.0", false),
         ("1.1.0", "1.0.0", false),
         ("1.1.0", "1.2.0", false),
         ("1.2.0", "1.1.0", false),
+        ("1.2.0", "1.3.0", false),
+        ("1.3.0", "1.2.0", false),
         ("1.1.0", "2.0.0", false),
     ] {
         let outcome = exercise_readiness_in(
@@ -2273,7 +2281,7 @@ async fn readiness_expects_exactly_the_negotiated_protocol() {
 }
 
 #[tokio::test]
-async fn provider_registrations_stay_at_provider_version_1_0_0_on_a_1_2_0_platform() {
+async fn provider_registrations_stay_at_provider_version_1_0_0_on_a_1_3_0_platform() {
     let mut registrations = registration("monitor", "monitoring");
     registrations["version"] = json!(VERSION);
     let outcome = readiness(json!([registrations]), &["monitoring"], &[204]).await;
