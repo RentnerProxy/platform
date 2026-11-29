@@ -12,7 +12,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createRemoteUiStore } = await import('@/lib/AppUi/remote-tree.ts')
-const { default: RemoteAppView } = await import('@/features/AppUi/Components/RemoteAppView/index.tsx')
+const { default: RemoteAppView } =
+    await import('@/features/AppUi/Components/RemoteAppView/index.tsx')
 
 type Node = Record<string, unknown>
 const element = (id: string, name: string, extra: Node = {}): Node => ({
@@ -192,7 +193,12 @@ test('updates drawn nodes in place and keeps the tree when a batch is rejected',
     expect(button('Refreshing')?.disabled).toBe(true)
     expect(container.querySelector('h1')).toBe(header)
 
-    expect(await apply([[3, '7', 'label', 'Down'], [3, '7', 'tone', 'broken']])).toBe(false)
+    expect(
+        await apply([
+            [3, '7', 'label', 'Down'],
+            [3, '7', 'tone', 'broken'],
+        ]),
+    ).toBe(false)
     expect(container.querySelector('dd')?.textContent).toBe('Up')
 
     expect(await apply([[1, '~', 0]])).toBe(true)

@@ -29,7 +29,10 @@ const alertTones = {
         className: 'border-warning-text/20 bg-warning-bg text-warning-text',
         tone: 'warning',
     },
-    negative: { className: 'border-danger-text/20 bg-danger-bg text-danger-text', tone: 'negative' },
+    negative: {
+        className: 'border-danger-text/20 bg-danger-bg text-danger-text',
+        tone: 'negative',
+    },
 } as const
 
 export function RemoteText({ entry, children }: RemoteElementProps) {
@@ -50,7 +53,10 @@ export function RemoteTime({ entry }: RemoteElementProps) {
     const { value, format } = useRemoteProperties(uiKitCatalog['ui-time'].properties, entry)
     const { locale } = useTranslationStore()
     const label = useMemo(
-        () => new Intl.DateTimeFormat(locale, timeFormats[format ?? 'datetime']).format(new Date(value)),
+        () =>
+            new Intl.DateTimeFormat(locale, timeFormats[format ?? 'datetime']).format(
+                new Date(value),
+            ),
         [format, locale, value],
     )
     return <time dateTime={value}>{label}</time>
@@ -69,7 +75,9 @@ export function RemoteMeasure({ entry }: RemoteElementProps) {
 export function RemoteDescriptionList({ entry, children }: RemoteElementProps) {
     const { columns } = useRemoteProperties(uiKitCatalog['ui-description-list'].properties, entry)
     return (
-        <dl className={`m-0 grid min-w-0 gap-x-6 gap-y-3 ${columns === 2 ? '@xl:grid-cols-2' : ''}`}>
+        <dl
+            className={`m-0 grid min-w-0 gap-x-6 gap-y-3 ${columns === 2 ? '@xl:grid-cols-2' : ''}`}
+        >
             {children}
         </dl>
     )

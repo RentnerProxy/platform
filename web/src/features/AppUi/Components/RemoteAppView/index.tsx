@@ -28,7 +28,8 @@ function RemoteRoot() {
     const { t } = useTranslationStore()
     const root = useRemoteUiEntry(REMOTE_UI_ROOT)
     const drawn = useRemoteUiDrawn()
-    if (!drawn) return <output className="block p-3 text-sm text-muted">{t('appUi.loading')}</output>
+    if (!drawn)
+        return <output className="block p-3 text-sm text-muted">{t('appUi.loading')}</output>
     const children = root?.type === 'root' ? root.children : []
     return children.map((child) => <RemoteNode key={child.id} id={child.id} />)
 }

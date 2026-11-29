@@ -363,7 +363,10 @@ describe('app UI remote rendering', () => {
         })
         // More batches than the 64 messages other kinds may send in a window.
         for (let index = 0; index < 80; index += 1)
-            connection.session.postMessage({ type: 'remote:mutate', ...binding, records: batch }, [])
+            connection.session.postMessage(
+                { type: 'remote:mutate', ...binding, records: batch },
+                [],
+            )
         await applied.promise
 
         connection.session.postMessage({ type: 'remote:mutate', ...binding, records: [] }, [])

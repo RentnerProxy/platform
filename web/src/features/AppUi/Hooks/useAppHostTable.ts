@@ -103,9 +103,10 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
                 time: { value: cell.time, label: timeFormatter.format(new Date(cell.time)) },
             }),
             ...(cell.measure && {
-                measure: new Intl.NumberFormat(locale, appUiMeasureFormats[cell.measure.unit]).format(
-                    cell.measure.value,
-                ),
+                measure: new Intl.NumberFormat(
+                    locale,
+                    appUiMeasureFormats[cell.measure.unit],
+                ).format(cell.measure.value),
             }),
         })
         return {

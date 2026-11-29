@@ -78,7 +78,12 @@ describe('remote UI tree', () => {
         ['text at the root', [insert('~', text('9', 'Loose'))]],
         [
             'an element its parent does not accept',
-            [insert('5', element('9', 'ui-badge', { properties: { tone: 'positive', label: 'Up' } }))],
+            [
+                insert(
+                    '5',
+                    element('9', 'ui-badge', { properties: { tone: 'positive', label: 'Up' } }),
+                ),
+            ],
         ],
         [
             'an undeclared slot',
@@ -131,9 +136,12 @@ describe('remote UI tree', () => {
 
     test('rejects empty and oversized batches', () => {
         expect(applyRemoteUiBatch(base, [])).toBeUndefined()
-        expect(applyRemoteUiBatch(base, Array.from({ length: 1001 }, () => [2, '6', 'x']))).toBe(
-            undefined,
-        )
+        expect(
+            applyRemoteUiBatch(
+                base,
+                Array.from({ length: 1001 }, () => [2, '6', 'x']),
+            ),
+        ).toBe(undefined)
     })
 
     test('replaces only the entries a batch changes', () => {
@@ -224,9 +232,9 @@ describe('remote UI tree', () => {
             })
         const full = applyRemoteUiBatch(emptyRemoteUiTree, [insert('~', wide(5_000))])
         expect(full).toBeDefined()
-        expect(applyRemoteUiBatch(full ?? emptyRemoteUiTree, [insert('1', text('9999', 'x'))])).toBe(
-            undefined,
-        )
+        expect(
+            applyRemoteUiBatch(full ?? emptyRemoteUiTree, [insert('1', text('9999', 'x'))]),
+        ).toBe(undefined)
     })
 })
 
