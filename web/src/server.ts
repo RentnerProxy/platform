@@ -20,9 +20,8 @@ const fencedFetch: typeof fetch = (request, options) =>
         const url = new URL(request.url)
         // The preview of a locally built app UI exists only on the dev server.
         if (process.env.NODE_ENV !== 'production' && url.pathname.startsWith(APP_UI_DEV_PREFIX)) {
-            const { serveAppUiDevPreview } = await import(
-                '@/server/AppRuntime/ui/dev-preview.server.ts'
-            )
+            const { serveAppUiDevPreview } =
+                await import('@/server/AppRuntime/ui/dev-preview.server.ts')
             return serveAppUiDevPreview(request, url)
         }
         if (url.pathname.startsWith(APP_UI_PREFIX)) {

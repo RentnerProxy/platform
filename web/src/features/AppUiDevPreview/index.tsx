@@ -7,7 +7,8 @@ import AppUiDevPreviewSettings from './Components/AppUiDevPreviewSettings.tsx'
 import useAppUiDevPreviewLogic from './Hooks/useAppUiDevPreviewLogic.ts'
 import type { AppUiDevPreviewPageProps } from './Types/app-ui-dev-preview.types.ts'
 
-const notice = 'rounded-xl border border-border bg-surface-subtle p-3 text-sm leading-relaxed text-muted'
+const notice =
+    'rounded-xl border border-border bg-surface-subtle p-3 text-sm leading-relaxed text-muted'
 
 /**
  * The dev server's preview of an app UI that is built locally: the platform draws it as a page or

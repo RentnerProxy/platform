@@ -61,7 +61,8 @@ export function appUiDevApi(): URL | undefined {
     const value = process.env.APP_UI_DEV_API?.trim()
     if (production() || !value || !URL.canParse(value)) return undefined
     const url = new URL(value)
-    return (url.protocol === 'http:' || url.protocol === 'https:') && loopbackHosts.has(url.hostname)
+    return (url.protocol === 'http:' || url.protocol === 'https:') &&
+        loopbackHosts.has(url.hostname)
         ? url
         : undefined
 }
@@ -144,7 +145,13 @@ async function call(request: Request, origin: string): Promise<Response> {
         const { status, code, title, type } = reply.data.problem
         return answer({
             ok: false,
-            problem: { requestId, status, code, title, type: type ?? `urn:rentnerproxy:problem:${code}` },
+            problem: {
+                requestId,
+                status,
+                code,
+                title,
+                type: type ?? `urn:rentnerproxy:problem:${code}`,
+            },
         })
     } catch {
         return answer({ ok: false, problem: uiProblems.upstream.document(requestId) })
