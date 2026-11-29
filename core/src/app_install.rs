@@ -83,7 +83,7 @@ pub(crate) use transport::{Source, unreachable_source};
 /// same values (`web/src/config/app-requirements.config.ts`), so an older platform can check
 /// installed apps against a newer release before its image changes.
 pub(crate) const RUNTIME_PROFILE: &str = "rentnerproxy-linux-v1";
-pub(crate) const PROTOCOL_VERSION: &str = "1.2.0";
+pub(crate) const PROTOCOL_VERSION: &str = "1.3.0";
 
 /// An app record ID as the web authority accepts it, such as an installation or secret ID: 1 to
 /// 64 lowercase ASCII letters, digits, `-` or `_`, starting with a letter or digit. The manager

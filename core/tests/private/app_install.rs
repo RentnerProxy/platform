@@ -513,8 +513,8 @@ fn target_check_reads_installed_manifests_from_the_accepted_catalog() {
 }
 
 #[test]
-fn install_advertises_protocol_1_2_0_to_apps_that_require_it() {
-    assert_eq!(super::PROTOCOL_VERSION, "1.2.0");
+fn install_advertises_protocol_1_3_0_to_apps_that_require_it() {
+    assert_eq!(super::PROTOCOL_VERSION, "1.3.0");
     // The web release config and this constant mirror the protocol of the contracts crate.
     assert_eq!(
         super::PROTOCOL_VERSION,
@@ -526,11 +526,12 @@ fn install_advertises_protocol_1_2_0_to_apps_that_require_it() {
         (">=1.0.0 <2.0.0", ">=1.0.0 <2.0.0", true),
         (">=1.1.0 <2.0.0", ">=1.1.0 <2.0.0", true),
         (">=1.2.0 <2.0.0", ">=1.2.0 <2.0.0", true),
-        (">=1.3.0 <2.0.0", ">=1.0.0 <2.0.0", false),
-        (">=1.0.0 <2.0.0", ">=1.3.0 <2.0.0", false),
+        (">=1.3.0 <2.0.0", ">=1.3.0 <2.0.0", true),
+        (">=1.4.0 <2.0.0", ">=1.0.0 <2.0.0", false),
+        (">=1.0.0 <2.0.0", ">=1.4.0 <2.0.0", false),
         // A capped range ends below the advertised version, yet the app negotiates 1.0.0.
         (">=1.0.0 <1.1.0", ">=1.0.0 <1.1.0", true),
-        (">=1.0.0 <1.1.0", ">=1.3.0 <2.0.0", false),
+        (">=1.0.0 <1.1.0", ">=1.4.0 <2.0.0", false),
     ] {
         let mut manifest = manifest();
         manifest["requires"]["platformApi"] = json!(platform_api);
@@ -556,8 +557,9 @@ fn apps_negotiate_the_lower_bound_of_each_manifest_range() {
         (">=1.0.0 <2.0.0", Some("1.0.0")),
         (">=1.1.0 <2.0.0", Some("1.1.0")),
         (">=1.2.0 <2.0.0", Some("1.2.0")),
+        (">=1.3.0 <2.0.0", Some("1.3.0")),
         (">=1.0.0 <1.1.0", Some("1.0.0")),
-        (">=1.3.0 <2.0.0", None),
+        (">=1.4.0 <2.0.0", None),
     ] {
         let mut manifest = manifest();
         manifest["requires"]["platformApi"] = json!(range);
@@ -577,14 +579,15 @@ fn apps_negotiate_the_lower_bound_of_each_manifest_range() {
 
 #[test]
 fn ui_apps_negotiate_the_lower_bound_of_their_bridge_range() {
-    // Only a 1.2.0 bridge receives the user's permission keys in the UI context, so apps that
-    // require an older bridge must keep negotiating exactly that version.
+    // A 1.2.0 bridge receives the user's permission keys and a 1.3.0 bridge may render remotely,
+    // so apps that require an older bridge must keep negotiating exactly that version.
     for (range, negotiated) in [
         (">=1.0.0 <2.0.0", Some("1.0.0")),
         (">=1.1.0 <2.0.0", Some("1.1.0")),
         (">=1.2.0 <2.0.0", Some("1.2.0")),
+        (">=1.3.0 <2.0.0", Some("1.3.0")),
         (">=1.0.0 <1.2.0", Some("1.0.0")),
-        (">=1.3.0 <2.0.0", None),
+        (">=1.4.0 <2.0.0", None),
     ] {
         let mut manifest = manifest();
         manifest["ui"] = json!({"entrypoint":"ui/index.html", "slots":["navigation"]});

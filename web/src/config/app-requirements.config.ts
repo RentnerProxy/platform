@@ -14,9 +14,9 @@ export const APP_REQUIREMENTS_MAX_BYTES = 16_384
  */
 export const APP_RUNTIME_ENVIRONMENT = {
     runtimeProfile: 'rentnerproxy-linux-v1',
-    platformApi: '1.2.0',
-    appProtocol: '1.2.0',
-    uiBridge: '1.2.0',
+    platformApi: '1.3.0',
+    appProtocol: '1.3.0',
+    uiBridge: '1.3.0',
 } as const
 export const BUNDLED_INSTALLER_CONFIG = 'docker/production/apps/catalog/installer.json'
 

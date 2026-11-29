@@ -1980,9 +1980,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rentnerproxy-app-catalog"
-version = "1.5.0"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00092ccb0bc16ad28b34714e77476a77e7afb2c6affd2e518de3bd077b0e7665"
+checksum = "e6cd4fe2f199ad6b4e3ec61b457f4d97cc7babb57bb02c326a389ad2e1b8ea02"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -1998,9 +1998,9 @@ dependencies = [
 
 [[package]]
 name = "rentnerproxy-app-contracts"
-version = "1.5.0"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24dc56e57368d31eb9c93a3f157ceb642617703dfc7acf803b091a1f012e4bb4"
+checksum = "8f64a14e480ab2de3bb9a2b339f861eaf1316dc2323edcd1947956f4f4bb6e9b"
 dependencies = [
  "jsonschema",
  "serde_json",
@@ -2008,9 +2008,9 @@ dependencies = [
 
 [[package]]
 name = "rentnerproxy-app-pipeline"
-version = "1.5.0"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f9858a891bc32008f5996b9b4a255073b2bd2cbccb485dc13cb77abaa546449"
+checksum = "6f5a86685c24fd68cb59a39a9790d66eb55fcef617bb598c141b30a619923deb"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
@@ -2032,9 +2032,9 @@ dependencies = [
 
 [[package]]
 name = "rentnerproxy-artifacts"
-version = "1.5.0"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a420b8e3d200e1895ace29c69e936e70d136deddfa263531789b2ca682f3be1e"
+checksum = "b544cf55089a4c1166680cac4c98f60cba5fb6aaab319facc57c4b7b8887089b"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
