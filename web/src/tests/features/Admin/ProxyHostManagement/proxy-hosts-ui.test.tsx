@@ -662,6 +662,8 @@ async function waitForToast(
 // The built-in cell names itself in screen-reader text that also carries the state.
 const BUILT_IN_CELL = 'Open monitoring for app.example.com'
 const APP_CELL = 'Open the monitoring app tab for app.example.com'
+const availabilityHeaders = () =>
+    (document.body.textContent?.match(/Upstream availability/g) ?? []).length
 
 function findButtonContaining(text: string): HTMLButtonElement | null {
     return (
@@ -1493,12 +1495,11 @@ describe('ProxyHost app extensions', () => {
         )
         await waitFor(() => readAppHostTablesMock.mock.calls.length > 0)
         // The handoff column leaves once its answer names the owning app, which declares extensions.
-        const headers = () => (document.body.textContent?.match(/Upstream availability/g) ?? []).length
-        await waitFor(() => headers() === 1 && findButtonContaining(APP_CELL) === null)
+        await waitFor(() => availabilityHeaders() === 1 && findButtonContaining(APP_CELL) === null)
         await act(async () => {
             await Bun.sleep(50)
         })
-        expect(headers()).toBe(1)
+        expect(availabilityHeaders()).toBe(1)
         expect(findButtonContaining(APP_CELL)).toBeNull()
         expect(document.body.textContent).toContain('Healthy')
     })
