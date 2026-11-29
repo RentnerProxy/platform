@@ -143,7 +143,10 @@ try {
         await expect(frame).toBeHidden()
         await expect(frame).toHaveAttribute('tabindex', '-1')
         assert.equal(
-            await page.frameLocator('iframe').locator('html').evaluate(() => self.origin),
+            await page
+                .frameLocator('iframe')
+                .locator('html')
+                .evaluate(() => self.origin),
             'null',
         )
         await expect(page.getByText(/^Locale en-/)).toBeVisible()
@@ -190,7 +193,14 @@ try {
                     {
                         type: 'remote:mutate',
                         ...binding,
-                        records: [[0, '~', { id: '999999', type: 1, element: 'ui-iframe', children: [] }, 0]],
+                        records: [
+                            [
+                                0,
+                                '~',
+                                { id: '999999', type: 1, element: 'ui-iframe', children: [] },
+                                0,
+                            ],
+                        ],
                     },
                     [],
                 )
