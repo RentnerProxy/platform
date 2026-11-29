@@ -68,9 +68,7 @@ describe('Tabs', () => {
         expect(tab('general').tabIndex).toBe(0)
         expect(tab('security').tabIndex).toBe(-1)
         expect(tab('security').getAttribute('aria-describedby')).toBe('host-tab-error')
-        expect(document.getElementById('host-tab-error')?.textContent).toBe(
-            'Some tabs have errors',
-        )
+        expect(document.getElementById('host-tab-error')?.textContent).toBe('Some tabs have errors')
         expect(tab('general').hasAttribute('aria-describedby')).toBeFalse()
     })
 
