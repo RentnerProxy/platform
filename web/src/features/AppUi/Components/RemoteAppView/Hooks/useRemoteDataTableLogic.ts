@@ -40,9 +40,14 @@ function sortValue(column: RemoteTableColumn, cell: RemoteTableCellValue | undef
 }
 
 /** The text a user sees in a cell, which search and text filters match against. */
-function cellText(cell: RemoteTableCellValue | undefined, formats: RemoteCellFormats) {
+function cellText(
+    column: RemoteTableColumn,
+    cell: RemoteTableCellValue | undefined,
+    formats: RemoteCellFormats,
+) {
     if (cell === undefined || cell === null) return ''
-    if (typeof cell === 'string') return cell
+    // A plain string in a time column shows as a localized time, so it is searched as one.
+    if (typeof cell === 'string') return column.kind === 'time' ? formats.time(cell) : cell
     if (typeof cell === 'number') return formats.number.format(cell)
     if ('badge' in cell) return cell.badge.label
     if ('time' in cell) return formats.time(cell.time)
@@ -106,7 +111,7 @@ export default function useRemoteDataTableLogic(
                           ? (row, _id, value) =>
                                 choiceValue(row.original.cells[column.id]) === String(value)
                           : (row, _id, value) =>
-                                cellText(row.original.cells[column.id], formats)
+                                cellText(column, row.original.cells[column.id], formats)
                                     .toLocaleLowerCase(locale)
                                     .includes(String(value).toLocaleLowerCase(locale))
                 return {
@@ -115,6 +120,9 @@ export default function useRemoteDataTableLogic(
                     header: column.header,
                     enableSorting: column.sortable === true,
                     enableColumnFilter: column.filter !== undefined,
+                    // Search matches the shown text of every column, including times and badges,
+                    // whose sort values are no strings TanStack would search by itself.
+                    enableGlobalFilter: true,
                     sortUndefined: 'last',
                     ...(column.kind === 'time' ? { sortFn: sortFn_datetime } : {}),
                     filterFn,
@@ -177,7 +185,7 @@ export default function useRemoteDataTableLogic(
         () => (row, _id, value) => {
             const search = String(value).trim().toLocaleLowerCase(locale)
             return appColumns
-                .map((column) => cellText(row.original.cells[column.id], formats))
+                .map((column) => cellText(column, row.original.cells[column.id], formats))
                 .join(' ')
                 .toLocaleLowerCase(locale)
                 .includes(search)

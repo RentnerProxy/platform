@@ -262,3 +262,29 @@ test('draws an app chart and status strip with the platform components', async (
     ])
     expect(blocks[1]?.className).toContain('bg-danger-text')
 })
+
+test('searches plain times as the localized dates the table shows', async () => {
+    const { container } = await mount(
+        element('1', 'ui-data-table', {
+            properties: {
+                columns: [{ id: 'checked', header: 'Checked', kind: 'time' }],
+                rows: [
+                    { id: 'october', cells: { checked: '2026-10-15T12:00:00.000Z' } },
+                    { id: 'november', cells: { checked: '2026-11-29T12:00:00.000Z' } },
+                ],
+                searchable: true,
+            },
+        }),
+    )
+    expect(bodyRows(container)).toHaveLength(2)
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+        setter?.call(search, 'Nov')
+        search?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await waitFor(() => bodyRows(container).length === 1)
+    expect(bodyRows(container)[0]?.querySelector('time')?.getAttribute('dateTime')).toBe(
+        '2026-11-29T12:00:00.000Z',
+    )
+})

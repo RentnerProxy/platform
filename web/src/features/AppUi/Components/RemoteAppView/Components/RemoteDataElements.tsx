@@ -33,10 +33,19 @@ const stripTones: Record<keyof typeof appUiTones, StatusStripTone> = {
 const pointTime = (point: ChartPoint) => new Date(point.time)
 const pointValue = (point: ChartPoint) => point.value
 
+// A positive or unmarked point keeps the line's brand colour, as in the monitoring chart.
+const toneColors: Record<keyof typeof appUiTones, string> = {
+    positive: 'var(--color-brand-500)',
+    negative: 'var(--theme-danger-text)',
+    warning: 'var(--theme-warning-text)',
+    info: 'var(--theme-info-text)',
+    neutral: 'var(--theme-muted)',
+    paused: 'var(--theme-muted)',
+    stale: 'var(--theme-muted)',
+}
+
 function toneColor(tone: ChartPoint['tone']) {
-    if (tone === 'negative') return 'var(--theme-danger-text)'
-    if (tone === 'warning') return 'var(--theme-warning-text)'
-    return 'var(--color-brand-500)'
+    return tone ? toneColors[tone] : toneColors.positive
 }
 
 /** Label and value pairs in a tooltip, aligned like the platform's own. */
