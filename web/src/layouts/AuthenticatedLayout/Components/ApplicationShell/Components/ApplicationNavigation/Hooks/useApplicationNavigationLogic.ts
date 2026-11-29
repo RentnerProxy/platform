@@ -1,9 +1,13 @@
-import type { ApplicationNavigationLogicResult } from '../Types/application-navigation.types.ts'
+import type {
+    ApplicationNavigationAppPage,
+    ApplicationNavigationLogicResult,
+} from '../Types/application-navigation.types.ts'
 import { useRouterState } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 
 import { NAVIGATION_GROUP_IDS } from '@/config/navigation.config.ts'
-import { useAppUiSlot } from '@/features/AppUi/AppUiProvider.tsx'
+import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
+import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
 import { parseStoredNavigationGroupPreferences } from '@/lib/Navigation/navigationPreferences.ts'
 import type { NavigationGroupId } from '@/config/Types/navigation-config.types.ts'
 
@@ -54,7 +58,31 @@ export default function useApplicationNavigationLogic(
 ): ApplicationNavigationLogicResult {
     const pathname = useRouterState({ select: (state) => state.location.pathname })
     const instanceId = useId()
-    const apps = useAppUiSlot('navigation')
+    const apps = useAppUi()?.apps ?? []
+    const appPages = apps.flatMap((app) => {
+        const basePath = `/apps/${encodeURIComponent(app.installationId)}`
+        const inApp = pathname === basePath || pathname.startsWith(`${basePath}/`)
+        const defaultRoute = appUiDefaultRoute(app)
+        const currentRoute = pathname.slice(basePath.length + 1).split('/')[0] || defaultRoute
+        // A route the app declares but offers no page for keeps its first page highlighted.
+        const activeRoute = app.pages.some((page) => page.route === currentRoute)
+            ? currentRoute
+            : app.pages[0]?.route
+        return app.pages.map(
+            (page): { group: NavigationGroupId; page: ApplicationNavigationAppPage } => ({
+                group: page.group,
+                page: {
+                    key: `${app.installationId}:${page.id}`,
+                    installationId: app.installationId,
+                    routeId: page.route === defaultRoute ? undefined : page.route,
+                    title: page.title,
+                    icon: page.icon,
+                    exact: app.pages.length > 1,
+                    active: inApp && page.route === activeRoute,
+                },
+            }),
+        )
+    })
     const groups = navigationGroups
         .map((group) => ({
             id: group.id,
@@ -62,19 +90,15 @@ export default function useApplicationNavigationLogic(
                 const item = items.find((candidate) => candidate.to === path)
                 return item ? [item] : []
             }),
-            installedApps: group.id === 'apps' ? apps : [],
+            appPages: appPages.flatMap((entry) => (entry.group === group.id ? [entry.page] : [])),
         }))
-        .filter((group) => group.items.length > 0 || group.installedApps.length > 0)
+        .filter((group) => group.items.length > 0 || group.appPages.length > 0)
     const activeGroupId = groups.find(
         (group) =>
             group.items.some(
                 (item) =>
                     pathname === item.to || (item.to !== '/' && pathname.startsWith(`${item.to}/`)),
-            ) ||
-            group.installedApps.some(({ installationId }) => {
-                const basePath = `/apps/${encodeURIComponent(installationId)}`
-                return pathname === basePath || pathname.startsWith(`${basePath}/`)
-            }),
+            ) || group.appPages.some((page) => page.active),
     )?.id
     const [expandedState, setExpandedState] = useState<{
         readonly pathname: string

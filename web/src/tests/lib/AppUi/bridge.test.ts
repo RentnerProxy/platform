@@ -18,6 +18,7 @@ const app: AppUiSummary = {
     slots: ['navigation'],
     events: [],
     permissionKeys: [],
+    pages: [{ id: 'navigation', route: 'overview', title: 'Test app', group: 'apps', icon: 'puzzle' }],
 }
 
 function nextMessage(port: MessagePort): Promise<MessageEvent<unknown>> {

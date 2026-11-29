@@ -23,16 +23,32 @@ function nativeApp(appId: string, installationId: string, permissionKeys: string
     }
 }
 
+const pageEntry = (id: string, permission: string) => ({
+    target: 'app.page',
+    id,
+    title: id,
+    permission,
+    entry: 'overview',
+    navigation: { group: 'operations', icon: 'activity' },
+})
 const apps = [
     // Keys come from the core as the manifest lists them, unsorted and possibly repeated.
     nativeApp('test.keys', 'keys', ['write', 'ab', 'read', 'a0', 'admin', 'a-b', 'write']),
     nativeApp('test.legacy', 'legacy', []),
+    {
+        ...nativeApp('test.pages', 'pages', ['read', 'admin']),
+        extensions: {
+            version: '1.0.0',
+            extensions: [pageEntry('settings', 'admin'), pageEntry('status', 'read')],
+        },
+    },
 ]
 /** What the authority reads from each generation row: held keys and the bridge version. */
 const principals: Record<string, { held: string[]; uiBridgeVersion: string }> = {
     keys: { held: ['write', 'ab', 'read', 'a0', 'a-b'], uiBridgeVersion: '1.2.0' },
     // A generation stored without a bridge version speaks 1.0.0.
     legacy: { held: [], uiBridgeVersion: '1.0.0' },
+    pages: { held: ['read'], uiBridgeVersion: '1.2.0' },
 }
 
 void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
@@ -90,6 +106,47 @@ describe('listAuthorizedAppUis', () => {
                 uiBridgeVersion: '1.0.0',
                 permissionKeys: [],
             },
+            {
+                installationId: 'pages',
+                generation: 3,
+                uiBridgeVersion: '1.2.0',
+                permissionKeys: ['read'],
+            },
         ])
+    })
+
+    test('offers declared pages by the keys the user holds and keeps one entry for slot apps', async () => {
+        const summaries = await listAuthorizedAppUis('session', AbortSignal.timeout(1_000))
+        expect(
+            summaries.map(({ installationId, extensionCatalog, pages }) => ({
+                installationId,
+                extensionCatalog,
+                pages,
+            })),
+        ).toEqual([
+            {
+                installationId: 'keys',
+                extensionCatalog: undefined,
+                pages: [
+                    { id: 'navigation', route: 'overview', title: 'keys', group: 'apps', icon: 'puzzle' },
+                ],
+            },
+            {
+                installationId: 'legacy',
+                extensionCatalog: undefined,
+                pages: [
+                    { id: 'navigation', route: 'overview', title: 'legacy', group: 'apps', icon: 'puzzle' },
+                ],
+            },
+            {
+                installationId: 'pages',
+                extensionCatalog: '1.0.0',
+                // The settings page needs the admin key, which this user does not hold.
+                pages: [
+                    { id: 'status', route: 'overview', title: 'status', group: 'operations', icon: 'activity' },
+                ],
+            },
+        ])
+        expect(summaries[0]).not.toHaveProperty('extensionCatalog')
     })
 })

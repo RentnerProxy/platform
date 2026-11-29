@@ -14,6 +14,7 @@ import {
 } from '@/server/AppRuntime/ui/assets.server.ts'
 import {
     nativeAppUi,
+    nativeAppUis,
     readAppUiCall,
     readAppUiJson,
     validUiPackagePath,
@@ -206,6 +207,30 @@ test('preserves native rate limiting separately from an unavailable or stale app
             code: 'staleGeneration',
             status: 409,
         })
+    } finally {
+        fetch.mockRestore()
+    }
+})
+
+test('keeps every readable app of the inventory and skips slots the platform does not render', async () => {
+    const fetch = spyOn(globalThis, 'fetch')
+    try {
+        const extensions = { version: '1.0.0', extensions: [{ target: 'app.page' }] }
+        fetch.mockResolvedValueOnce(
+            jsonResponse(
+                JSON.stringify([
+                    { ...app, slots: ['navigation', 'futureSlot'], extensions },
+                    { ...app, installationId: 'unreadable', routes: [] },
+                    { ...app, installationId: 'second', slots: ['search'] },
+                ]),
+            ),
+        )
+        const apps = await nativeAppUis(AbortSignal.timeout(1_000))
+        expect(apps.map(({ installationId, slots }) => ({ installationId, slots }))).toEqual([
+            { installationId: 'greeting', slots: ['navigation'] },
+            { installationId: 'second', slots: ['search'] },
+        ])
+        expect(apps[0]?.extensions).toEqual(extensions)
     } finally {
         fetch.mockRestore()
     }

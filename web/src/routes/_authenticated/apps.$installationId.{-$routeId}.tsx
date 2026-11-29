@@ -29,13 +29,16 @@ function ApplicationRoute() {
 
     const activeRoute = routeId ?? appUiDefaultRoute(app)
 
+    // An app that declares extensions has a page only through `app.page`; slots no longer apply.
+    const extended = app.extensionCatalog !== undefined
     if (
         !app.routes.includes(activeRoute) ||
+        (extended && (app.pages.length === 0 || search.slot !== undefined)) ||
         (search.slot === 'search' && !app.slots.includes('search'))
     ) {
         return <output>{t('appUi.unavailable')}</output>
     }
-    const slot = search.slot ?? (app.slots.includes('navigation') ? 'navigation' : undefined)
+    const slot = search.slot ?? (app.pages.length > 0 ? 'navigation' : undefined)
     function openRoute(route: string) {
         if (route === activeRoute) return
         void navigate({

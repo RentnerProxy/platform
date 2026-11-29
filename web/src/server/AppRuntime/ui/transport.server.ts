@@ -41,7 +41,9 @@ export function validUiPackagePath(path: string): boolean {
 }
 
 const permissionKey = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u)
-const uiSlot = z.enum(['navigation', 'proxyHostTab', 'dashboardWidget', 'search'])
+const uiSlots = ['navigation', 'proxyHostTab', 'dashboardWidget', 'search'] as const
+const isUiSlot = (slot: string): slot is (typeof uiSlots)[number] =>
+    (uiSlots as readonly string[]).includes(slot)
 const uiEntrypoint = z
     .string()
     .refine((path) => path.startsWith('ui/') && path.endsWith('.html') && validUiPackagePath(path))
@@ -54,14 +56,28 @@ const nativeApp = z.strictObject({
     archiveSha256: z.string().regex(/^[a-f0-9]{64}$/u),
     name: z.string().min(1).max(120),
     entrypoint: uiEntrypoint,
-    slots: z.array(uiSlot).max(4),
+    // The core passes the manifest's slots through; one this platform does not render is skipped.
+    slots: z
+        .array(z.string().max(64))
+        .max(4)
+        .transform((slots) => slots.filter(isUiSlot)),
     permissionKeys: z.array(permissionKey).max(64),
     routes: z.array(appRecordId).min(1).max(32),
     dialogs: z.array(appRecordId).max(32),
     events: z.array(appRecordId).max(32),
     nativePresentation: z.unknown().optional(),
+    extensions: z.unknown().optional(),
 })
-const nativeApps = z.array(nativeApp).max(256)
+// One entry the platform cannot read leaves the other apps usable.
+const nativeApps = z
+    .array(z.unknown())
+    .max(256)
+    .transform((entries) =>
+        entries.flatMap((entry) => {
+            const app = nativeApp.safeParse(entry)
+            return app.success ? [app.data] : []
+        }),
+    )
 const fieldName = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/u)
 const operationPolicy = z.strictObject({
     permissionKey,

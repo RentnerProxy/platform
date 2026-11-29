@@ -24,5 +24,10 @@ export type QuickSearchResult = QuickSearchEntity & {
 } & (
         | { readonly to: ApplicationNavigationItem['to']; readonly section?: never }
         | { readonly to: '/account'; readonly section: (typeof USER_SETTINGS_SECTIONS)[number] }
-        | { readonly to: '/apps/$installationId/{-$routeId}'; readonly installationId: string }
+        | {
+              readonly to: '/apps/$installationId/{-$routeId}'
+              readonly installationId: string
+              /** Set for a page the app declares; a slot-only search entry opens with `slot=search`. */
+              readonly pageId?: string | undefined
+          }
     )

@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import type { AppUiPayload, AppUiSummary } from '@/lib/AppUi/contract.ts'
+import { appUiPages } from '@/lib/AppUi/extensions.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import {
     isAppRuntimeAuthorized,
@@ -37,6 +38,12 @@ async function summarize(
     try {
         const principal = await readAppUiPrincipalInTransaction(transaction, app, actor)
         const { appId, installationId, generation, name, slots, routes, dialogs, events } = app
+        // The UI bridge context requires unique keys in ascending ASCII order.
+        const permissionKeys = [...new Set(app.permissionKeys)]
+            .filter((key) =>
+                principal.appPermissions.includes(qualifyAppRuntimePermission(appId, key)),
+            )
+            .toSorted()
         return {
             appId,
             installationId,
@@ -50,12 +57,8 @@ async function summarize(
             dialogs,
             events,
             ...(resolveNativePresentation(app) && { native: true as const }),
-            // The UI bridge context requires unique keys in ascending ASCII order.
-            permissionKeys: [...new Set(app.permissionKeys)]
-                .filter((key) =>
-                    principal.appPermissions.includes(qualifyAppRuntimePermission(appId, key)),
-                )
-                .toSorted(),
+            permissionKeys,
+            ...appUiPages(app, permissionKeys),
         }
     } catch (error) {
         if (error instanceof AppRuntimeAuthorityError) return null

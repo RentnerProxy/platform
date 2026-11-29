@@ -25,18 +25,43 @@ const navigationApp: AppUiSummary = {
     dialogs: [],
     events: [],
     permissionKeys: [],
-}
-await mock.module('@/features/AppUi/middleware.ts', () => ({
-    listAppUisHandler: async () => [
-        navigationApp,
-        {
-            ...navigationApp,
-            appId: 'test.widget',
-            installationId: 'test-widget',
-            name: 'Dashboard widget',
-            slots: ['dashboardWidget'],
-        },
+    pages: [
+        { id: 'navigation', route: 'overview', title: 'Navigation app', group: 'apps', icon: 'puzzle' },
     ],
+}
+const slotApps: AppUiSummary[] = [
+    navigationApp,
+    {
+        ...navigationApp,
+        appId: 'test.widget',
+        installationId: 'test-widget',
+        name: 'Dashboard widget',
+        slots: ['dashboardWidget'],
+        pages: [],
+    },
+]
+// An app with extensions places each declared page in its own group, with its own icon.
+const extensionApp: AppUiSummary = {
+    ...navigationApp,
+    appId: 'test.extensions',
+    installationId: 'test-extensions',
+    name: 'Watcher',
+    routes: ['overview', 'checks', 'details'],
+    extensionCatalog: '1.0.0',
+    pages: [
+        {
+            id: 'checks',
+            route: 'checks',
+            title: { en: 'Health checks', de: 'Prüfungen' },
+            group: 'operations',
+            icon: 'activity',
+        },
+        { id: 'watch', route: 'overview', title: 'Watcher', group: 'security', icon: 'shield' },
+    ],
+}
+let inventory: AppUiSummary[] = slotApps
+await mock.module('@/features/AppUi/middleware.ts', () => ({
+    listAppUisHandler: async () => inventory,
 }))
 
 const { act } = await import('react')
@@ -318,6 +343,74 @@ describe('application navigation groups', () => {
             await act(async () => activeRoot?.unmount())
             activeRoot = null
             client.clear()
+        }
+    })
+
+    test('places declared app pages in their groups and highlights the open page', async () => {
+        inventory = [extensionApp]
+        const router = navigationRouter('/apps/test-extensions/details')
+        const client = new QueryClient()
+        const user = {
+            id: 'test-user',
+            displayName: 'Viewer',
+            email: 'viewer@example.test',
+            profileImageVersion: null,
+            roles: [],
+            permissions: [PERMISSIONS.APP_ACCESS],
+            language: 'en',
+            themeMode: 'light',
+        } as const
+        await router.load()
+
+        try {
+            const container = await render(
+                <QueryClientProvider client={client}>
+                    <RouterContextProvider router={router}>
+                        <AppUiProvider user={user} sessionId="test-session" theme="light" active>
+                            <ApplicationNavigation
+                                items={[
+                                    { to: '/proxy-hosts', label: 'Proxy hosts' },
+                                    { to: '/app-catalog', label: 'App catalog' },
+                                ]}
+                            />
+                        </AppUiProvider>
+                    </RouterContextProvider>
+                </QueryClientProvider>,
+            )
+            await act(async () => {
+                await Bun.sleep(10)
+            })
+
+            const sections = [...container.querySelectorAll('nav section')]
+            expect(
+                sections.map((section) => [
+                    section.querySelector('button')?.textContent,
+                    [...section.querySelectorAll('a')].map((link) => link.textContent),
+                ]),
+            ).toEqual([
+                ['Operations2', ['Proxy hosts', 'Health checks']],
+                ['Security1', ['Watcher']],
+                ['Apps1', ['App catalog']],
+            ])
+            const [checks, watch] = ['Health checks', 'Watcher'].map(
+                (label) =>
+                    [...container.querySelectorAll('a')].find(
+                        (link) => link.textContent === label,
+                    )!,
+            )
+            expect(checks?.getAttribute('href')).toBe('/apps/test-extensions/checks')
+            expect(watch?.getAttribute('href')).toBe('/apps/test-extensions')
+            expect(checks?.querySelector('svg')?.getAttribute('class')).toContain('lucide-activity')
+            // A declared route without its own page keeps the app's first page highlighted.
+            expect(checks?.className).toContain('bg-brand-500/12')
+            expect(watch?.className).not.toContain('bg-brand-500/12')
+            const operations = sections[0]!.querySelector('button')!
+            expect(operations.getAttribute('aria-expanded')).toBe('true')
+        } finally {
+            await act(async () => activeRoot?.unmount())
+            activeRoot = null
+            client.clear()
+            inventory = slotApps
         }
     })
 

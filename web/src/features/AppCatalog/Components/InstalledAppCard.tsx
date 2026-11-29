@@ -33,6 +33,7 @@ export default function InstalledAppCard({
         name,
         publisher,
         canOpen,
+        openRouteId,
         actions,
         blockedRelease,
         updateRequiresSource,
@@ -85,7 +86,7 @@ export default function InstalledAppCard({
                 {canOpen ? (
                     <Link
                         to="/apps/$installationId/{-$routeId}"
-                        params={{ installationId: installation.installationId, routeId: undefined }}
+                        params={{ installationId: installation.installationId, routeId: openRouteId }}
                         search={{}}
                         className={buttonClassName('secondary')}
                     >

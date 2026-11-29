@@ -2,6 +2,7 @@ import { toast } from '@rentnerkev/toasts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
+import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
 import {
     isPackageSourceOutage,
     sameCatalogLifecycle,
@@ -163,7 +164,17 @@ export default function useAppCatalogLogic() {
                 installation,
                 name: installation.name ?? declaredApp?.name ?? app?.name ?? installation.appId,
                 publisher: declaredApp?.publisher,
-                canOpen: installation.state === 'running' && app?.appId === installation.appId,
+                // An app that declares extensions opens only through a page it declares.
+                canOpen:
+                    installation.state === 'running' &&
+                    app?.appId === installation.appId &&
+                    (app.extensionCatalog === undefined || app.pages.length > 0),
+                openRouteId:
+                    app?.extensionCatalog !== undefined &&
+                    app.pages[0] &&
+                    app.pages[0].route !== appUiDefaultRoute(app)
+                        ? app.pages[0].route
+                        : undefined,
                 actions: catalogInstallationActions(
                     installation,
                     status === 'ready',
