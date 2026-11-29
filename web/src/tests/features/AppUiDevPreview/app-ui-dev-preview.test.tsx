@@ -16,7 +16,7 @@ const openDialog = mock((_dialog: { mount: string; dialogId: string; appName: st
 const cancelDialog = mock((_mount: string) => {})
 
 await mock.module('@/features/AppUiDevPreview/middleware.ts', () => ({
-    readAppUiDevPreviewStatus: async () => status,
+    readAppUiDevPreviewStatusHandler: async () => status,
 }))
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     useAppUi: () => ({ theme: 'dark', openDialog, cancelDialog }),
@@ -189,8 +189,15 @@ describe('app UI dev preview page', () => {
             idempotencyKey: 'key-1',
             payload: { page: 1 },
         }
+        const message = {
+            ...request,
+            type: 'apiRequest' as const,
+            installId: 'dev-preview',
+            installationGeneration: 1,
+            generation: 1,
+        }
         const signal = new AbortController().signal
-        expect(await frame().onApiRequest(request, signal)).toEqual({
+        expect(await frame().onApiRequest(message, signal)).toEqual({
             ok: true,
             payload: { checks: 3 },
         })
@@ -201,7 +208,7 @@ describe('app UI dev preview page', () => {
             },
         ])
         answer = { ok: 'maybe' }
-        expect(await frame().onApiRequest(request, signal)).toMatchObject({
+        expect(await frame().onApiRequest(message, signal)).toMatchObject({
             ok: false,
             problem: { requestId: 'request-1', code: 'unavailable', status: 503 },
         })

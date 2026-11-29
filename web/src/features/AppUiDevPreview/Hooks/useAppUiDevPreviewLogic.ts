@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import type { AppUiResult, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { APP_UI_DEV_PREFIX } from '@/lib/AppUi/paths.ts'
-import { readAppUiDevPreviewStatus } from '../middleware.ts'
+import { readAppUiDevPreviewStatusHandler } from '../middleware.ts'
 import type {
     AppUiDevPreviewLogicResult,
     AppUiDevPreviewPageProps,
@@ -35,7 +35,7 @@ export default function useAppUiDevPreviewLogic({
     const ui = useAppUi()
     const status = useQuery({
         queryKey: ['app-ui-dev-preview'],
-        queryFn: () => readAppUiDevPreviewStatus(),
+        queryFn: () => readAppUiDevPreviewStatusHandler(),
         staleTime: Number.POSITIVE_INFINITY,
     }).data
     const [draft, setDraft] = useState(search)

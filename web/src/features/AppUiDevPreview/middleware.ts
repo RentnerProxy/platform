@@ -6,7 +6,7 @@ import { appUiDevApi, appUiDevDirectory } from '@/server/AppRuntime/ui/dev-previ
 import type { AppUiDevPreviewStatus } from './Types/app-ui-dev-preview.types.ts'
 
 /** Which parts of the app UI preview the dev server has; production always answers none. */
-export const readAppUiDevPreviewStatus = createServerFn({ method: 'GET' }).handler(
+export const readAppUiDevPreviewStatusHandler = createServerFn({ method: 'GET' }).handler(
     async (): Promise<AppUiDevPreviewStatus> => {
         setResponseHeader('Cache-Control', 'private, no-store')
         const session = await getCurrentSessionService().catch(() => null)
