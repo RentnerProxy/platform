@@ -12,6 +12,7 @@ import { SESSION_COOKIE_NAME } from '../../../../web/src/config/auth.config.ts'
 import { sqlQuote } from './appliance-storage.ts'
 import { createProxyRuntimeSnapshot } from '../../../../web/src/server/ProxyRuntime/proxy-runtime-snapshot.ts'
 import type { RestoreCheckpoint, RestoreProgressLock } from './Types/managed-restore-probe.types.ts'
+import type { ManagedBackupJobOutcome } from '../Types/managed-backup-diagnostics.types.ts'
 import { onlineRestoreFailureDiagnostic } from '../online-restore-diagnostics.ts'
 
 const origin = 'https://managed-backup.invalid'
@@ -26,13 +27,25 @@ const recoveryFixtureSchema = z.strictObject({
 })
 
 let checkpoint: RestoreCheckpoint = 'fixture'
+/** The job the current checkpoint waits for, as last read; diagnostics validate its enums. */
+let observedJob: { checkpoint: RestoreCheckpoint; job: ManagedBackupJobOutcome } | undefined
+
+function observeJob(job: ManagedBackupJobOutcome | undefined) {
+    observedJob = job ? { checkpoint, job: { state: job.state, error: job.error } } : undefined
+}
+
+/** A job observed at an earlier checkpoint never describes the current failure. */
+function currentJob() {
+    return observedJob?.checkpoint === checkpoint ? observedJob.job : undefined
+}
 
 async function diagnose<T>(operation: () => Promise<T>): Promise<T> {
     checkpoint = 'fixture'
+    observedJob = undefined
     try {
         return await operation()
     } catch (error) {
-        console.error(onlineRestoreFailureDiagnostic(checkpoint, error))
+        console.error(onlineRestoreFailureDiagnostic(checkpoint, error, currentJob()))
         throw error
     }
 }
@@ -324,6 +337,8 @@ async function verifyCompletion(fixture: z.infer<typeof recoveryFixtureSchema>) 
     await waitForRestoreCheckpoint(async () => {
         const state = managedBackupStateSchema.parse(JSON.parse(await readFile(statePath, 'utf8')))
         const current = state.maintenance
+        // Recovery may still turn a failed or interrupted restore into success, so only observe it.
+        observeJob(current?.id === fixture.operationId ? current : undefined)
         assert.equal(current?.id, fixture.operationId)
         return current?.state === 'succeeded' ? current : undefined
     })
@@ -426,6 +441,7 @@ async function runManagedWebRestore(interruptRestart: boolean) {
                 JSON.parse(await readFile(statePath, 'utf8')),
             )
             const job = state.jobs.find((entry) => entry.requestId === backupRequest)
+            observeJob(job)
             assert.ok(job?.state !== 'failed' && job?.state !== 'interrupted')
             if (job?.state !== 'succeeded' || !job.retained || !job.artifact) return undefined
             const pending = await Promise.all(
@@ -526,6 +542,7 @@ async function runManagedWebRestore(interruptRestart: boolean) {
                     JSON.parse(await readFile(statePath, 'utf8')),
                 )
                 const current = state.maintenance
+                observeJob(current?.id === operation.id ? current : undefined)
                 assert.equal(current?.id, operation?.id)
                 assert.ok(current?.state !== 'failed' && current?.state !== 'interrupted')
                 return current?.state === 'succeeded' ? current : undefined

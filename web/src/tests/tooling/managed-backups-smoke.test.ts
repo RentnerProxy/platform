@@ -14,6 +14,7 @@ import {
 } from '../../../../.github/scripts/ci/online-restore-diagnostics.ts'
 import { waitForRestoreCheckpoint } from '../../../../.github/scripts/ci/fixtures/managed-restore-probe.ts'
 import { smokeProgress } from '../../../../.github/scripts/ci/production-smoke-ci.ts'
+import { managedBackupJobSchema, managedBackupMaintenanceSchema } from '@/lib/Backups/validation.ts'
 
 test('stopped backup restart fails on its first inspection with bounded health facts', async () => {
     const messages = spyOn(console, 'error').mockImplementation(() => {})
@@ -128,6 +129,104 @@ test('online restore diagnostics expose only fixed checkpoints and exception cat
     const first = onlineRestoreFailureDiagnostic('progress', assertion)
     const second = onlineRestoreFailureDiagnostic('completion-api', assertion)
     expect(managedRestoreDiagnostic(`${first}\r\n${second}`)).toBe(first)
+})
+
+test('restore maintenance shares the job state and error enums that checkpoint outcomes validate', () => {
+    expect(new Set(managedBackupMaintenanceSchema.shape.state.options)).toEqual(
+        new Set(managedBackupJobSchema.shape.state.options),
+    )
+    expect(new Set(managedBackupMaintenanceSchema.shape.error.unwrap().options)).toEqual(
+        new Set(managedBackupJobSchema.shape.error.unwrap().options),
+    )
+})
+
+test('a failed or interrupted waited-for job adds only its validated state and error', () => {
+    const assertion = new Error('synthetic-private-value')
+    assertion.name = 'AssertionError'
+    for (const state of ['failed', 'interrupted'] as const) {
+        for (const error of [...managedBackupJobSchema.shape.error.unwrap().options, null]) {
+            const line = onlineRestoreFailureDiagnostic('backup-complete', assertion, {
+                state,
+                error,
+            })
+            expect(line).toBe(
+                `Managed online restore checkpoint: backup-complete category=assertion state=${state} error=${error ?? 'none'}`,
+            )
+            expect(isOnlineRestoreDiagnostic(line)).toBeTrue()
+            expect(
+                managedRestoreDiagnostic(`synthetic-private-value\n${line}\nsynthetic-private`),
+            ).toBe(line)
+            const progress = smokeProgress('backups')
+            expect(progress.consume(line)).toBe(line)
+            expect(progress.result(1).diagnostic).toBe(line)
+        }
+    }
+    expect(
+        onlineRestoreFailureDiagnostic(
+            'restore-complete',
+            new DOMException('synthetic-private-value', 'TimeoutError'),
+            { state: 'interrupted', error: 'interrupted' },
+        ),
+    ).toBe(
+        'Managed online restore checkpoint: restore-complete category=timeout state=interrupted error=interrupted',
+    )
+})
+
+test('checkpoint outcomes omit running, succeeded and unvalidated job values', () => {
+    const secret = 'synthetic-private-value'
+    const assertion = new Error(secret)
+    assertion.name = 'AssertionError'
+    const base = 'Managed online restore checkpoint: restore-complete category=assertion'
+    for (const job of [
+        undefined,
+        { state: 'queued', error: null },
+        { state: 'running', error: null },
+        { state: 'succeeded', error: null },
+        { state: 'failed', error: secret },
+        { state: 'failed', error: 'none' },
+        { state: secret, error: 'execution_failed' },
+        { state: 'failed\n' + secret, error: null },
+    ]) {
+        const line = onlineRestoreFailureDiagnostic('restore-complete', assertion, job)
+        expect(line).toBe(base)
+        expect(line).not.toContain(secret)
+    }
+})
+
+test('online restore recognition accepts exactly one validated outcome suffix', () => {
+    const base = 'Managed online restore checkpoint: backup-complete category=assertion'
+    for (const suffix of [
+        ' state=failed error=none',
+        ' state=interrupted error=interrupted',
+        ' state=failed error=artifact_invalid',
+    ])
+        expect(isOnlineRestoreDiagnostic(base + suffix)).toBeTrue()
+    for (const suffix of [
+        ' state=running error=none',
+        ' state=succeeded error=none',
+        ' state=failed error=synthetic_private',
+        ' state=failed error=null',
+        ' state=FAILED error=none',
+        ' state=failed error=none synthetic-private',
+        ' state=failed error=none state=failed error=none',
+        ' state=failed  error=none',
+        ' state=failed',
+        ' error=none',
+        ' error=none state=failed',
+        'state=failed error=none',
+        ' state=failed error=none\n',
+        ' state=failed error=execution_failed\r',
+        ' state=failed error=none\n::warning::synthetic-private',
+    ]) {
+        expect(isOnlineRestoreDiagnostic(base + suffix)).toBeFalse()
+        expect(managedRestoreDiagnostic(base + suffix)).not.toBe(base + suffix)
+        expect(smokeProgress('backups').consume(base + suffix)).toBeUndefined()
+    }
+    expect(
+        isOnlineRestoreDiagnostic(
+            'Managed online restore checkpoint: synthetic-private category=assertion state=failed error=none',
+        ),
+    ).toBeFalse()
 })
 
 describe('managed backup isolated smoke configuration', () => {
