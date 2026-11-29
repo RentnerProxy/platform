@@ -42,10 +42,10 @@ await mock.module('@/features/AppUi/AppUiFrame.tsx', () => ({
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createRemoteUiStore } = await import('@/lib/AppUi/remote-tree.ts')
-const { default: RemoteAppView } = await import('@/features/AppUi/Components/RemoteAppView/index.tsx')
-const { default: AppHostActionDialog } = await import(
-    '@/features/AppUi/Components/AppHostActionDialog.tsx'
-)
+const { default: RemoteAppView } =
+    await import('@/features/AppUi/Components/RemoteAppView/index.tsx')
+const { default: AppHostActionDialog } =
+    await import('@/features/AppUi/Components/AppHostActionDialog.tsx')
 
 type Node = Record<string, unknown>
 const element = (id: string, name: string, extra: Node = {}): Node => ({
@@ -70,7 +70,9 @@ const dialog = element('1', 'ui-dialog', {
             children: [
                 element('3', 'ui-tab-panel', {
                     properties: { value: 'overview', label: 'Overview' },
-                    children: [element('4', 'ui-text', { children: [text('5', 'All checks pass')] })],
+                    children: [
+                        element('4', 'ui-text', { children: [text('5', 'All checks pass')] }),
+                    ],
                 }),
                 element('6', 'ui-tab-panel', {
                     properties: { value: 'settings', label: 'Settings' },

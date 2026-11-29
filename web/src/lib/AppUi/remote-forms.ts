@@ -288,7 +288,11 @@ export function createRemoteFormStore({
         blocksClose(scope: string) {
             for (const form of forms.values()) {
                 const state = form.snapshot
-                if (form.scope === scope && state && (state.dirty || state.pending || state.awaiting))
+                if (
+                    form.scope === scope &&
+                    state &&
+                    (state.dirty || state.pending || state.awaiting)
+                )
                     return true
             }
             return false

@@ -3,7 +3,11 @@ import { useContext, useLayoutEffect } from 'react'
 
 import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
-import { useRemoteCloseBlocked, useRemoteFormScope, useRemoteFormState } from '../Hooks/useRemoteForm.ts'
+import {
+    useRemoteCloseBlocked,
+    useRemoteFormScope,
+    useRemoteFormState,
+} from '../Hooks/useRemoteForm.ts'
 import useRemoteProperties from '../Hooks/useRemoteProperties.ts'
 import { useRemoteAppView } from '../Hooks/useRemoteUiEntry.ts'
 import { RemoteDialogContext, RemoteFormContext } from '../remoteElementContexts.ts'

@@ -18,9 +18,7 @@ export default function useTabsLogic({
             handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
                 const key = keys.find((candidate) => candidate === event.key)
                 if (!key) return
-                const enabled = items.flatMap((item, position) =>
-                    item.disabled ? [] : [position],
-                )
+                const enabled = items.flatMap((item, position) => (item.disabled ? [] : [position]))
                 const current = enabled.indexOf(index)
                 const last = enabled.length - 1
                 const target = {

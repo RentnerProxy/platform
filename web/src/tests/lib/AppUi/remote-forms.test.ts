@@ -76,11 +76,7 @@ describe('remote form drafts', () => {
 
         store.setValue('policy', 'interval', 120)
         expect(store.get('policy')).toMatchObject({ dirty: true, valid: true, canSubmit: true })
-        expect(change).toHaveBeenLastCalledWith(
-            { ...saved.values, interval: 120 },
-            true,
-            true,
-        )
+        expect(change).toHaveBeenLastCalledWith({ ...saved.values, interval: 120 }, true, true)
 
         store.setValue('policy', 'interval', 45)
         expect(store.get('policy')).toMatchObject({ dirty: true, valid: false, canSubmit: false })

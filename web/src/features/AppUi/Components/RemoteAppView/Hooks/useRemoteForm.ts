@@ -68,7 +68,8 @@ export function useRemoteFieldBinding<Value extends RemoteFormValue>({
     }
 
     useLayoutEffect(
-        () => (formId === undefined ? undefined : forms.registerField(formId, entry.id, name, rule)),
+        () =>
+            formId === undefined ? undefined : forms.registerField(formId, entry.id, name, rule),
         [entry.id, formId, forms, name, rule],
     )
 

@@ -43,7 +43,13 @@ function submitOnEnter(event: KeyboardEvent<HTMLInputElement>, submit: () => voi
 }
 
 /** A field label with the app's help text in a tooltip, as the platform's own fields show it. */
-function RemoteFieldLabel({ label, help }: { readonly label: string; readonly help?: string | undefined }) {
+function RemoteFieldLabel({
+    label,
+    help,
+}: {
+    readonly label: string
+    readonly help?: string | undefined
+}) {
     if (!help) return label
     return (
         <span className="inline-flex items-center gap-1.5">
@@ -106,8 +112,7 @@ export function RemoteTextField({ entry, emit }: RemoteElementProps) {
         onBlur: () => emit('blur', { value: field.value }),
     }
     if (kind === 'multiline') return <Textarea {...common} />
-    const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) =>
-        submitOnEnter(event, field.submit)
+    const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => submitOnEnter(event, field.submit)
     if (kind === 'email')
         return <EmailInput {...common} type="email" inputMode="email" onKeyDown={onKeyDown} />
     return (
@@ -255,7 +260,10 @@ export function RemoteSelect({ entry, emit }: RemoteElementProps) {
         rule,
     })
     const badges = useMemo(
-        () => new Map(options.flatMap((option) => (option.badge ? [[option.value, option.badge]] : []))),
+        () =>
+            new Map(
+                options.flatMap((option) => (option.badge ? [[option.value, option.badge]] : [])),
+            ),
         [options],
     )
     const change = (value: string | null) => {
