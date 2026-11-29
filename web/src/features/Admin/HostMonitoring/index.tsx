@@ -2,6 +2,7 @@ import { NumberInput } from '@rentnerkev/inputs'
 import { CustomSelect } from '@rentnerkev/select/select'
 import { Modal } from '@/shared/Modal/index.tsx'
 import OptionToggle from '@/shared/Forms/OptionToggle.tsx'
+import Tabs from '@/shared/Tabs/index.tsx'
 import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import MonitoringOverview from './Components/MonitoringOverview.tsx'
@@ -22,28 +23,19 @@ export default function HostMonitoringDialog(props: HostMonitoringDialogProps) {
             fixedHeight
             height="tall"
             navigation={
-                <div
-                    role="tablist"
-                    aria-label={t('admin.hostMonitoring.title')}
-                    className="flex gap-1 border-b border-border p-2"
-                >
-                    {(['overview', 'settings'] as const).map((tab) => (
-                        <button
-                            key={tab}
-                            id={`${state.id}-tab-${tab}`}
-                            type="button"
-                            role="tab"
-                            aria-selected={state.tab === tab}
-                            aria-controls={`${state.id}-panel-${tab}`}
-                            tabIndex={state.tab === tab ? 0 : -1}
-                            onClick={() => handler.handleTab(tab)}
-                            onKeyDown={handler.handleTabKey}
-                            className={`min-h-10 flex-1 rounded-lg px-3 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-accent-ring ${state.tab === tab ? 'bg-accent-muted text-accent-ring' : 'text-muted hover:bg-surface-hover'}`}
-                        >
-                            {t(`admin.hostMonitoring.${tab}`)}
-                        </button>
-                    ))}
-                </div>
+                <Tabs
+                    variant="plain"
+                    idPrefix={state.id}
+                    label={t('admin.hostMonitoring.title')}
+                    items={(['overview', 'settings'] as const).map((tab) => ({
+                        id: tab,
+                        label: t(`admin.hostMonitoring.${tab}`),
+                    }))}
+                    value={state.tab}
+                    onChange={(tab) =>
+                        handler.handleTab(tab === 'settings' ? 'settings' : 'overview')
+                    }
+                />
             }
             footer={
                 <>
