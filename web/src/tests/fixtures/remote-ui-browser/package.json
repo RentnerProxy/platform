@@ -1,0 +1,11 @@
+{
+    "name": "rentnerproxy-remote-ui-browser-fixture",
+    "private": true,
+    "type": "module",
+    "devDependencies": {
+        "@playwright/test": "1.65.1",
+        "@rentnerproxy/app-ui": "1.8.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1"
+    }
+}

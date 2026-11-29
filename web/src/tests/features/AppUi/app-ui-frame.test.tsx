@@ -174,7 +174,7 @@ test('keeps a remotely rendered app in its hidden frame and draws its tree', asy
     try {
         const callbacks = await render('1.3.0')
         // Until the handshake says how the app renders, its frame stays hidden.
-        expect(frame()?.className).toBe('hidden')
+        expect(frame()?.hidden).toBe(true)
         expect(frame()?.getAttribute('aria-hidden')).toBe('true')
         expect(frame()?.getAttribute('tabindex')).toBe('-1')
         expect(container.textContent).toContain('Loading app…')
@@ -182,7 +182,7 @@ test('keeps a remotely rendered app in its hidden frame and draws its tree', asy
         await act(async () => {
             callbacks.onConnected('remote')
         })
-        expect(frame()?.className).toBe('hidden')
+        expect(frame()?.hidden).toBe(true)
         let accepted = false
         await act(async () => {
             accepted = callbacks.onRemoteMutate([
