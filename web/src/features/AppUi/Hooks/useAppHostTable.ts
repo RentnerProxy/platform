@@ -51,7 +51,10 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
             ids.toSorted(),
         ],
         queryFn: ({ signal }) =>
-            readAppHostTablesHandler({ data: { sessionId: sessionId!, proxyHostIds: ids }, signal }),
+            readAppHostTablesHandler({
+                data: { sessionId: sessionId!, proxyHostIds: ids },
+                signal,
+            }),
         enabled: active,
         staleTime: APP_HOST_TABLE.staleTimeMs,
         refetchInterval: active ? APP_HOST_TABLE.refetchIntervalMs : false,
@@ -77,28 +80,24 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
             }),
         )
         const actions = apps.flatMap((app) =>
-            app.hostActions.map(
-                (action): AppHostTableAction => ({
-                    key: `${app.installationId}:${action.id}`,
-                    installationId: app.installationId,
-                    actionId: action.id,
-                    label: nativeText(action.title, locale),
-                    route: action.route,
-                }),
-            ),
+            app.hostActions.map((action): AppHostTableAction => ({
+                key: `${app.installationId}:${action.id}`,
+                installationId: app.installationId,
+                actionId: action.id,
+                label: nativeText(action.title, locale),
+                route: action.route,
+            })),
         )
         const columns = apps.flatMap((app) =>
-            app.hostColumns.map(
-                (column): AppHostTableColumn => ({
-                    key: `${app.installationId}:${column.id}`,
-                    installationId: app.installationId,
-                    columnId: column.id,
-                    header: nativeText(column.title, locale),
-                    ...(column.action !== undefined && {
-                        actionKey: `${app.installationId}:${column.action}`,
-                    }),
+            app.hostColumns.map((column): AppHostTableColumn => ({
+                key: `${app.installationId}:${column.id}`,
+                installationId: app.installationId,
+                columnId: column.id,
+                header: nativeText(column.title, locale),
+                ...(column.action !== undefined && {
+                    actionKey: `${app.installationId}:${column.action}`,
                 }),
-            ),
+            })),
         )
         const format = (cell: AppUiHostCell): AppHostCellView => ({
             state: 'value',

@@ -90,7 +90,10 @@ describe('resolveAppExtensions', () => {
             { version: '1.0.0', extensions: 'app.page' },
             {
                 version: '1.0.0',
-                extensions: Array.from({ length: APP_EXTENSION_CATALOG.maxEntries + 1 }, () => page),
+                extensions: Array.from(
+                    { length: APP_EXTENSION_CATALOG.maxEntries + 1 },
+                    () => page,
+                ),
             },
         ])
             expect(resolveAppExtensions(source(document))).toBeUndefined()
@@ -206,16 +209,23 @@ describe('appUiExtensions', () => {
 
     test('ignores slots once the app declares extensions, even without entries', () => {
         expect(
-            appUiExtensions(source({ version: '1.0.0', extensions: [] }, ['navigation', 'search']), [
-                'read',
-            ]),
+            appUiExtensions(
+                source({ version: '1.0.0', extensions: [] }, ['navigation', 'search']),
+                ['read'],
+            ),
         ).toEqual({ extensionCatalog: '1.0.0', pages: [], hostColumns: [], hostActions: [] })
     })
 
     test('keeps one apps entry for a slot-only navigation app and no host extensions', () => {
         expect(appUiExtensions(source(undefined, ['navigation', 'proxyHostTab']), [])).toEqual({
             pages: [
-                { id: 'navigation', route: 'overview', title: 'Watcher', group: 'apps', icon: 'puzzle' },
+                {
+                    id: 'navigation',
+                    route: 'overview',
+                    title: 'Watcher',
+                    group: 'apps',
+                    icon: 'puzzle',
+                },
             ],
             hostColumns: [],
             hostActions: [],

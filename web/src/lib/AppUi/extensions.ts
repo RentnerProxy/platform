@@ -194,9 +194,7 @@ export function appUiExtensions(
 
 const hostCell = z.object({
     proxyHostId: z.uuid().refine((value) => value === value.toLowerCase()),
-    status: z
-        .object({ tone: z.enum(APP_HOST_CELL_TONES), label: appText })
-        .optional(),
+    status: z.object({ tone: z.enum(APP_HOST_CELL_TONES), label: appText }).optional(),
     text: z.string().trim().min(1).max(APP_HOST_TABLE.maxCellText).optional(),
     time: z.iso.datetime({ offset: true }).optional(),
     measure: z
