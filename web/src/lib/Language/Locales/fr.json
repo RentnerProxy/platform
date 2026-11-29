@@ -409,7 +409,10 @@
                 "empty": "Rien pour l’instant",
                 "error": "Une erreur est survenue"
             },
-            "unsupported": "Cette partie de l’app ne peut pas être affichée dans cette version de la plateforme."
+            "unsupported": "Cette partie de l’app ne peut pas être affichée dans cette version de la plateforme.",
+            "form": {
+                "conflict": "Les valeurs enregistrées ont changé entre-temps. Abandonne tes modifications pour continuer avec les valeurs actuelles."
+            }
         }
     },
     "quickSearch": {

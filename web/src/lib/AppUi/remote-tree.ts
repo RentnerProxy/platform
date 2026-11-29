@@ -38,7 +38,7 @@ type RemoteUiRootEntry = {
     readonly id: typeof REMOTE_UI_ROOT
     readonly children: readonly RemoteUiChild[]
 }
-type RemoteUiEntry = RemoteUiRootEntry | RemoteUiElementEntry | RemoteUiTextEntry
+export type RemoteUiEntry = RemoteUiRootEntry | RemoteUiElementEntry | RemoteUiTextEntry
 export type RemoteUiTree = {
     readonly entries: ReadonlyMap<string, RemoteUiEntry>
     readonly parents: ReadonlyMap<string, string>
@@ -304,6 +304,8 @@ export type RemoteUiStore = {
     readonly apply: (records: readonly unknown[]) => boolean
     readonly get: (id: string) => RemoteUiEntry | undefined
     readonly revision: () => number
+    /** The current immutable tree; a new object after every accepted batch. */
+    readonly tree: () => RemoteUiTree
     readonly subscribe: (listener: () => void) => () => void
 }
 
@@ -321,6 +323,7 @@ export function createRemoteUiStore(): RemoteUiStore {
         },
         get: (id) => tree.entries.get(id),
         revision: () => tree.revision,
+        tree: () => tree,
         subscribe(listener) {
             listeners.add(listener)
             return () => {

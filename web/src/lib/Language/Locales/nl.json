@@ -388,7 +388,10 @@
                 "empty": "Hier staat nog niets",
                 "error": "Er is iets misgegaan"
             },
-            "unsupported": "Dit deel van de app kan in deze platformversie niet worden weergegeven."
+            "unsupported": "Dit deel van de app kan in deze platformversie niet worden weergegeven.",
+            "form": {
+                "conflict": "De opgeslagen waarden zijn intussen gewijzigd. Verwerp je wijzigingen om verder te gaan met de huidige waarden."
+            }
         }
     },
     "quickSearch": {

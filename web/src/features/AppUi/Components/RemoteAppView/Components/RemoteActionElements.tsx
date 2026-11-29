@@ -1,28 +1,43 @@
 import { uiKitCatalog } from '@rentnerproxy/app-contracts'
 import { LoaderCircle } from 'lucide-react'
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
 
 import { ActionMenu } from '@/shared/ActionMenu/index.tsx'
 import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import { ConfirmDialog } from '@/shared/Modal/Components/ConfirmDialog.tsx'
 import useRemoteButtonLogic from '../Hooks/useRemoteButtonLogic.ts'
+import { useRemoteFormState } from '../Hooks/useRemoteForm.ts'
 import useRemoteProperties from '../Hooks/useRemoteProperties.ts'
+import { useRemoteAppView } from '../Hooks/useRemoteUiEntry.ts'
+import { RemoteFormContext } from '../remoteElementContexts.ts'
 import type { RemoteElementProps } from '../Types/remote-app-view.types.ts'
 import RemoteUiIcon from './RemoteUiIcon.tsx'
 
-// Submit buttons and their forms arrive with the form elements; until then every button presses.
+/**
+ * A button that sends press. A submit button saves the form it names, or the form it sits in, and
+ * is enabled only while that form may be saved.
+ */
 export function RemoteButton({ entry, emit }: RemoteElementProps) {
-    const { label, variant, icon, disabled, pending, pendingLabel, confirm } = useRemoteProperties(
-        uiKitCatalog['ui-button'].properties,
-        entry,
-    )
-    const { state, handler } = useRemoteButtonLogic(confirm !== undefined, () => emit('press'))
+    const { label, variant, icon, disabled, pending, pendingLabel, confirm, type, form } =
+        useRemoteProperties(uiKitCatalog['ui-button'].properties, entry)
+    const { forms } = useRemoteAppView()
+    const surroundingForm = useContext(RemoteFormContext)
+    const target = type === 'submit' ? (form ?? surroundingForm) : undefined
+    const targetState = useRemoteFormState(target)
+    const { state, handler } = useRemoteButtonLogic(confirm !== undefined, () => {
+        if (target !== undefined) forms.submit(target)
+        emit('press')
+    })
     return (
         <>
             <button
                 type="button"
                 className={buttonClassName(variant ?? 'secondary')}
-                disabled={disabled === true || pending === true}
+                disabled={
+                    disabled === true ||
+                    pending === true ||
+                    (target !== undefined && targetState?.canSubmit !== true)
+                }
                 aria-busy={pending === true ? true : undefined}
                 onClick={handler.handlePress}
             >

@@ -1,0 +1,175 @@
+import { describe, expect, mock, test } from 'bun:test'
+
+import {
+    createRemoteFormStore,
+    isRemoteFieldValid,
+    type RemoteFieldRule,
+    type RemoteFormProps,
+} from '@/lib/AppUi/remote-forms.ts'
+
+const saved: RemoteFormProps = {
+    values: { interval: 60, domain: 'app.example.com', enabled: true },
+    version: 'v1',
+    readonly: false,
+    pending: false,
+    conflict: false,
+    submittable: true,
+}
+const intervalRule: RemoteFieldRule = {
+    kind: 'number',
+    required: true,
+    min: 30,
+    max: 3600,
+    step: 30,
+    unreadable: false,
+}
+
+function form() {
+    const store = createRemoteFormStore({ awaitingTimeoutMs: 20 })
+    const submit = mock(() => {})
+    const change = mock(() => {})
+    const detach = store.attach('policy', 'dialog')
+    store.registerField('policy', '7', 'interval', intervalRule)
+    store.sync('policy', saved, { submit, change })
+    return { store, submit, change, detach }
+}
+
+describe('remote field checks', () => {
+    test.each([
+        [{ kind: 'text', required: true }, '', false],
+        [{ kind: 'text', required: false }, undefined, true],
+        [{ kind: 'text', required: false, minLength: 3 }, 'ab', false],
+        [{ kind: 'text', required: false, maxLength: 3 }, 'abcd', false],
+        [{ kind: 'text', required: true, format: 'email' }, 'ops@example.com', true],
+        [{ kind: 'text', required: true, format: 'email' }, 'ops example.com', false],
+        [{ kind: 'text', required: true, format: 'url' }, 'https://example.com/health', true],
+        [{ kind: 'text', required: true, format: 'url' }, 'javascript:alert(1)', false],
+        [{ kind: 'text', required: true }, 5, false],
+        [intervalRule, 90, true],
+        [intervalRule, 45, false],
+        [intervalRule, 10, false],
+        [intervalRule, 7200, false],
+        [intervalRule, null, false],
+        [{ ...intervalRule, required: false }, null, true],
+        [{ ...intervalRule, unreadable: true }, 90, false],
+        [{ kind: 'number', required: false, step: 0.1, unreadable: false }, 0.3, true],
+        [{ kind: 'toggle' }, true, true],
+        [{ kind: 'toggle' }, 'yes', false],
+        [{ kind: 'select', required: true, options: ['a', 'b'] }, 'b', true],
+        [{ kind: 'select', required: true, options: ['a', 'b'] }, 'c', false],
+        [{ kind: 'select', required: true, options: ['a', 'b'] }, null, false],
+        [{ kind: 'select', required: false, options: ['a', 'b'] }, null, true],
+    ] as const)('checks %o with %p as %p', (rule, value, valid) => {
+        expect(isRemoteFieldValid(rule, value)).toBe(valid)
+    })
+})
+
+describe('remote form drafts', () => {
+    test('starts clean, tracks the draft and tells the app about changes', () => {
+        const { store, change } = form()
+        expect(store.get('policy')).toMatchObject({
+            draft: saved.values,
+            dirty: false,
+            valid: true,
+            canSubmit: false,
+        })
+
+        store.setValue('policy', 'interval', 120)
+        expect(store.get('policy')).toMatchObject({ dirty: true, valid: true, canSubmit: true })
+        expect(change).toHaveBeenLastCalledWith({ ...saved.values, interval: 120 }, true, true)
+
+        store.setValue('policy', 'interval', 45)
+        expect(store.get('policy')).toMatchObject({ dirty: true, valid: false, canSubmit: false })
+
+        store.discard('policy')
+        expect(store.get('policy')).toMatchObject({ draft: saved.values, dirty: false })
+        expect(change).toHaveBeenLastCalledWith(saved.values, false, true)
+    })
+
+    test('submits once until the app answers, and a new version resets the draft', async () => {
+        const { store, submit } = form()
+        store.setValue('policy', 'interval', 120)
+        expect(store.submit('policy')).toBe(true)
+        expect(submit).toHaveBeenCalledWith({ ...saved.values, interval: 120 }, 'v1')
+        expect(store.get('policy')).toMatchObject({ awaiting: true, canSubmit: false })
+        expect(store.submit('policy')).toBe(false)
+        expect(store.blocksClose('dialog')).toBe(true)
+
+        store.sync('policy', { ...saved, pending: true }, { submit, change: () => {} })
+        expect(store.get('policy')).toMatchObject({ awaiting: false, canSubmit: false })
+
+        store.sync(
+            'policy',
+            { ...saved, values: { ...saved.values, interval: 120 }, version: 'v2' },
+            { submit, change: () => {} },
+        )
+        expect(store.get('policy')).toMatchObject({ dirty: false, version: 'v2' })
+        expect(store.blocksClose('dialog')).toBe(false)
+
+        // A submit the app never answers unblocks saving again.
+        store.setValue('policy', 'interval', 150)
+        expect(store.submit('policy')).toBe(true)
+        await Bun.sleep(40)
+        expect(store.get('policy')).toMatchObject({ awaiting: false, canSubmit: true })
+    })
+
+    test('keeps edited fields when the same version brings new values', () => {
+        const { store, submit } = form()
+        store.setValue('policy', 'interval', 120)
+        store.sync(
+            'policy',
+            { ...saved, values: { ...saved.values, interval: 90, domain: 'www.example.com' } },
+            { submit, change: () => {} },
+        )
+        expect(store.get('policy')?.draft).toEqual({
+            interval: 120,
+            domain: 'www.example.com',
+            enabled: true,
+        })
+    })
+
+    test('never saves read-only, pending, conflicting or unheard forms', () => {
+        for (const props of [
+            { readonly: true },
+            { pending: true },
+            { conflict: true },
+            { submittable: false },
+        ]) {
+            const { store, submit } = form()
+            store.sync('policy', { ...saved, ...props }, { submit, change: () => {} })
+            store.setValue('policy', 'interval', 120)
+            expect(store.submit('policy')).toBe(false)
+            expect(submit).not.toHaveBeenCalled()
+        }
+    })
+
+    test('lets fields register before their form and forgets a form nothing uses', () => {
+        const store = createRemoteFormStore()
+        const unregister = store.registerField('later', '3', 'interval', intervalRule)
+        expect(store.get('later')).toBeUndefined()
+        const detach = store.attach('later', '')
+        store.sync('later', { ...saved, values: {} }, { submit: () => {}, change: () => {} })
+        expect(store.get('later')).toMatchObject({ valid: false })
+
+        // A field still holds the record; the last one to leave releases it.
+        detach()
+        expect(store.get('later')).toMatchObject({ valid: false })
+        unregister()
+        expect(store.get('later')).toBeUndefined()
+        const again = store.attach('later', '')
+        store.sync('later', { ...saved, values: {} }, { submit: () => {}, change: () => {} })
+        // The earlier field is gone, so nothing blocks the new form.
+        expect(store.get('later')).toMatchObject({ valid: true })
+        again()
+    })
+
+    test('scopes the close guard to the dialog of each form', () => {
+        const { store } = form()
+        const other = store.attach('other', '')
+        store.sync('other', saved, { submit: () => {}, change: () => {} })
+        store.setValue('other', 'interval', 120)
+        expect(store.blocksClose('dialog')).toBe(false)
+        expect(store.blocksClose('')).toBe(true)
+        other()
+    })
+})

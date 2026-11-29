@@ -49,7 +49,7 @@ export default function Tabs({
                     }
                     data-invalid={item.invalid ?? false}
                     tabIndex={item.id === value ? 0 : -1}
-                    disabled={disabled}
+                    disabled={disabled || item.disabled === true}
                     className={`${styles.base} ${item.id === value ? styles.active : styles.inactive}`}
                     onClick={() => onChange(item.id)}
                     onKeyDown={(event) => handler.handleKeyDown(event, index)}

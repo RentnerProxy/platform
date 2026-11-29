@@ -409,7 +409,10 @@
                 "empty": "Todavía no hay nada aquí",
                 "error": "Algo salió mal"
             },
-            "unsupported": "Esta parte de la app no se puede mostrar en esta versión de la plataforma."
+            "unsupported": "Esta parte de la app no se puede mostrar en esta versión de la plataforma.",
+            "form": {
+                "conflict": "Los valores guardados han cambiado mientras tanto. Descarta tus cambios para continuar con los valores actuales."
+            }
         }
     },
     "quickSearch": {
