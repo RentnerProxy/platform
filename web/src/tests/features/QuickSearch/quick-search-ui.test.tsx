@@ -47,7 +47,13 @@ const pagesApp: AppUiSummary = {
     hostColumns: [],
     hostActions: [],
     pages: [
-        { id: 'checks', route: 'checks', title: 'Health checks', group: 'operations', icon: 'activity' },
+        {
+            id: 'checks',
+            route: 'checks',
+            title: 'Health checks',
+            group: 'operations',
+            icon: 'activity',
+        },
     ],
 }
 let appInventory: { apps: AppUiSummary[]; refresh: () => Promise<AppUiSummary[]> } | null = null

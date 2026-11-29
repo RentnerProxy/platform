@@ -21,7 +21,9 @@ const app: AppUiSummary = {
     permissionKeys: ['read'],
     hostColumns: [],
     hostActions: [],
-    pages: [{ id: 'navigation', route: 'overview', title: 'Test app', group: 'apps', icon: 'puzzle' }],
+    pages: [
+        { id: 'navigation', route: 'overview', title: 'Test app', group: 'apps', icon: 'puzzle' },
+    ],
 }
 let sessionId: string | null = 'test-session'
 let theme: UserThemeMode = 'light'

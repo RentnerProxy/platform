@@ -45,7 +45,9 @@ const app: AppUiSummary = {
     permissionKeys: ['read', 'write'],
     hostColumns: [],
     hostActions: [],
-    pages: [{ id: 'navigation', route: 'overview', title: 'Example', group: 'apps', icon: 'puzzle' }],
+    pages: [
+        { id: 'navigation', route: 'overview', title: 'Example', group: 'apps', icon: 'puzzle' },
+    ],
 }
 const openedApp = {
     ok: true as const,

@@ -20,7 +20,9 @@ const app: AppUiSummary = {
     permissionKeys: [],
     hostColumns: [],
     hostActions: [],
-    pages: [{ id: 'navigation', route: 'overview', title: 'Test app', group: 'apps', icon: 'puzzle' }],
+    pages: [
+        { id: 'navigation', route: 'overview', title: 'Test app', group: 'apps', icon: 'puzzle' },
+    ],
 }
 
 function nextMessage(port: MessagePort): Promise<MessageEvent<unknown>> {

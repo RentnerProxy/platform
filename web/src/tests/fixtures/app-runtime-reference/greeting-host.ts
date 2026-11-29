@@ -22,7 +22,9 @@ const app: AppUiSummary = {
     permissionKeys: ['greeting-read', 'greeting-write'],
     hostColumns: [],
     hostActions: [],
-    pages: [{ id: 'navigation', route: 'overview', title: 'Greeting', group: 'apps', icon: 'puzzle' }],
+    pages: [
+        { id: 'navigation', route: 'overview', title: 'Greeting', group: 'apps', icon: 'puzzle' },
+    ],
 }
 
 let theme: 'light' | 'dark' = 'light'
