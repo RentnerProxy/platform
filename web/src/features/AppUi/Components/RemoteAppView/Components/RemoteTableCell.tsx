@@ -17,7 +17,9 @@ export default function RemoteTableCell({ kind, cell, formats }: RemoteTableCell
                     {formats.time(cell)}
                 </time>
             )
-        return <span className={kind === 'mono' ? 'font-mono break-all' : 'break-words'}>{cell}</span>
+        return (
+            <span className={kind === 'mono' ? 'font-mono break-all' : 'break-words'}>{cell}</span>
+        )
     }
     if ('badge' in cell) {
         const tone = appUiTones[cell.badge.tone]

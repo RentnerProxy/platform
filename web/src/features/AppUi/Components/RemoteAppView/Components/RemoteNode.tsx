@@ -24,11 +24,7 @@ import {
     RemotePageHeader,
     RemoteStack,
 } from './RemoteLayoutElements.tsx'
-import {
-    RemoteDataTable,
-    RemoteStatusStrip,
-    RemoteTimeSeriesChart,
-} from './RemoteDataElements.tsx'
+import { RemoteDataTable, RemoteStatusStrip, RemoteTimeSeriesChart } from './RemoteDataElements.tsx'
 import { RemoteDialog, RemoteTabPanel, RemoteTabs } from './RemoteDialogElements.tsx'
 import {
     RemoteNumberField,

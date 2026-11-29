@@ -14,7 +14,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createRemoteUiStore } = await import('@/lib/AppUi/remote-tree.ts')
-const { default: RemoteAppView } = await import('@/features/AppUi/Components/RemoteAppView/index.tsx')
+const { default: RemoteAppView } =
+    await import('@/features/AppUi/Components/RemoteAppView/index.tsx')
 
 type Node = Record<string, unknown>
 const element = (id: string, name: string, extra: Node = {}): Node => ({
@@ -46,7 +47,12 @@ const rows = Array.from({ length: 12 }, (_, index) => ({
     id: `r${index + 1}`,
     cells: {
         name: `check-${String(index + 1).padStart(2, '0')}`,
-        status: { badge: { tone: index === 0 ? 'negative' : 'positive', label: index === 0 ? 'Down' : 'Up' } },
+        status: {
+            badge: {
+                tone: index === 0 ? 'negative' : 'positive',
+                label: index === 0 ? 'Down' : 'Up',
+            },
+        },
         checked: { time: new Date(Date.UTC(2026, 10, 29, 12, index)).toISOString() },
         duration: { measure: { value: 1_250, unit: 'ms' } },
         http: { httpStatus: index === 0 ? 503 : 200 },
@@ -89,7 +95,9 @@ function bodyRows(container: HTMLElement) {
 async function click(target: Element | null | undefined) {
     if (!target) throw new Error('Nothing to click.')
     await act(async () => {
-        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+        target.dispatchEvent(
+            new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+        )
         await Promise.resolve()
     })
 }
@@ -189,7 +197,12 @@ test('asks a remote app for other rows instead of paging the ones it has', async
     // The app answers with the second page; the platform shows it as it is.
     await act(async () => {
         store.apply([
-            [3, '1', 'rows', rows.slice(10).map((row) => ({ id: `${row.id}-page2`, cells: row.cells }))],
+            [
+                3,
+                '1',
+                'rows',
+                rows.slice(10).map((row) => ({ id: `${row.id}-page2`, cells: row.cells })),
+            ],
         ])
     })
     expect(bodyRows(container)).toHaveLength(2)

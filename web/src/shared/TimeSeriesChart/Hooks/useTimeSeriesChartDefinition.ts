@@ -78,7 +78,9 @@ export default function useTimeSeriesChartDefinition<Row extends { readonly id: 
                 content: (points) => {
                     const row = points[0]?.datum
                     const content = row ? tooltip(row) : null
-                    return content ? { title: content.title, rows: [...content.rows] } : { rows: [] }
+                    return content
+                        ? { title: content.title, rows: [...content.rows] }
+                        : { rows: [] }
                 },
             },
             focusRing: {

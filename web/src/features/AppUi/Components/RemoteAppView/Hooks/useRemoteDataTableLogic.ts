@@ -156,7 +156,9 @@ export default function useRemoteDataTableLogic(
                 appColumns.flatMap((column): Array<[string, TableColumnFilterConfigs[string]]> => {
                     const { filter } = column
                     if (!filter) return []
-                    const placeholder = filter.placeholder ? { placeholder: filter.placeholder } : {}
+                    const placeholder = filter.placeholder
+                        ? { placeholder: filter.placeholder }
+                        : {}
                     if (filter.type === 'date-range') return [[column.id, { type: 'dateRange' }]]
                     if (filter.type === 'select')
                         return [
