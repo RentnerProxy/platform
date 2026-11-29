@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
-import type {
-    AppUiOperationPolicy,
-    NativeAppUi,
-} from '@/server/AppRuntime/ui/transport.server.ts'
+import type { AppUiOperationPolicy, NativeAppUi } from '@/server/AppRuntime/ui/transport.server.ts'
 
 const capability = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' } as const
 const hostA = '0198d98a-0000-7000-8000-000000000001'
@@ -137,11 +134,26 @@ describe('readAppHostTables', () => {
                 ],
             },
         ])
-        expect(calls).toEqual([{ operationId: 'get-cells', payload: { proxyHostIds: [hostA, hostB] } }])
+        expect(calls).toEqual([
+            { operationId: 'get-cells', payload: { proxyHostIds: [hostA, hostB] } },
+        ])
     })
 
     test('leaves out apps without host extensions or without access for this user', async () => {
-        apps = [app('slots'), app('pages', [{ target: 'app.page', id: 'p', title: 'P', entry: 'overview', navigation: { group: 'apps', icon: 'zap' } }]), app('hidden', [rowAction]), ...apps]
+        apps = [
+            app('slots'),
+            app('pages', [
+                {
+                    target: 'app.page',
+                    id: 'p',
+                    title: 'P',
+                    entry: 'overview',
+                    navigation: { group: 'apps', icon: 'zap' },
+                },
+            ]),
+            app('hidden', [rowAction]),
+            ...apps,
+        ]
         expect((await read()).map(({ installationId }) => installationId)).toEqual(['watcher'])
     })
 
@@ -160,7 +172,9 @@ describe('readAppHostTables', () => {
     })
 
     test('skips a column whose permission the user lacks and answers no hosts without a call', async () => {
-        apps = [app('watcher', [column('admin', 'get-cells', 'admin'), column('state', 'get-cells')])]
+        apps = [
+            app('watcher', [column('admin', 'get-cells', 'admin'), column('state', 'get-cells')]),
+        ]
         access = { watcher: { grants: [], held: ['read'] } }
         expect(await read()).toEqual([
             {
@@ -199,7 +213,9 @@ describe('readAppHostTables', () => {
             ['one', 'two', 'three'].map((id) => [id, { grants: [hostA], held: ['read'] }]),
         )
         const tables = await read()
-        expect(tables.flatMap(({ columns }) => columns.map(({ id, status }) => [id, status]))).toEqual([
+        expect(
+            tables.flatMap(({ columns }) => columns.map(({ id, status }) => [id, status])),
+        ).toEqual([
             ['plain', 'unavailable'],
             ['missing', 'unavailable'],
             ['resource', 'unavailable'],

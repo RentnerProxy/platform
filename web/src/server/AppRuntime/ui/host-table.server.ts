@@ -18,7 +18,12 @@ import { readHosts } from '../hosts.server.ts'
 import { appRuntimeTransaction } from '../services.server.ts'
 import { AppRuntimeAuthorityError } from '../Types/authority.types.ts'
 import { runAppUiOperation } from './access.server.ts'
-import { appUiEnabled, nativeAppUiPolicy, nativeAppUis, type NativeAppUi } from './transport.server.ts'
+import {
+    appUiEnabled,
+    nativeAppUiPolicy,
+    nativeAppUis,
+    type NativeAppUi,
+} from './transport.server.ts'
 
 interface HostTableScope {
     readonly app: NativeAppUi

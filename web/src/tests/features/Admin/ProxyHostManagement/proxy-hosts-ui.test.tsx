@@ -414,15 +414,21 @@ await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
         slot === 'proxyHostTab' ? proxyHostTabApps : realUseAppUiSlot(slot),
 }))
 const readAppHostTablesMock = mock(
-    async (_input: { data: { sessionId: string; proxyHostIds: string[] } }): Promise<
-        AppUiHostTable[]
-    > => [],
+    async (_input: {
+        data: { sessionId: string; proxyHostIds: string[] }
+    }): Promise<AppUiHostTable[]> => [],
 )
 await mock.module('@/features/AppUi/middleware.ts', () => ({
     listAppUisHandler: async () => [],
     openAppUiHandler: async () => ({
         ok: false,
-        problem: { type: 'about:blank', title: 'Unavailable', status: 503, code: 'unavailable', requestId: 'r' },
+        problem: {
+            type: 'about:blank',
+            title: 'Unavailable',
+            status: 503,
+            code: 'unavailable',
+            requestId: 'r',
+        },
     }),
     readAppHostTablesHandler: readAppHostTablesMock,
 }))
@@ -1401,7 +1407,9 @@ describe('ProxyHost app extensions', () => {
             sessionId: 'session',
             proxyHostIds: expect.arrayContaining([enabledHost.id, disabledHost.id]),
         })
-        await waitFor(() => findButtonContaining('Open the app action for app.example.com') !== null)
+        await waitFor(
+            () => findButtonContaining('Open the app action for app.example.com') !== null,
+        )
         expect(document.body.textContent).toContain('Watcher state')
         const cell = findButtonContaining('Open the app action for app.example.com')!
         expect(cell.textContent).toContain('Up')
@@ -1428,7 +1436,9 @@ describe('ProxyHost app extensions', () => {
         appInventory = { apps: [watcherApp], sessionId: 'session' }
         readAppHostTablesMock.mockResolvedValue(watcherAnswer())
         await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
-        await waitFor(() => findButtonContaining('Open the app action for app.example.com') !== null)
+        await waitFor(
+            () => findButtonContaining('Open the app action for app.example.com') !== null,
+        )
         await click(findButtonContaining('Open the app action for app.example.com')!)
         await waitFor(() => document.querySelector('[role="dialog"]') !== null)
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Inspect')

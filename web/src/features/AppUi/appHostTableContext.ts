@@ -10,7 +10,8 @@ import type { AppHostTableAction, AppHostTableView } from './Types/app-host-tabl
 export const AppHostTableContext = createContext<
     | {
           readonly view: AppHostTableView
-          readonly onAction?: ((host: ProxyHostSummary, action: AppHostTableAction) => void) | undefined
+          readonly onAction?:
+              ((host: ProxyHostSummary, action: AppHostTableAction) => void) | undefined
       }
     | undefined
 >(undefined)
