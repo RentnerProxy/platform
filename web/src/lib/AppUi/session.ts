@@ -6,7 +6,12 @@ import {
 } from './bridge.ts'
 import type { AppUiResult, AppUiSummary } from './contract.ts'
 
-type AppUiContextMessage = { theme: 'light' | 'dark'; locale: string; route: string }
+type AppUiContextMessage = {
+    theme: 'light' | 'dark'
+    locale: string
+    route: string
+    permissionKeys: readonly string[]
+}
 export type AppUiRevocation = 'stale' | 'revoked' | 'disconnected' | 'unmounted'
 type AppUiCallbacks = {
     onConnected: () => AppUiContextMessage
@@ -24,6 +29,19 @@ const maxMessagesPerWindow = 64
 const messageWindowMs = 10_000
 const handshakeTimeoutMs = 15_000
 const requestTimeoutMs = 15_000
+
+/** Whether a negotiated `major.minor.patch` version is at least `minimum`; invalid is never. */
+function atLeastVersion(version: string, minimum: string): boolean {
+    const pattern = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/u
+    const actual = pattern.exec(version)?.slice(1).map(Number)
+    const wanted = pattern.exec(minimum)?.slice(1).map(Number)
+    if (!actual || !wanted) return false
+    for (const [index, part] of wanted.entries()) {
+        const difference = (actual[index] ?? 0) - part
+        if (difference !== 0) return difference > 0
+    }
+    return true
+}
 
 function bridgeProblem(
     requestId: string,
@@ -48,6 +66,9 @@ export function bindAppUiFrame(
         installationGeneration: app.generation,
         generation: 1,
     }
+    // An app on UI bridge 1.2.0 or newer always gets `permissionKeys`, empty when the user holds
+    // none. The strict validators of older bridges reject unknown members, so they never do.
+    const sendsPermissionKeys = atLeastVersion(app.uiBridgeVersion, '1.2.0')
     const expectedWindow = frame.contentWindow
     const pending = new Set<string>()
     const sessionAbort = new AbortController()
@@ -81,9 +102,20 @@ export function bindAppUiFrame(
         bootstrap()
     }
 
-    function sendContext(context: AppUiContextMessage) {
+    function sendContext({ permissionKeys, ...context }: AppUiContextMessage) {
         if (!closed && connected) {
-            sessionPort?.postMessage({ type: 'context', ...binding, ...context, ready: true }, [])
+            sessionPort?.postMessage(
+                {
+                    type: 'context',
+                    ...binding,
+                    ...context,
+                    ...(sendsPermissionKeys && {
+                        permissionKeys: [...new Set(permissionKeys)].toSorted(),
+                    }),
+                    ready: true,
+                },
+                [],
+            )
         }
     }
 

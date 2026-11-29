@@ -18,6 +18,7 @@ const navigationApp: AppUiSummary = {
     appId: 'test.app',
     installationId: 'test-installation',
     generation: 1,
+    uiBridgeVersion: '1.0.0',
     name: 'Navigation app',
     slots: ['navigation'],
     routes: ['overview', 'details'],

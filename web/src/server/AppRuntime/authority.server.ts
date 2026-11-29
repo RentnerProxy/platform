@@ -365,7 +365,9 @@ export async function readAppUiPrincipalInTransaction(
     includeGrants = false,
 ) {
     const generation = await readAppRuntimeGeneration(transaction, identity)
-    if (!generation.hasUi) throw new AppRuntimeAuthorityError('not_found')
+    const uiBridgeVersion = effectiveUiBridgeVersion(generation)
+    if (!generation.hasUi || uiBridgeVersion === null)
+        throw new AppRuntimeAuthorityError('not_found')
     const appPermissions = await readAppPermissions(
         transaction,
         identity,
@@ -387,6 +389,8 @@ export async function readAppUiPrincipalInTransaction(
         appPermissions,
         permissions: actor.permissions,
         grants,
+        // The bridge version of exactly this generation, which decides the UI context members.
+        uiBridgeVersion,
     }
 }
 

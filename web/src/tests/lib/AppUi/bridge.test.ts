@@ -11,6 +11,7 @@ const app: AppUiSummary = {
     appId: 'test.app',
     installationId: 'test-installation',
     generation: 7,
+    uiBridgeVersion: '1.0.0',
     name: 'Test app',
     routes: ['overview', 'details'],
     dialogs: ['confirm-save'],
@@ -70,7 +71,12 @@ describe('app UI document binding', () => {
                 return { ok: true as const, payload: { greeting: 'Hello' } }
             })
             const bridge = bindAppUiFrame(boundFrame, 'frame-nonce', app, {
-                onConnected: () => ({ theme: 'dark', locale: 'en-US', route: 'overview' }),
+                onConnected: () => ({
+                    theme: 'dark',
+                    locale: 'en-US',
+                    route: 'overview',
+                    permissionKeys: ['read'],
+                }),
                 onNavigate: navigate,
                 onDialog: dialog,
                 onApiRequest,
@@ -185,6 +191,75 @@ describe('app UI document binding', () => {
                 bridge.close()
                 for (const port of [active.port1, active.port2, spoof.port1, spoof.port2, session])
                     port?.close()
+            }
+        },
+    )
+
+    test.each([
+        { uiBridgeVersion: '1.2.0', sends: true },
+        { uiBridgeVersion: '1.2.1', sends: true },
+        // A string comparison would put 1.10.0 before 1.2.0.
+        { uiBridgeVersion: '1.10.0', sends: true },
+        { uiBridgeVersion: '1.1.0', sends: false },
+        // The server reports a generation stored without a bridge version as 1.0.0.
+        { uiBridgeVersion: '1.0.0', sends: false },
+        { uiBridgeVersion: '1.2', sends: false },
+    ])(
+        'sends permission keys to UI bridge $uiBridgeVersion: $sends',
+        async ({ uiBridgeVersion, sends }) => {
+            const frame = Object.assign(new EventTarget(), { contentWindow: window })
+            const active = new MessageChannel()
+            const permissionKeys = ['write', 'read', 'write', 'a0', 'a-b']
+            const context = { theme: 'light' as const, locale: 'en', route: 'overview' }
+            const bridge = bindAppUiFrame(
+                frame as unknown as HTMLIFrameElement,
+                'frame-nonce',
+                { ...app, uiBridgeVersion },
+                {
+                    onConnected: () => ({ ...context, permissionKeys }),
+                    onNavigate: () => {},
+                    onDialog: () => {},
+                    onApiRequest: async () => ({ ok: true as const, payload: {} }),
+                    onRevoked: () => {},
+                },
+            )
+            let session: MessagePort | undefined
+            try {
+                dispatchReady(active.port2, window, 'null', 'frame-nonce')
+                frame.dispatchEvent(new Event('load'))
+                const bootstrap = await nextMessage(active.port1)
+                // The bootstrap names the bridge protocol 1.0.0 whatever the app negotiated.
+                expect(bootstrap.data).toMatchObject({ bridgeVersion: '1.0.0' })
+                session = bootstrap.ports[0]!
+                const binding = {
+                    installId: app.installationId,
+                    installationGeneration: app.generation,
+                    generation: 1,
+                }
+                const expected = (keys: string[]) => ({
+                    type: 'context',
+                    ...binding,
+                    ...context,
+                    ...(sends && { permissionKeys: keys }),
+                    ready: true,
+                })
+
+                session.postMessage({ type: 'connected', ...binding }, [])
+                // Unique and in ASCII order: '-' sorts before digits, digits before letters.
+                expect((await nextMessage(session)).data).toEqual(
+                    expected(['a-b', 'a0', 'read', 'write']),
+                )
+
+                // A change of the user's keys while the frame is open sends the context again.
+                bridge.sendContext({ ...context, permissionKeys: ['read'] })
+                expect((await nextMessage(session)).data).toEqual(expected(['read']))
+
+                // An empty array tells a 1.2.0 app that the user holds none of the keys.
+                bridge.sendContext({ ...context, permissionKeys: [] })
+                expect((await nextMessage(session)).data).toEqual(expected([]))
+            } finally {
+                bridge.close()
+                for (const port of [active.port1, active.port2, session]) port?.close()
             }
         },
     )

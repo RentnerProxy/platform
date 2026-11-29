@@ -424,6 +424,25 @@ integrationTest(
                         true,
                     )
                     expect(uiPrincipal.appPermissions).toEqual(['app:test.integration:use-secret'])
+                    // A registration without negotiated versions speaks UI bridge 1.0.0, like a
+                    // row stored before negotiation; a negotiated version is reported as stored.
+                    expect(uiPrincipal.uiBridgeVersion).toBe('1.0.0')
+                    const reportedBridge = async (stored: string | null) => {
+                        await transaction
+                            .update(appRuntimeGenerations)
+                            .set({ uiBridgeVersion: stored })
+                            .where(eq(appRuntimeGenerations.installationId, installationId))
+                        const principal = await readAppUiPrincipalInTransaction(
+                            transaction,
+                            identity,
+                            uiActor,
+                        )
+                        return principal.uiBridgeVersion
+                    }
+                    expect(await reportedBridge(null)).toBe('1.0.0')
+                    expect(await reportedBridge('1.2.0')).toBe('1.2.0')
+                    // Restore the registered version so later replays of the registration match.
+                    expect(await reportedBridge('1.0.0')).toBe('1.0.0')
                     expect(isAppRuntimeAuthorized(uiPrincipal, read, 'managed-host-a')).toBe(true)
                     expect(isAppRuntimeAuthorized(uiPrincipal, read, 'other-host')).toBe(false)
                     await expect(

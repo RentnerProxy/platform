@@ -12,12 +12,13 @@ const app: AppUiSummary = {
     appId: 'test.app',
     installationId: 'test-installation',
     generation: 7,
+    uiBridgeVersion: '1.2.0',
     name: 'Test app',
     routes: ['overview', 'details'],
     dialogs: [],
     slots: ['navigation'],
     events: [],
-    permissionKeys: [],
+    permissionKeys: ['read'],
 }
 let sessionId: string | null = 'test-session'
 let theme: UserThemeMode = 'light'
@@ -49,11 +50,16 @@ test('updates app context in place and retires the frame on generation or sessio
         route: string,
         language: AppLanguage = 'en',
         generation = app.generation,
+        permissionKeys = app.permissionKeys,
     ) => {
         await act(async () => {
             root.render(
                 withTestLanguage(
-                    <AppUiFrame app={{ ...app, generation }} slot="navigation" route={route} />,
+                    <AppUiFrame
+                        app={{ ...app, generation, permissionKeys }}
+                        slot="navigation"
+                        route={route}
+                    />,
                     language,
                 ),
             )
@@ -75,6 +81,7 @@ test('updates app context in place and retires the frame on generation or sessio
             route: 'details',
             theme: 'dark',
             locale: 'de-DE',
+            permissionKeys: ['read'],
         })
 
         await render('overview', 'de')
@@ -83,6 +90,28 @@ test('updates app context in place and retires the frame on generation or sessio
             route: 'overview',
             theme: 'dark',
             locale: 'de-DE',
+            permissionKeys: ['read'],
+        })
+
+        // An inventory poll with other keys updates the open frame; the same keys send nothing.
+        const sent = context.mock.calls.length
+        await render('overview', 'de', app.generation, ['read', 'write'])
+        expect(frame()).toBe(original)
+        expect(context).toHaveBeenCalledTimes(sent + 1)
+        expect(context).toHaveBeenLastCalledWith({
+            route: 'overview',
+            theme: 'dark',
+            locale: 'de-DE',
+            permissionKeys: ['read', 'write'],
+        })
+        await render('overview', 'de', app.generation, ['read', 'write'])
+        expect(context).toHaveBeenCalledTimes(sent + 1)
+        await render('overview', 'de', app.generation, [])
+        expect(context).toHaveBeenLastCalledWith({
+            route: 'overview',
+            theme: 'dark',
+            locale: 'de-DE',
+            permissionKeys: [],
         })
         expect(openFrame).toHaveBeenCalledTimes(1)
         expect(bindFrame).toHaveBeenCalledTimes(1)

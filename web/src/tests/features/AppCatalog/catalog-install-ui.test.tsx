@@ -169,6 +169,7 @@ test('installs the signed selection and opens it after authorized app discovery'
                 appId: selection.appId,
                 installationId: current.installationId,
                 generation: current.generation,
+                uiBridgeVersion: '1.0.0',
                 name: 'Greeting',
                 slots: [],
                 routes: [],

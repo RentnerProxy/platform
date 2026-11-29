@@ -12,6 +12,8 @@ const app: AppUiSummary = {
     appId: 'rentnerproxy.greeting',
     installationId: 'greeting-fixture',
     generation: 0,
+    // The Greeting template requires UI bridge >=1.0.0, so it negotiates 1.0.0.
+    uiBridgeVersion: '1.0.0',
     name: 'Greeting',
     routes: ['overview', 'details'],
     slots: ['navigation'],
@@ -26,7 +28,7 @@ let route = 'overview'
 let requests = 0
 let connection: ReturnType<typeof bindAppUiFrame> | undefined
 let settleDialog: ((outcome: 'confirmed' | 'cancelled') => void) | undefined
-const context = () => ({ theme, locale, route })
+const context = () => ({ theme, locale, route, permissionKeys: app.permissionKeys })
 
 async function requestGreeting(
     request: AppUiApiRequest,
