@@ -4,6 +4,7 @@ export interface TabItem {
     readonly id: string
     readonly label: string
     readonly invalid?: boolean | undefined
+    readonly disabled?: boolean | undefined
 }
 
 export interface TabsProps {

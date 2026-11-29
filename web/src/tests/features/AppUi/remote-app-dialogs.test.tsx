@@ -1,0 +1,303 @@
+import { afterEach, expect, mock, test } from 'bun:test'
+import type { ReactElement } from 'react'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
+import type { RemoteUiStore } from '@/lib/AppUi/remote-tree.ts'
+import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
+
+if (!GlobalRegistrator.isRegistered)
+    GlobalRegistrator.register({
+        url: 'https://platform.test/',
+        settings: { device: { prefersReducedMotion: 'reduce' } },
+    })
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+const app: AppUiSummary = {
+    appId: 'monitoring.app',
+    installationId: 'monitoring-installation',
+    generation: 3,
+    uiBridgeVersion: '1.3.0',
+    name: 'Monitoring',
+    routes: ['host'],
+    dialogs: [],
+    slots: ['proxyHostTab'],
+    events: [],
+    permissionKeys: [],
+    hostColumns: [],
+    hostActions: [{ id: 'monitor', title: 'Monitoring', route: 'host' }],
+    pages: [],
+}
+const onEvent = mock(() => {})
+let frameStore: RemoteUiStore | undefined
+
+await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
+    useAppUi: () => ({ sessionId: 'session', theme: 'light', apps: [app] }),
+}))
+// The frame draws the prepared tree, as it does once a remote app has connected.
+await mock.module('@/features/AppUi/AppUiFrame.tsx', () => ({
+    default: ({ fill }: { fill?: boolean }) =>
+        frameStore ? <RemoteAppView store={frameStore} onEvent={onEvent} fill={fill} /> : null,
+}))
+
+const { act } = await import('react')
+const { createRoot } = await import('react-dom/client')
+const { createRemoteUiStore } = await import('@/lib/AppUi/remote-tree.ts')
+const { default: RemoteAppView } = await import('@/features/AppUi/Components/RemoteAppView/index.tsx')
+const { default: AppHostActionDialog } = await import(
+    '@/features/AppUi/Components/AppHostActionDialog.tsx'
+)
+
+type Node = Record<string, unknown>
+const element = (id: string, name: string, extra: Node = {}): Node => ({
+    id,
+    type: 1,
+    element: name,
+    children: [],
+    ...extra,
+})
+const text = (id: string, data: string): Node => ({ id, type: 3, data })
+const savedValues = { interval: 60, domain: 'app.example.com', enabled: true, note: '' }
+
+// The monitoring dialog: tabs in the navigation, a settings form and its actions in the footer.
+const dialog = element('1', 'ui-dialog', {
+    properties: { heading: 'Monitoring checks', size: 'xl', height: 'tall' },
+    eventListeners: { close: true },
+    children: [
+        element('2', 'ui-tabs', {
+            properties: { label: 'Sections', value: 'overview' },
+            attributes: { slot: 'navigation' },
+            eventListeners: { change: true },
+            children: [
+                element('3', 'ui-tab-panel', {
+                    properties: { value: 'overview', label: 'Overview' },
+                    children: [element('4', 'ui-text', { children: [text('5', 'All checks pass')] })],
+                }),
+                element('6', 'ui-tab-panel', {
+                    properties: { value: 'settings', label: 'Settings' },
+                    children: [
+                        element('7', 'ui-form', {
+                            properties: { id: 'policy', values: savedValues, version: 'v1' },
+                            eventListeners: { submit: true, change: true },
+                            children: [
+                                element('8', 'ui-toggle', {
+                                    properties: { name: 'enabled', label: 'Enabled' },
+                                    eventListeners: { change: true },
+                                }),
+                                element('9', 'ui-select', {
+                                    properties: {
+                                        name: 'domain',
+                                        label: 'Domain',
+                                        options: [
+                                            { value: 'app.example.com', label: 'app.example.com' },
+                                            { value: 'www.example.com', label: 'www.example.com' },
+                                        ],
+                                    },
+                                }),
+                                element('10', 'ui-number-field', {
+                                    properties: {
+                                        name: 'interval',
+                                        label: 'Interval',
+                                        required: true,
+                                        min: 30,
+                                        max: 3600,
+                                        step: 30,
+                                        unit: 's',
+                                    },
+                                    eventListeners: { change: true },
+                                }),
+                                element('11', 'ui-text-field', {
+                                    properties: {
+                                        name: 'note',
+                                        label: 'Note',
+                                        help: 'Shown to operators',
+                                        maxLength: 20,
+                                    },
+                                }),
+                            ],
+                        }),
+                    ],
+                }),
+            ],
+        }),
+        element('12', 'ui-form-actions', {
+            properties: {
+                form: 'policy',
+                saveLabel: 'Save',
+                discardLabel: 'Discard',
+                dirtyLabel: 'Unsaved changes',
+                closeLabel: 'Close',
+            },
+            attributes: { slot: 'footer' },
+            eventListeners: { close: true },
+        }),
+    ],
+})
+
+let cleanup: (() => Promise<void>) | undefined
+afterEach(async () => {
+    await cleanup?.()
+    cleanup = undefined
+    frameStore = undefined
+    onEvent.mockClear()
+    document.body.innerHTML = ''
+})
+
+async function render(node: ReactElement) {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => root.render(withTestLanguage(node)))
+    cleanup = async () => act(async () => root.unmount())
+}
+
+async function apply(store: RemoteUiStore, records: unknown[]) {
+    let accepted = false
+    await act(async () => {
+        accepted = store.apply(records)
+    })
+    return accepted
+}
+
+function button(name: string) {
+    return [...document.querySelectorAll('button')].find(
+        (candidate) =>
+            candidate.textContent?.trim() === name || candidate.getAttribute('aria-label') === name,
+    )
+}
+
+function input(name: string) {
+    const found = document.querySelector(`input[name="${name}"]`)
+    if (!(found instanceof HTMLInputElement)) throw new Error(`No input named ${name}.`)
+    return found
+}
+
+async function type(target: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+        setter?.call(target, value)
+        target.dispatchEvent(new Event('input', { bubbles: true }))
+        target.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+}
+
+async function click(target: HTMLElement | undefined) {
+    if (!target) throw new Error('Nothing to click.')
+    await act(async () => target.click())
+}
+
+test('draws an app dialog with platform tabs, a held draft and the footer guard', async () => {
+    const store = createRemoteUiStore()
+    await render(<RemoteAppView store={store} onEvent={onEvent} />)
+    expect(await apply(store, [[0, '~', dialog, 0]])).toBe(true)
+
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Monitoring checks')
+    const tabs = [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
+    expect(tabs).toEqual(['Overview', 'Settings'])
+    const panels = [...document.querySelectorAll('[role="tabpanel"]')]
+    expect(panels.map((panel) => panel.hasAttribute('hidden'))).toEqual([false, true])
+    expect(button('Save')?.disabled).toBe(true)
+    expect(button('Discard')).toBeUndefined()
+    expect(button('Close')?.disabled).toBe(false)
+
+    await click(button('Settings'))
+    expect(onEvent).toHaveBeenLastCalledWith('2', 'change', { value: 'settings' })
+    expect(panels.map((panel) => panel.hasAttribute('hidden'))).toEqual([true, false])
+
+    await type(input('interval'), '120')
+    expect(onEvent).toHaveBeenCalledWith('10', 'change', { value: 120 })
+    expect(onEvent).toHaveBeenCalledWith('7', 'change', {
+        values: { ...savedValues, interval: 120 },
+        dirty: true,
+        valid: true,
+    })
+    expect(document.body.textContent).toContain('Unsaved changes')
+    expect(button('Discard')?.disabled).toBe(false)
+    expect(button('Close')?.disabled).toBe(true)
+    expect(button('Close dialog')?.disabled).toBe(true)
+    expect(button('Save')?.disabled).toBe(false)
+
+    // Off the 30-second step: the platform keeps the draft but will not save it.
+    await type(input('interval'), '45')
+    expect(button('Save')?.disabled).toBe(true)
+    await type(input('interval'), '90')
+    await click(button('Save'))
+    expect(onEvent).toHaveBeenLastCalledWith('7', 'submit', {
+        values: { ...savedValues, interval: 90 },
+        version: 'v1',
+    })
+    expect(button('Save')?.disabled).toBe(true)
+
+    // The app saves and sends the new version, which leaves a clean form.
+    expect(
+        await apply(store, [
+            [3, '7', 'values', { ...savedValues, interval: 90 }],
+            [3, '7', 'version', 'v2'],
+        ]),
+    ).toBe(true)
+    expect(document.body.textContent).not.toContain('Unsaved changes')
+    expect(input('interval').value).toBe('90')
+    expect(button('Close')?.disabled).toBe(false)
+
+    await click(button('Close'))
+    expect(onEvent).toHaveBeenCalledWith('12', 'close', {})
+    expect(onEvent).toHaveBeenLastCalledWith('1', 'close', {})
+})
+
+test('discards a draft and binds toggles and text fields to it', async () => {
+    const store = createRemoteUiStore()
+    await render(<RemoteAppView store={store} onEvent={onEvent} />)
+    await apply(store, [[0, '~', dialog, 0]])
+    await click(button('Settings'))
+
+    await click(document.querySelector<HTMLElement>('input[name="enabled"]') ?? undefined)
+    expect(onEvent).toHaveBeenCalledWith('8', 'change', { value: false })
+    await type(input('note'), 'Checked hourly')
+    expect(button('Save')?.disabled).toBe(false)
+    expect(document.querySelector('button[aria-label="Shown to operators"]')).not.toBeNull()
+
+    await click(button('Discard'))
+    expect(input('note').value).toBe('')
+    expect(input('enabled').checked).toBe(true)
+    expect(button('Discard')).toBeUndefined()
+})
+
+test('fills the host action dialog with the app dialog instead of opening a second one', async () => {
+    const store = createRemoteUiStore()
+    frameStore = store
+    const onOpenChange = mock(() => {})
+    await render(
+        <AppHostActionDialog
+            open
+            installationId={app.installationId}
+            actionId="monitor"
+            hostId="2f9c4b1e-6a3d-4e8f-9b7c-0d1e2f3a4b5c"
+            hostDomains={['app.example.com']}
+            onOpenChange={onOpenChange}
+        />,
+    )
+    // Until the app draws a dialog, the platform dialog shows the action and its own close button.
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Monitoring')
+    expect(button('Save')).toBeUndefined()
+
+    await apply(store, [[0, '~', dialog, 0]])
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Monitoring checks')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('app.example.com')
+    expect(document.querySelector('[role="dialog"] footer')?.textContent).toContain('Save')
+    expect(document.querySelectorAll('[role="tablist"]')).toHaveLength(1)
+
+    await click(button('Settings'))
+    await type(input('interval'), '120')
+    expect(button('Close dialog')?.disabled).toBe(true)
+    await click(button('Discard'))
+    expect(button('Close dialog')?.disabled).toBe(false)
+
+    await click(button('Close'))
+    expect(onEvent).toHaveBeenCalledWith('1', 'close', {})
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+
+    // The app may also close the platform dialog itself.
+    onOpenChange.mockClear()
+    await apply(store, [[3, '1', 'open', false]])
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+})

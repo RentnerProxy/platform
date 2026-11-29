@@ -411,7 +411,10 @@
                 "empty": "Na razie nic tu nie ma",
                 "error": "Coś poszło nie tak"
             },
-            "unsupported": "Tej części aplikacji nie można wyświetlić w tej wersji platformy."
+            "unsupported": "Tej części aplikacji nie można wyświetlić w tej wersji platformy.",
+            "form": {
+                "conflict": "Zapisane wartości zmieniły się w międzyczasie. Odrzuć zmiany, aby kontynuować z aktualnymi wartościami."
+            }
         }
     },
     "quickSearch": {

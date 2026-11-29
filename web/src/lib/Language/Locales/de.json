@@ -407,7 +407,10 @@
                 "empty": "Noch nichts vorhanden",
                 "error": "Etwas ist schiefgelaufen"
             },
-            "unsupported": "Dieser Teil der App kann in dieser Plattform-Version nicht angezeigt werden."
+            "unsupported": "Dieser Teil der App kann in dieser Plattform-Version nicht angezeigt werden.",
+            "form": {
+                "conflict": "Die gespeicherten Werte haben sich inzwischen geändert. Verwirf deine Änderungen, um mit den aktuellen Werten weiterzumachen."
+            }
         }
     },
     "quickSearch": {

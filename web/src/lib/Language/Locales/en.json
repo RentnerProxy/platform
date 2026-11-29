@@ -407,7 +407,10 @@
                 "empty": "Nothing here yet",
                 "error": "Something went wrong"
             },
-            "unsupported": "This part of the app cannot be shown on this platform version."
+            "unsupported": "This part of the app cannot be shown on this platform version.",
+            "form": {
+                "conflict": "The saved values changed in the meantime. Discard your changes to continue with the current values."
+            }
         }
     },
     "quickSearch": {

@@ -25,6 +25,14 @@ import {
     RemoteStack,
 } from './RemoteLayoutElements.tsx'
 import RemoteUnsupportedElement from './RemoteUnsupportedElement.tsx'
+import { RemoteDialog, RemoteTabPanel, RemoteTabs } from './RemoteDialogElements.tsx'
+import {
+    RemoteNumberField,
+    RemoteSelect,
+    RemoteTextField,
+    RemoteToggle,
+} from './RemoteFieldElements.tsx'
+import { RemoteForm, RemoteFormActions } from './RemoteFormElements.tsx'
 
 /** The platform component that draws each UI kit element. */
 const elements: Record<UiKitElement, ComponentType<RemoteElementProps>> = {
@@ -43,15 +51,15 @@ const elements: Record<UiKitElement, ComponentType<RemoteElementProps>> = {
     'ui-state': RemoteState,
     'ui-button': RemoteButton,
     'ui-action-menu': RemoteActionMenu,
-    'ui-dialog': RemoteUnsupportedElement,
-    'ui-tabs': RemoteUnsupportedElement,
-    'ui-tab-panel': RemoteUnsupportedElement,
-    'ui-form': RemoteUnsupportedElement,
-    'ui-form-actions': RemoteUnsupportedElement,
-    'ui-text-field': RemoteUnsupportedElement,
-    'ui-number-field': RemoteUnsupportedElement,
-    'ui-toggle': RemoteUnsupportedElement,
-    'ui-select': RemoteUnsupportedElement,
+    'ui-dialog': RemoteDialog,
+    'ui-tabs': RemoteTabs,
+    'ui-tab-panel': RemoteTabPanel,
+    'ui-form': RemoteForm,
+    'ui-form-actions': RemoteFormActions,
+    'ui-text-field': RemoteTextField,
+    'ui-number-field': RemoteNumberField,
+    'ui-toggle': RemoteToggle,
+    'ui-select': RemoteSelect,
     'ui-data-table': RemoteUnsupportedElement,
     'ui-time-series-chart': RemoteUnsupportedElement,
     'ui-status-strip': RemoteUnsupportedElement,
