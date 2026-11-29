@@ -41,15 +41,21 @@ async function summarize(
             appId,
             installationId,
             generation,
+            // Read from the same generation row as the keys, so the frame bound to this
+            // generation decides the context members with its own bridge version.
+            uiBridgeVersion: principal.uiBridgeVersion,
             name,
             slots,
             routes,
             dialogs,
             events,
             ...(resolveNativePresentation(app) && { native: true as const }),
-            permissionKeys: app.permissionKeys.filter((key) =>
-                principal.appPermissions.includes(qualifyAppRuntimePermission(appId, key)),
-            ),
+            // The UI bridge context requires unique keys in ascending ASCII order.
+            permissionKeys: [...new Set(app.permissionKeys)]
+                .filter((key) =>
+                    principal.appPermissions.includes(qualifyAppRuntimePermission(appId, key)),
+                )
+                .toSorted(),
         }
     } catch (error) {
         if (error instanceof AppRuntimeAuthorityError) return null

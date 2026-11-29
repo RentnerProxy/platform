@@ -83,7 +83,7 @@ pub(crate) use transport::{Source, unreachable_source};
 /// same values (`web/src/config/app-requirements.config.ts`), so an older platform can check
 /// installed apps against a newer release before its image changes.
 pub(crate) const RUNTIME_PROFILE: &str = "rentnerproxy-linux-v1";
-pub(crate) const PROTOCOL_VERSION: &str = "1.1.0";
+pub(crate) const PROTOCOL_VERSION: &str = "1.2.0";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

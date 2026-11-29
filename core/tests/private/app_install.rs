@@ -513,8 +513,8 @@ fn target_check_reads_installed_manifests_from_the_accepted_catalog() {
 }
 
 #[test]
-fn install_advertises_protocol_1_1_0_to_apps_that_require_it() {
-    assert_eq!(super::PROTOCOL_VERSION, "1.1.0");
+fn install_advertises_protocol_1_2_0_to_apps_that_require_it() {
+    assert_eq!(super::PROTOCOL_VERSION, "1.2.0");
     // The web release config and this constant mirror the protocol of the contracts crate.
     assert_eq!(
         super::PROTOCOL_VERSION,
@@ -525,11 +525,12 @@ fn install_advertises_protocol_1_1_0_to_apps_that_require_it() {
     for (platform_api, app_protocol, compatible) in [
         (">=1.0.0 <2.0.0", ">=1.0.0 <2.0.0", true),
         (">=1.1.0 <2.0.0", ">=1.1.0 <2.0.0", true),
-        (">=1.2.0 <2.0.0", ">=1.0.0 <2.0.0", false),
-        (">=1.0.0 <2.0.0", ">=1.2.0 <2.0.0", false),
+        (">=1.2.0 <2.0.0", ">=1.2.0 <2.0.0", true),
+        (">=1.3.0 <2.0.0", ">=1.0.0 <2.0.0", false),
+        (">=1.0.0 <2.0.0", ">=1.3.0 <2.0.0", false),
         // A capped range ends below the advertised version, yet the app negotiates 1.0.0.
         (">=1.0.0 <1.1.0", ">=1.0.0 <1.1.0", true),
-        (">=1.0.0 <1.1.0", ">=1.2.0 <2.0.0", false),
+        (">=1.0.0 <1.1.0", ">=1.3.0 <2.0.0", false),
     ] {
         let mut manifest = manifest();
         manifest["requires"]["platformApi"] = json!(platform_api);
@@ -554,8 +555,9 @@ fn apps_negotiate_the_lower_bound_of_each_manifest_range() {
     for (range, negotiated) in [
         (">=1.0.0 <2.0.0", Some("1.0.0")),
         (">=1.1.0 <2.0.0", Some("1.1.0")),
+        (">=1.2.0 <2.0.0", Some("1.2.0")),
         (">=1.0.0 <1.1.0", Some("1.0.0")),
-        (">=1.2.0 <2.0.0", None),
+        (">=1.3.0 <2.0.0", None),
     ] {
         let mut manifest = manifest();
         manifest["requires"]["platformApi"] = json!(range);
@@ -567,6 +569,33 @@ fn apps_negotiate_the_lower_bound_of_each_manifest_range() {
                 assert_eq!(versions.app_protocol, version);
                 assert_eq!(versions.platform_api, version);
                 assert_eq!(versions.ui_bridge, None);
+            }
+            None => assert!(result.is_err(), "{range}"),
+        }
+    }
+}
+
+#[test]
+fn ui_apps_negotiate_the_lower_bound_of_their_bridge_range() {
+    // Only a 1.2.0 bridge receives the user's permission keys in the UI context, so apps that
+    // require an older bridge must keep negotiating exactly that version.
+    for (range, negotiated) in [
+        (">=1.0.0 <2.0.0", Some("1.0.0")),
+        (">=1.1.0 <2.0.0", Some("1.1.0")),
+        (">=1.2.0 <2.0.0", Some("1.2.0")),
+        (">=1.0.0 <1.2.0", Some("1.0.0")),
+        (">=1.3.0 <2.0.0", None),
+    ] {
+        let mut manifest = manifest();
+        manifest["ui"] = json!({"entrypoint":"ui/index.html", "slots":["navigation"]});
+        manifest["requires"]["uiBridge"] = json!(range);
+        let result = super::negotiate_manifest_versions(&manifest);
+        match negotiated {
+            Some(version) => {
+                let versions = result.unwrap();
+                assert_eq!(versions.ui_bridge.as_deref(), Some(version), "{range}");
+                assert_eq!(versions.app_protocol, "1.0.0");
+                assert_eq!(versions.platform_api, "1.0.0");
             }
             None => assert!(result.is_err(), "{range}"),
         }

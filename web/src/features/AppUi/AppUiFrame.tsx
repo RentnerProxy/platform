@@ -161,7 +161,14 @@ function OpenedAppFrame({
     const theme = ui?.theme ?? 'light'
     const iframe = useRef<HTMLIFrameElement>(null)
     const bridge = useRef<ReturnType<typeof bindAppUiFrame> | null>(null)
-    const currentContext = useEffectEvent(() => ({ theme, locale, route }))
+    const currentContext = useEffectEvent(() => ({
+        theme,
+        locale,
+        route,
+        permissionKeys: app.permissionKeys,
+    }))
+    // Keys match the manifest pattern, so the joined list changes exactly when the keys do.
+    const permissionScope = app.permissionKeys.join(' ')
     const navigate = useEffectEvent(onNavigate)
     const dialog = useEffectEvent(
         (request: AppUiDialogRequest, settle: (outcome: 'confirmed' | 'cancelled') => void) => {
@@ -211,9 +218,11 @@ function OpenedAppFrame({
         }
     }, [])
 
+    // The inventory poll updates the user's keys while the frame stays open.
     useEffect(() => {
-        bridge.current?.sendContext({ theme, locale, route })
-    }, [locale, route, theme])
+        const permissionKeys = permissionScope === '' ? [] : permissionScope.split(' ')
+        bridge.current?.sendContext({ theme, locale, route, permissionKeys })
+    }, [locale, permissionScope, route, theme])
 
     return (
         <iframe

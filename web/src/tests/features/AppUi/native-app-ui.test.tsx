@@ -35,6 +35,7 @@ const app: AppUiSummary = {
     appId: 'example.app',
     installationId: 'example-installation',
     generation: 7,
+    uiBridgeVersion: '1.0.0',
     name: 'Example',
     native: true,
     routes: ['overview', 'details'],
