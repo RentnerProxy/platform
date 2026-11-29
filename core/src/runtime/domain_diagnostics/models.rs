@@ -29,7 +29,8 @@ impl Request {
             || self.installation_id.as_ref().is_some_and(|id| {
                 !self.upstream_only
                     || self.host_type != HostType::Proxy
-                    || !crate::proxy::is_canonical_uuid(id)
+                    // The app manager names catalog installations `app-<digest>`, not with UUIDs.
+                    || !crate::app_install::is_record_id(id)
             })
             || !crate::proxy::is_canonical_uuid(&self.host_id)
             || self.domain.len() > 253

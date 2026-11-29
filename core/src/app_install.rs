@@ -85,6 +85,20 @@ pub(crate) use transport::{Source, unreachable_source};
 pub(crate) const RUNTIME_PROFILE: &str = "rentnerproxy-linux-v1";
 pub(crate) const PROTOCOL_VERSION: &str = "1.2.0";
 
+/// An app record ID as the web authority accepts it, such as an installation or secret ID: 1 to
+/// 64 lowercase ASCII letters, digits, `-` or `_`, starting with a letter or digit. The manager
+/// names a catalog installation `app-` and 32 hex digits.
+pub(crate) fn is_record_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() <= 64
+        && bytes
+            .first()
+            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'-' | b'_')
+        })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Config {

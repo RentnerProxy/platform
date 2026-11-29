@@ -4,6 +4,7 @@ import {
     DOMAIN_DIAGNOSTICS_CONTROLLER_TIMEOUT_MS,
     DOMAIN_DIAGNOSTICS_RESPONSE_LIMIT,
 } from '@/config/domain-diagnostics.config.ts'
+import { appRecordId } from '@/lib/AppUi/identifiers.ts'
 import {
     domainDiagnosticsControllerInputSchema,
     domainDiagnosticsResultSchema,
@@ -22,10 +23,8 @@ import type { DomainDiagnosticsProbeOptions } from './Types/domain-diagnostics.t
 const probeOptionsSchema = z
     .strictObject({
         upstreamOnly: z.boolean().optional(),
-        installationId: z
-            .uuid()
-            .refine((value) => value === value.toLowerCase())
-            .optional(),
+        // The app manager names catalog installations `app-<digest>`, not with UUIDs.
+        installationId: appRecordId.optional(),
         timeoutMs: z.number().int().min(1000).max(10_000).optional(),
     })
     .refine((options) => options.installationId === undefined || options.upstreamOnly === true)

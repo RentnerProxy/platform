@@ -54,29 +54,36 @@ test('only strict allowlisted controller errors cross the boundary', async () =>
         ).rejects.toMatchObject({ code: 'runtime_unavailable' })
 })
 
-test('app probe installation id is lowercase, requires upstreamOnly and is forwarded verbatim', async () => {
-    const installationId = '0198d98a-0000-7000-8000-0000000005a1'
+test('app probe installation id is an app record id, requires upstreamOnly and is forwarded verbatim', async () => {
+    // The app manager names a catalog installation after its app: `app-` and 32 hex digits.
+    const installationId = 'app-67166ded01d550cddf01dc91b56fdfc4'
+    const uuid = '0198d98a-0000-7000-8000-0000000005a1'
     const bodies: unknown[] = []
     const inspect = createDomainDiagnosticsController(async (_path, options) => {
         bodies.push(JSON.parse(options.body!))
         return domainDiagnosticsFixture()
     })
     await inspect(input, undefined, { upstreamOnly: true, installationId, timeoutMs: 3000 })
+    await inspect(input, undefined, { upstreamOnly: true, installationId: uuid })
     await inspect(input)
     expect(bodies).toEqual([
         { ...input, upstreamOnly: true, installationId, timeoutMs: 3000 },
+        { ...input, upstreamOnly: true, installationId: uuid },
         input,
     ])
     for (const options of [
         { installationId },
         { upstreamOnly: false, installationId },
         { upstreamOnly: true, installationId: installationId.toUpperCase() },
-        { upstreamOnly: true, installationId: 'not-a-uuid' },
+        { upstreamOnly: true, installationId: '' },
+        { upstreamOnly: true, installationId: '-app' },
+        { upstreamOnly: true, installationId: 'app 1' },
+        { upstreamOnly: true, installationId: 'a'.repeat(65) },
     ])
         await expect(inspect(input, undefined, options)).rejects.toMatchObject({
             code: 'invalid_input',
         })
-    expect(bodies).toHaveLength(2)
+    expect(bodies).toHaveLength(3)
 })
 
 test('transport requires bearer auth even on loopback and composes caller abort/deadlines with listener cleanup', async () => {
