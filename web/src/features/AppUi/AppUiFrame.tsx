@@ -1,14 +1,27 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { toast } from '@rentnerkev/toasts'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
-import { appUiDefaultRoute, type AppUiDialogRequest } from '@/lib/AppUi/bridge.ts'
+import {
+    appUiDefaultRoute,
+    type AppUiDialogRequest,
+    type AppUiRendering,
+    type AppUiToast,
+} from '@/lib/AppUi/bridge.ts'
 import type { AppUiSlot, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
-import { bindAppUiFrame, type AppUiRevocation } from '@/lib/AppUi/session.ts'
+import { createRemoteUiStore, type RemoteUiEvent } from '@/lib/AppUi/remote-tree.ts'
+import {
+    bindAppUiFrame,
+    supportsRemoteRendering,
+    type AppUiRemoteEventDetail,
+    type AppUiRevocation,
+} from '@/lib/AppUi/session.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { ModalActionButton } from '@/shared/Modal/Components/ModalActions.tsx'
 import { useAppUi } from './AppUiProvider.tsx'
 import { callAppUi } from '@/lib/AppUi/client.ts'
 import { openAppUiHandler } from './middleware.ts'
+import RemoteAppView from './Components/RemoteAppView/index.tsx'
 
 type FrameProps = {
     app: AppUiSummary
@@ -21,6 +34,11 @@ type FrameProps = {
 }
 
 type AppFrameSource = { nonce: string; url: string; frameToken: string }
+
+/** A toast an app asked for, always titled with the app's name so it never looks like the platform's. */
+function showAppToast(appName: string, { tone, heading, text }: AppUiToast) {
+    toast[tone](text, { title: heading ? `${appName} · ${heading}` : appName })
+}
 
 export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill }: FrameProps) {
     const sessionId = useAppUi()?.sessionId
@@ -164,10 +182,15 @@ function OpenedAppFrame({
     onDisconnect: (reason: Exclude<AppUiRevocation, 'unmounted'>) => void
 }) {
     const ui = useAppUi()
-    const { locale } = useTranslationStore()
+    const { t, locale } = useTranslationStore()
     const theme = ui?.theme ?? 'light'
     const iframe = useRef<HTMLIFrameElement>(null)
     const bridge = useRef<ReturnType<typeof bindAppUiFrame> | null>(null)
+    // An app that may draw remotely shows nothing until its handshake says how it renders.
+    const [rendering, setRendering] = useState<AppUiRendering | 'pending'>(() =>
+        supportsRemoteRendering(app) ? 'pending' : 'frame',
+    )
+    const [remoteTree] = useState(createRemoteUiStore)
     const currentContext = useEffectEvent(() => ({
         theme,
         locale,
@@ -192,9 +215,20 @@ function OpenedAppFrame({
         if (reason !== 'unmounted') onDisconnect(reason)
     })
 
+    const onRemoteEvent = useCallback(
+        (node: string, event: RemoteUiEvent, detail: AppUiRemoteEventDetail) =>
+            bridge.current?.sendRemoteEvent(node, event, detail),
+        [],
+    )
+
     const bind = useEffectEvent((element: HTMLIFrameElement) =>
         bindAppUiFrame(element, source.nonce, app, {
-            onConnected: () => currentContext(),
+            onConnected: (mode) => {
+                setRendering(mode)
+                return currentContext()
+            },
+            onRemoteMutate: (records) => remoteTree.apply(records),
+            onToast: (message) => showAppToast(app.name, message),
             onNavigate: (target) => navigate(target),
             onDialog: (request, settle) => dialog(request, settle),
             onRevoked: (reason) => revoke(reason),
@@ -231,14 +265,29 @@ function OpenedAppFrame({
         bridge.current?.sendContext({ theme, locale, route, permissionKeys })
     }, [locale, permissionScope, route, theme])
 
+    // A remotely drawn app keeps running in its hidden frame, which never takes focus.
     return (
-        <iframe
-            ref={iframe}
-            src={source.url}
-            title={app.name}
-            sandbox="allow-scripts"
-            referrerPolicy="no-referrer"
-            className={`block w-full rounded-xl border border-border bg-surface ${slot === 'dashboardWidget' ? 'min-h-64' : 'min-h-96'} ${fill ? 'h-full' : ''}`}
-        />
+        <>
+            <iframe
+                ref={iframe}
+                src={source.url}
+                title={app.name}
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                aria-hidden={rendering === 'frame' ? undefined : true}
+                tabIndex={rendering === 'frame' ? undefined : -1}
+                className={
+                    rendering === 'frame'
+                        ? `block w-full rounded-xl border border-border bg-surface ${slot === 'dashboardWidget' ? 'min-h-64' : 'min-h-96'} ${fill ? 'h-full' : ''}`
+                        : 'hidden'
+                }
+            />
+            {rendering === 'pending' ? (
+                <output className="block p-3 text-sm text-muted">{t('appUi.loading')}</output>
+            ) : null}
+            {rendering === 'remote' ? (
+                <RemoteAppView store={remoteTree} onEvent={onRemoteEvent} fill={fill} />
+            ) : null}
+        </>
     )
 }

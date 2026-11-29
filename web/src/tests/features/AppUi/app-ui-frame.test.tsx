@@ -1,7 +1,8 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { UserThemeMode } from '@/config/Types/theme-config.types.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
+import type { bindAppUiFrame } from '@/lib/AppUi/session.ts'
 import type { AppLanguage } from '@/shared/Language/Types/language.types.ts'
 import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
 
@@ -35,17 +36,26 @@ const openFrame = mock(async () => ({
 }))
 const context = mock(() => {})
 const close = mock(() => {})
-const bindFrame = mock(() => ({ sendContext: context, close }))
+const sendRemoteEvent = mock(() => {})
+const bindFrame = mock((..._binding: Parameters<typeof bindAppUiFrame>) => ({
+    sendContext: context,
+    sendRemoteEvent,
+    close,
+}))
 
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     useAppUi: () => ({ sessionId, theme }),
 }))
 await mock.module('@/features/AppUi/middleware.ts', () => ({ openAppUiHandler: openFrame }))
-await mock.module('@/lib/AppUi/session.ts', () => ({ bindAppUiFrame: bindFrame }))
+await mock.module('@/lib/AppUi/session.ts', () => ({
+    bindAppUiFrame: bindFrame,
+    supportsRemoteRendering: (summary: AppUiSummary) => summary.uiBridgeVersion === '1.3.0',
+}))
 
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { default: AppUiFrame } = await import('@/features/AppUi/AppUiFrame.tsx')
+const { toast } = await import('@rentnerkev/toasts')
 
 test('updates app context in place and retires the frame on generation or session changes', async () => {
     const container = document.createElement('div')
@@ -143,5 +153,92 @@ test('updates app context in place and retires the frame on generation or sessio
         expect(close).toHaveBeenCalledTimes(3)
     } finally {
         await act(async () => root.unmount())
+    }
+})
+
+test('keeps a remotely rendered app in its hidden frame and draws its tree', async () => {
+    sessionId = 'test-session'
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    const frame = () => container.querySelector('iframe')
+    const success = spyOn(toast, 'success').mockImplementation(() => 'toast')
+    const render = async (uiBridgeVersion: string) => {
+        await act(async () => {
+            root.render(withTestLanguage(<AppUiFrame app={{ ...app, uiBridgeVersion }} />))
+        })
+        const callbacks = bindFrame.mock.calls.at(-1)?.[3]
+        if (!callbacks) throw new Error('The frame was not bound.')
+        return callbacks
+    }
+
+    try {
+        const callbacks = await render('1.3.0')
+        // Until the handshake says how the app renders, its frame stays hidden.
+        expect(frame()?.className).toBe('hidden')
+        expect(frame()?.getAttribute('aria-hidden')).toBe('true')
+        expect(frame()?.getAttribute('tabindex')).toBe('-1')
+        expect(container.textContent).toContain('Loading app…')
+
+        await act(async () => {
+            callbacks.onConnected('remote')
+        })
+        expect(frame()?.className).toBe('hidden')
+        let accepted = false
+        await act(async () => {
+            accepted = callbacks.onRemoteMutate([
+                [
+                    0,
+                    '~',
+                    {
+                        id: '1',
+                        type: 1,
+                        element: 'ui-button',
+                        properties: { label: 'Check now' },
+                        eventListeners: { press: true },
+                        children: [],
+                    },
+                    0,
+                ],
+            ])
+        })
+        expect(accepted).toBe(true)
+        const button = container.querySelector('button')
+        expect(button?.textContent).toBe('Check now')
+        await act(async () => button?.click())
+        expect(sendRemoteEvent).toHaveBeenCalledWith('1', 'press', {})
+        expect(callbacks.onRemoteMutate([[2, '1', 'Not text']])).toBe(false)
+
+        callbacks.onToast({
+            type: 'toast',
+            installId: app.installationId,
+            installationGeneration: app.generation,
+            generation: 1,
+            tone: 'success',
+            heading: 'Saved',
+            text: 'The policy was saved.',
+        })
+        expect(success).toHaveBeenCalledWith('The policy was saved.', {
+            title: 'Test app · Saved',
+        })
+
+        // A new generation mounts a new frame; this one keeps drawing itself.
+        await act(async () => root.unmount())
+        const next = createRoot(container)
+        await act(async () => {
+            next.render(
+                withTestLanguage(
+                    <AppUiFrame app={{ ...app, uiBridgeVersion: '1.3.0', generation: 9 }} />,
+                ),
+            )
+        })
+        const frameCallbacks = bindFrame.mock.calls.at(-1)?.[3]
+        await act(async () => {
+            frameCallbacks?.onConnected('frame')
+        })
+        expect(frame()?.className).toContain('block')
+        expect(frame()?.hasAttribute('aria-hidden')).toBe(false)
+        await act(async () => next.unmount())
+    } finally {
+        success.mockRestore()
     }
 })

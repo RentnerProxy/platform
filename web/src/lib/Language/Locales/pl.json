@@ -404,6 +404,14 @@
             "noData": "Brak danych",
             "open": "Otwórz akcję aplikacji dla {{name}}",
             "close": "Zamknij"
+        },
+        "remote": {
+            "states": {
+                "loading": "Ładowanie…",
+                "empty": "Na razie nic tu nie ma",
+                "error": "Coś poszło nie tak"
+            },
+            "unsupported": "Tej części aplikacji nie można wyświetlić w tej wersji platformy."
         }
     },
     "quickSearch": {

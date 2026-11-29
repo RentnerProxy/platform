@@ -1,7 +1,7 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import { isAppUiPayload } from '@/lib/AppUi/bridge.ts'
+import { isAppUiPayload, type AppUiRendering } from '@/lib/AppUi/bridge.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { bindAppUiFrame, type AppUiRevocation } from '@/lib/AppUi/session.ts'
 
@@ -85,6 +85,8 @@ describe('app UI document binding', () => {
                 onNavigate: navigate,
                 onDialog: dialog,
                 onApiRequest,
+                onRemoteMutate: () => false,
+                onToast: () => {},
                 onRevoked,
             })
             let session: MessagePort | undefined
@@ -225,6 +227,8 @@ describe('app UI document binding', () => {
                     onNavigate: () => {},
                     onDialog: () => {},
                     onApiRequest: async () => ({ ok: true as const, payload: {} }),
+                    onRemoteMutate: () => false,
+                    onToast: () => {},
                     onRevoked: () => {},
                 },
             )
@@ -277,5 +281,152 @@ describe('app UI document binding', () => {
         expect(isAppUiPayload({ value: new Map() })).toBe(false)
         expect(isAppUiPayload({ value: '\ud800' })).toBe(false)
         expect(isAppUiPayload({ value: '€'.repeat(350_000) })).toBe(false)
+    })
+})
+
+describe('app UI remote rendering', () => {
+    const binding = { installId: app.installationId, installationGeneration: 7, generation: 1 }
+    const batch = [[0, '~', { id: '1', type: 1, element: 'ui-stack', children: [] }, 0]]
+
+    async function connect(
+        uiBridgeVersion: string,
+        rendering: string | undefined,
+        callbacks: Partial<Parameters<typeof bindAppUiFrame>[3]> = {},
+    ) {
+        const frame = Object.assign(new EventTarget(), { contentWindow: window })
+        const active = new MessageChannel()
+        const onConnected = mock((_rendering: AppUiRendering) => ({
+            theme: 'light' as const,
+            locale: 'en',
+            route: 'overview',
+            permissionKeys: [],
+        }))
+        const bridge = bindAppUiFrame(
+            frame as unknown as HTMLIFrameElement,
+            'frame-nonce',
+            { ...app, uiBridgeVersion },
+            {
+                onConnected,
+                onNavigate: () => {},
+                onDialog: () => {},
+                onApiRequest: async () => ({ ok: true as const, payload: {} }),
+                onRemoteMutate: () => true,
+                onToast: () => {},
+                onRevoked: () => {},
+                ...callbacks,
+            },
+        )
+        dispatchReady(active.port2, window, 'null', 'frame-nonce')
+        frame.dispatchEvent(new Event('load'))
+        const session = (await nextMessage(active.port1)).ports[0]!
+        session.postMessage({ type: 'connected', ...binding, ...(rendering && { rendering }) }, [])
+        await nextMessage(session)
+        return {
+            bridge,
+            session,
+            onConnected,
+            [Symbol.dispose]() {
+                bridge.close()
+                for (const port of [active.port1, active.port2, session]) port.close()
+            },
+        }
+    }
+
+    test.each([
+        { uiBridgeVersion: '1.3.0', rendering: 'remote', expected: 'remote' },
+        { uiBridgeVersion: '1.10.0', rendering: 'remote', expected: 'remote' },
+        { uiBridgeVersion: '1.3.0', rendering: 'frame', expected: 'frame' },
+        { uiBridgeVersion: '1.3.0', rendering: undefined, expected: 'frame' },
+        // An older bridge never draws remotely, whatever its document claims.
+        { uiBridgeVersion: '1.2.0', rendering: 'remote', expected: 'frame' },
+    ])(
+        'renders UI bridge $uiBridgeVersion with $rendering as $expected',
+        async ({ uiBridgeVersion, rendering, expected }) => {
+            using connection = await connect(uiBridgeVersion, rendering)
+            expect(connection.onConnected).toHaveBeenCalledWith(expected)
+        },
+    )
+
+    test('hands remote batches to the tree under their own budget and retires on a rejected one', async () => {
+        const applied = Promise.withResolvers<void>()
+        const revoked = Promise.withResolvers<AppUiRevocation>()
+        let calls = 0
+        const onRemoteMutate = mock((records: readonly unknown[]) => {
+            calls += 1
+            expect(records).toEqual(batch)
+            if (calls === 80) applied.resolve()
+            return calls <= 80
+        })
+        using connection = await connect('1.3.0', 'remote', {
+            onRemoteMutate,
+            onRevoked: revoked.resolve,
+        })
+        // More batches than the 64 messages other kinds may send in a window.
+        for (let index = 0; index < 80; index += 1)
+            connection.session.postMessage({ type: 'remote:mutate', ...binding, records: batch }, [])
+        await applied.promise
+
+        connection.session.postMessage({ type: 'remote:mutate', ...binding, records: [] }, [])
+        connection.session.postMessage({ type: 'remote:mutate', ...binding, records: batch }, [])
+        expect(await revoked.promise).toBe('disconnected')
+        // The empty batch failed the message schema before it reached the tree.
+        expect(onRemoteMutate).toHaveBeenCalledTimes(81)
+    })
+
+    test('ignores batches of a frame-rendered app and limits toasts', async () => {
+        const onRemoteMutate = mock(() => true)
+        const onToast = mock(() => {})
+        const navigated = Promise.withResolvers<void>()
+        using connection = await connect('1.3.0', 'frame', {
+            onRemoteMutate,
+            onToast,
+            onNavigate: () => navigated.resolve(),
+        })
+        connection.session.postMessage({ type: 'remote:mutate', ...binding, records: batch }, [])
+        for (let index = 0; index < 5; index += 1)
+            connection.session.postMessage(
+                { type: 'toast', ...binding, tone: 'success', text: `Saved ${index}` },
+                [],
+            )
+        connection.session.postMessage(
+            { type: 'toast', ...binding, tone: 'info', text: 'Line\nbreak' },
+            [],
+        )
+        // Messages arrive in order, so the navigation proves the ones before it were handled.
+        connection.session.postMessage({ type: 'navigate', ...binding, route: 'details' }, [])
+        await navigated.promise
+        expect(onRemoteMutate).not.toHaveBeenCalled()
+        expect(onToast).toHaveBeenCalledTimes(3)
+        expect(onToast).toHaveBeenCalledWith({
+            type: 'toast',
+            ...binding,
+            tone: 'success',
+            text: 'Saved 0',
+        })
+    })
+
+    test('ignores toasts of older bridges', async () => {
+        const onToast = mock(() => {})
+        const navigated = Promise.withResolvers<void>()
+        using connection = await connect('1.2.0', undefined, {
+            onToast,
+            onNavigate: () => navigated.resolve(),
+        })
+        connection.session.postMessage({ type: 'toast', ...binding, tone: 'error', text: 'x' }, [])
+        connection.session.postMessage({ type: 'navigate', ...binding, route: 'details' }, [])
+        await navigated.promise
+        expect(onToast).not.toHaveBeenCalled()
+    })
+
+    test('sends remote events to a remotely rendered app', async () => {
+        using connection = await connect('1.3.0', 'remote')
+        connection.bridge.sendRemoteEvent('3', 'select', { id: 'restart' })
+        expect((await nextMessage(connection.session)).data).toEqual({
+            type: 'remote:event',
+            ...binding,
+            node: '3',
+            event: 'select',
+            detail: { id: 'restart' },
+        })
     })
 })

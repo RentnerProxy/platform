@@ -400,6 +400,14 @@
             "noData": "No data",
             "open": "Open the app action for {{name}}",
             "close": "Close"
+        },
+        "remote": {
+            "states": {
+                "loading": "Loading…",
+                "empty": "Nothing here yet",
+                "error": "Something went wrong"
+            },
+            "unsupported": "This part of the app cannot be shown on this platform version."
         }
     },
     "quickSearch": {

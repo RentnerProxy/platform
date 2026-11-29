@@ -2,6 +2,7 @@
 exact = true
 minimumReleaseAge = 86400
 minimumReleaseAgeExcludes = [
+    "@rentnerproxy/app-contracts",
     "@rentnerkev/calendar",
     "@rentnerkev/inputs",
     "@rentnerkev/menu",
