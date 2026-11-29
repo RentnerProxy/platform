@@ -409,7 +409,13 @@
                 "empty": "Ainda não há nada aqui",
                 "error": "Algo correu mal"
             },
-            "unsupported": "Esta parte da app não pode ser apresentada nesta versão da plataforma.",
+            "table": {
+                "title": "Entradas",
+                "search": "Pesquisar",
+                "searchPlaceholder": "Pesquisar entradas…",
+                "filteredEmptyTitle": "Nenhuma entrada correspondente",
+                "filteredEmptyDescription": "Altera ou repõe os filtros para ver mais entradas."
+            },
             "form": {
                 "conflict": "Os valores guardados mudaram entretanto. Descarta as tuas alterações para continuar com os valores atuais."
             }

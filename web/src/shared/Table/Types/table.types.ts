@@ -162,12 +162,14 @@ export interface RemoteTablePaginationProps extends Omit<
 
 export interface DataTableProps<TData extends RowData> {
     readonly table: ClientTable<TData>
-    readonly eyebrow: string
+    readonly eyebrow?: string | undefined
     readonly title: string
     readonly description?: string | undefined
     readonly searchInput: string
     readonly searchLabel: string
     readonly searchPlaceholder: string
+    /** Hides the search field for tables whose rows need no search. */
+    readonly enableSearch?: boolean
     readonly showColumnFilters: boolean
     readonly enableColumnFilters?: boolean
     readonly onSearchChange: (value: string) => void

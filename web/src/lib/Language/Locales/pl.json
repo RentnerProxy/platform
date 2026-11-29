@@ -411,7 +411,13 @@
                 "empty": "Na razie nic tu nie ma",
                 "error": "Coś poszło nie tak"
             },
-            "unsupported": "Tej części aplikacji nie można wyświetlić w tej wersji platformy.",
+            "table": {
+                "title": "Wpisy",
+                "search": "Szukaj",
+                "searchPlaceholder": "Szukaj wpisów…",
+                "filteredEmptyTitle": "Brak pasujących wpisów",
+                "filteredEmptyDescription": "Zmień lub zresetuj filtry, aby zobaczyć więcej wpisów."
+            },
             "form": {
                 "conflict": "Zapisane wartości zmieniły się w międzyczasie. Odrzuć zmiany, aby kontynuować z aktualnymi wartościami."
             }
