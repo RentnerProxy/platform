@@ -96,6 +96,7 @@
     --color-danger-text: var(--theme-danger-text);
     --color-info-bg: var(--theme-info-bg);
     --color-info-text: var(--theme-info-text);
+    --color-warning-bg: var(--theme-warning-bg);
     --color-warning-text: var(--theme-warning-text);
     --shadow-surface: 0 18px 45px var(--theme-shadow);
     --shadow-panel: 0 20px 50px var(--theme-shadow);
@@ -143,6 +144,7 @@
     --theme-danger-text: #8d1818;
     --theme-info-bg: #f1f7fa;
     --theme-info-text: #225575;
+    --theme-warning-bg: #fff8eb;
     --theme-warning-text: #9a5d12;
     --theme-shadow: rgb(2 10 11 / 5%);
     color-scheme: light;
@@ -175,6 +177,7 @@
     --theme-danger-text: #ffb0b0;
     --theme-info-bg: #101923;
     --theme-info-text: #acd9ed;
+    --theme-warning-bg: #2e2210;
     --theme-warning-text: #ffbd66;
     --theme-shadow: rgb(0 0 0 / 38%);
     color-scheme: dark;

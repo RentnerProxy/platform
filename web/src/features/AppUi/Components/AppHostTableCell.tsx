@@ -24,7 +24,7 @@ const tones: Record<AppUiHostCellTone, { className: string; Icon: typeof CheckCi
         Icon: XCircle,
     },
     warning: {
-        className: 'border-warning-text/20 bg-warning-text/10 text-warning-text',
+        className: 'border-warning-text/20 bg-warning-bg text-warning-text',
         Icon: TriangleExclamationPoint,
     },
     neutral: { className: 'border-border bg-surface-raised text-muted', Icon: CircleHelp },

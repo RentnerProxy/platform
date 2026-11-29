@@ -340,20 +340,6 @@ export default function useHostMonitoringDialogLogic(props: HostMonitoringDialog
             if (!mutation.isPending && (!dirty || open || forbidden)) props.onOpenChange(open)
         },
         handleTab: setTab,
-        handleTabKey: (event) => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-            event.preventDefault()
-            const next =
-                event.key === 'Home'
-                    ? 'overview'
-                    : event.key === 'End'
-                      ? 'settings'
-                      : tab === 'overview'
-                        ? 'settings'
-                        : 'overview'
-            setTab(next)
-            document.getElementById(`${id}-tab-${next}`)?.focus()
-        },
         handleStatus: (value) => {
             if (
                 value === 'all' ||
