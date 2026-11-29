@@ -6,11 +6,7 @@ const realServices = await import('@/server/AppRuntime/services.server.ts')
 const realTransport = await import('@/server/AppRuntime/ui/transport.server.ts')
 const { qualifyAppRuntimePermission } = realAuthority
 
-function nativeApp(
-    appId: string,
-    installationId: string,
-    permissionKeys: string[],
-): NativeAppUi {
+function nativeApp(appId: string, installationId: string, permissionKeys: string[]): NativeAppUi {
     return {
         appId,
         installationId,
@@ -88,7 +84,12 @@ describe('listAuthorizedAppUis', () => {
                 // Unique and in ASCII order, without the unheld key or the app ID qualifier.
                 permissionKeys: ['a-b', 'a0', 'ab', 'read', 'write'],
             },
-            { installationId: 'legacy', generation: 3, uiBridgeVersion: '1.0.0', permissionKeys: [] },
+            {
+                installationId: 'legacy',
+                generation: 3,
+                uiBridgeVersion: '1.0.0',
+                permissionKeys: [],
+            },
         ])
     })
 })
