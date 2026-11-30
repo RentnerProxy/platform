@@ -303,3 +303,54 @@ test('fills the host action dialog with the app dialog instead of opening a seco
     await apply(store, [[3, '1', 'open', false]])
     expect(onOpenChange).toHaveBeenCalledWith(false)
 })
+
+test('an app update keeps the unsaved draft and asks the user to check it', async () => {
+    const { AppDraftHandoffContext } = await import('@/features/AppUi/appDraftHandoffContext.ts')
+    let kept: Map<string, Record<string, unknown>> | undefined
+    const handoff = {
+        take: () => {
+            const drafts = kept
+            kept = undefined
+            return drafts as never
+        },
+        keep: (drafts: ReadonlyMap<string, Readonly<Record<string, unknown>>>) => {
+            kept = drafts.size > 0 ? new Map(drafts) : undefined
+        },
+    }
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    cleanup = async () => act(async () => root.unmount())
+    const show = async (generation: number, store: RemoteUiStore) =>
+        act(async () =>
+            root.render(
+                withTestLanguage(
+                    <AppDraftHandoffContext value={handoff}>
+                        <RemoteAppView key={generation} store={store} onEvent={onEvent} />
+                    </AppDraftHandoffContext>,
+                ),
+            ),
+        )
+
+    const before = createRemoteUiStore()
+    await show(1, before)
+    await apply(before, [[0, '~', dialog, 0]])
+    await click(button('Settings'))
+    await type(input('interval'), '120')
+    expect(document.body.textContent).not.toContain('The app was updated')
+
+    // The new generation draws the same form; the user's interval comes back, still unsaved.
+    const after = createRemoteUiStore()
+    await show(2, after)
+    expect(kept).toBeUndefined()
+    await apply(after, [[0, '~', dialog, 0]])
+    await click(button('Settings'))
+    expect(input('interval').value).toBe('120')
+    expect(document.body.textContent).toContain('The app was updated')
+    expect(document.body.textContent).toContain('Your unsaved changes were kept')
+    expect(document.body.textContent).toContain('Unsaved changes')
+    expect(button('Save')?.disabled).toBe(false)
+
+    await click(button('Dismiss notice'))
+    expect(document.body.textContent).not.toContain('The app was updated')
+})

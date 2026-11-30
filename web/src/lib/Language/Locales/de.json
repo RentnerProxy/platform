@@ -416,6 +416,12 @@
             },
             "form": {
                 "conflict": "Die gespeicherten Werte haben sich inzwischen geändert. Verwirf deine Änderungen, um mit den aktuellen Werten weiterzumachen."
+            },
+            "carriedDrafts": {
+                "title": "Die App wurde aktualisiert",
+                "restored": "Deine ungespeicherten Änderungen wurden übernommen. Prüfe sie und speichere.",
+                "dropped": "Diese Felder gibt es nicht mehr, sie wurden weggelassen: {{fields}}",
+                "dismiss": "Hinweis schließen"
             }
         },
         "devPreview": {

@@ -420,6 +420,12 @@
             },
             "form": {
                 "conflict": "Zapisane wartości zmieniły się w międzyczasie. Odrzuć zmiany, aby kontynuować z aktualnymi wartościami."
+            },
+            "carriedDrafts": {
+                "title": "Aplikacja została zaktualizowana",
+                "restored": "Twoje niezapisane zmiany zostały zachowane. Sprawdź je i zapisz.",
+                "dropped": "Tych pól już nie ma i zostały pominięte: {{fields}}",
+                "dismiss": "Zamknij komunikat"
             }
         },
         "devPreview": {

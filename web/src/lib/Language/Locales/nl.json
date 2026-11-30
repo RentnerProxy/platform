@@ -397,6 +397,12 @@
             },
             "form": {
                 "conflict": "De opgeslagen waarden zijn intussen gewijzigd. Verwerp je wijzigingen om verder te gaan met de huidige waarden."
+            },
+            "carriedDrafts": {
+                "title": "De app is bijgewerkt",
+                "restored": "Je niet-opgeslagen wijzigingen zijn bewaard. Controleer ze en sla op.",
+                "dropped": "Deze velden bestaan niet meer en zijn weggelaten: {{fields}}",
+                "dismiss": "Melding sluiten"
             }
         },
         "devPreview": {

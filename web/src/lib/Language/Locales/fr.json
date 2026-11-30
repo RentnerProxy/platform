@@ -418,6 +418,12 @@
             },
             "form": {
                 "conflict": "Les valeurs enregistrées ont changé entre-temps. Abandonne tes modifications pour continuer avec les valeurs actuelles."
+            },
+            "carriedDrafts": {
+                "title": "L’application a été mise à jour",
+                "restored": "Tes modifications non enregistrées ont été conservées. Vérifie-les puis enregistre.",
+                "dropped": "Ces champs n’existent plus et ont été ignorés : {{fields}}",
+                "dismiss": "Fermer l’avis"
             }
         },
         "devPreview": {
