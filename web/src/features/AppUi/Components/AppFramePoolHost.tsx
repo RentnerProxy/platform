@@ -1,15 +1,32 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { AppUiDialogRequest } from '@/lib/AppUi/bridge.ts'
-import { callAppUi } from '@/lib/AppUi/client.ts'
+import type { AppUiApiRequest, AppUiDialogRequest } from '@/lib/AppUi/bridge.ts'
+import type { AppUiProblem, AppUiResult } from '@/lib/AppUi/contract.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import { bindAppUiFrame } from '@/lib/AppUi/session.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
-import type { AppFramePool, PooledFrame } from '../appFramePool.ts'
+import type { AppFramePool, AppFrameRequest, PooledFrame } from '../appFramePool.ts'
 import { showAppToast } from '../appUiToast.ts'
-import { openAppUiHandler } from '../middleware.ts'
 
-type DialogHandlers = {
+/** The document grant for a frame: its source and the token its operations carry. */
+type AppFrameOpening =
+    | { readonly ok: true; readonly src: string; readonly frameToken: string }
+    | { readonly ok: false; readonly problem: Pick<AppUiProblem, 'code' | 'status'> }
+
+/** How the pool opens documents and runs operations; the platform, fixtures and tests differ. */
+export type AppFrameTransport = {
+    readonly openSource: (request: AppFrameRequest, signal: AbortSignal) => Promise<AppFrameOpening>
+    readonly callApi: (
+        call: Pick<AppUiApiRequest, 'requestId' | 'operationId' | 'idempotencyKey' | 'payload'> & {
+            readonly installationId: string
+            readonly generation: number
+            readonly frameToken: string
+        },
+        signal: AbortSignal,
+    ) => Promise<AppUiResult>
+}
+
+type DialogHandlers = AppFrameTransport & {
     readonly theme: 'light' | 'dark'
     readonly openDialog: (dialog: {
         appName: string
@@ -48,12 +65,15 @@ function PooledFrameDocument({
     openDialog,
     cancelDialog,
     refresh,
+    openSource,
+    callApi,
 }: DialogHandlers & { readonly frame: PooledFrame; readonly pool: AppFramePool }) {
     const { locale } = useTranslationStore()
-    const { app, sessionId, slot, hostId } = frame.request
+    const { app, slot, hostId } = frame.request
     const iframe = useRef<HTMLIFrameElement>(null)
     const [source, setSource] = useState<FrameSource>()
     const refreshInventory = useEffectEvent(refresh)
+    const open = useEffectEvent(openSource)
 
     useEffect(() => {
         const controller = new AbortController()
@@ -61,10 +81,7 @@ function PooledFrameDocument({
         const fragment = new URLSearchParams({ nonce: frame.nonce })
         if (slot) fragment.set('slot', slot)
         if (slot === 'proxyHostTab' && hostId) fragment.set('hostId', hostId)
-        void openAppUiHandler({
-            data: { installationId: app.installationId, generation: app.generation, sessionId },
-            signal,
-        })
+        void open(frame.request, signal)
             .then((result) => {
                 if (controller.signal.aborted) return
                 if (!result.ok) {
@@ -89,7 +106,7 @@ function PooledFrameDocument({
                     pool.update(frame, { phase: 'ended', reason: 'disconnected' })
             })
         return () => controller.abort()
-    }, [app.generation, app.installationId, frame, hostId, pool, sessionId, slot])
+    }, [frame, hostId, pool, slot])
 
     const bind = useEffectEvent((element: HTMLIFrameElement, { frameToken }: FrameSource) =>
         bindAppUiFrame(element, frame.nonce, app, {
@@ -116,8 +133,8 @@ function PooledFrameDocument({
                 openDialog({ appName: app.name, dialogId: request.dialogId, mount: frame.nonce, settle })
             },
             onApiRequest: ({ requestId, operationId, idempotencyKey, payload }, signal) =>
-                callAppUi({
-                    data: {
+                callApi(
+                    {
                         installationId: app.installationId,
                         generation: app.generation,
                         frameToken,
@@ -127,7 +144,7 @@ function PooledFrameDocument({
                         payload,
                     },
                     signal,
-                }),
+                ),
             onRevoked: (reason) => {
                 cancelDialog(frame.nonce)
                 if (reason === 'unmounted') return

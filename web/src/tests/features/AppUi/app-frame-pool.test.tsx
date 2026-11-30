@@ -42,8 +42,6 @@ const bindFrame = mock((..._binding: Parameters<typeof bindAppUiFrame>) => {
     sessions.push(session)
     return { sendContext: session.context, sendRemoteEvent: mock(() => {}), close: session.close }
 })
-await mock.module('@/features/AppUi/middleware.ts', () => ({ openAppUiHandler: openFrame }))
-await mock.module('@/lib/AppUi/client.ts', () => ({ callAppUi: call }))
 await mock.module('@/lib/AppUi/session.ts', () => ({
     bindAppUiFrame: bindFrame,
     supportsRemoteRendering: () => true,
@@ -140,6 +138,8 @@ describe('pooled app frames in the page', () => {
                         <>
                             <AppFramePoolHost
                                 pool={pool}
+                                openSource={openFrame}
+                                callApi={call}
                                 theme="dark"
                                 openDialog={openDialog}
                                 cancelDialog={() => {}}
@@ -235,6 +235,8 @@ describe('pooled app frames in the page', () => {
                     <>
                         <AppFramePoolHost
                             pool={pool}
+                            openSource={openFrame}
+                            callApi={call}
                             theme="light"
                             openDialog={() => {}}
                             cancelDialog={() => {}}

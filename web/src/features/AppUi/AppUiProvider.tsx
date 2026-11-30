@@ -18,8 +18,19 @@ import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { Modal } from '@/shared/Modal/index.tsx'
 import { ModalActionButton, ModalCancelButton } from '@/shared/Modal/Components/ModalActions.tsx'
 import { createAppFramePool, type AppFramePool } from './appFramePool.ts'
-import AppFramePoolHost from './Components/AppFramePoolHost.tsx'
-import { listAppUisHandler } from './middleware.ts'
+import AppFramePoolHost, { type AppFrameTransport } from './Components/AppFramePoolHost.tsx'
+import { callAppUi } from '@/lib/AppUi/client.ts'
+import { listAppUisHandler, openAppUiHandler } from './middleware.ts'
+
+/** The platform's frame grants and operation gateway for pooled app frames. */
+const platformTransport: AppFrameTransport = {
+    openSource: ({ app, sessionId }, signal) =>
+        openAppUiHandler({
+            data: { installationId: app.installationId, generation: app.generation, sessionId },
+            signal,
+        }),
+    callApi: (data, signal) => callAppUi({ data, signal }),
+}
 
 type DialogOutcome = 'confirmed' | 'cancelled'
 
@@ -135,6 +146,7 @@ export default function AppUiProvider({
             {enabled ? (
                 <AppFramePoolHost
                     pool={framePool}
+                    {...platformTransport}
                     theme={theme}
                     openDialog={context.openDialog}
                     cancelDialog={context.cancelDialog}

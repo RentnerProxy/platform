@@ -10,9 +10,9 @@ import type { AppUiRemoteEventDetail } from '@/lib/AppUi/session.ts'
  */
 
 /** How long a frame opened ahead of a click waits for its view. */
-export const PREWARMED_FRAME_TTL_MS = 20_000
+const PREWARMED_FRAME_TTL_MS = 20_000
 /** Frames opened ahead of a click at the same time; the oldest one closes for a new one. */
-export const MAX_PREWARMED_FRAMES = 3
+const MAX_PREWARMED_FRAMES = 3
 
 /** What an app frame is opened for. Frames for the same request show the same document. */
 export interface AppFrameRequest {

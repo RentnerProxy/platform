@@ -50,7 +50,8 @@ export default function PooledAppFrameView({
 
     // The view takes the frame opened for its request, or opens one, and closes it when it goes.
     // A view is keyed by its request, so another session, generation or host is another view.
-    useEffect(() => {
+    // Taking it before the first paint shows a frame opened ahead without a skeleton in between.
+    useLayoutEffect(() => {
         const adopted = pool.adopt(opened.current, view)
         setFrame(adopted)
         return () => pool.release(adopted)
