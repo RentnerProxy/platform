@@ -15,8 +15,12 @@ const frames: AppFrameViewProps[] = []
 const openDialog = mock((_dialog: { mount: string; dialogId: string; appName: string }) => {})
 const cancelDialog = mock((_mount: string) => {})
 
+let statusFails = false
 await mock.module('@/features/AppUiDevPreview/middleware.ts', () => ({
-    readAppUiDevPreviewStatusHandler: async () => status,
+    readAppUiDevPreviewStatusHandler: async () => {
+        if (statusFails) throw new Error('The dev server is restarting')
+        return status
+    },
 }))
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     useAppUi: () => ({ theme: 'dark', openDialog, cancelDialog }),
@@ -93,6 +97,7 @@ async function setInputValue(input: HTMLInputElement, value: string) {
 
 beforeEach(() => {
     status = { directory: '/work/app/ui', api: null }
+    statusFails = false
     frames.length = 0
     changes.length = 0
     openDialog.mockClear()
@@ -261,6 +266,32 @@ describe('app UI dev preview page', () => {
             name: 'Monitoring',
             permissionKeys: ['monitor-read', 'monitor-write'],
         })
+    })
+
+    test('follows settings from browser history: a new frame and the draft, not for the route', async () => {
+        await render()
+        await render({ ...search, route: 'details' })
+        expect(frame().source.nonce).toBe('dev-1')
+        await render({ ...search, name: 'From history' })
+        expect(frame().source.nonce).toBe('dev-2')
+        expect(frame().app.name).toBe('From history')
+        expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe(
+            'From history',
+        )
+    })
+
+    test('offers to read the status again when it could not be read', async () => {
+        statusFails = true
+        await render()
+        expect(document.body.textContent).toContain('The preview status could not be read.')
+        expect(frames).toEqual([])
+        statusFails = false
+        await click(button('Try again'))
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+        expect(document.body.textContent).not.toContain('could not be read')
+        expect(frame().source.nonce).toBe('dev-1')
     })
 
     test('draws a host row dialog in the platform dialog surface', async () => {

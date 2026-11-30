@@ -33,16 +33,30 @@ export default function useAppUiDevPreviewLogic({
     onSearchChange,
 }: AppUiDevPreviewPageProps): AppUiDevPreviewLogicResult {
     const ui = useAppUi()
-    const status = useQuery({
+    const statusQuery = useQuery({
         queryKey: ['app-ui-dev-preview'],
         queryFn: () => readAppUiDevPreviewStatusHandler(),
         staleTime: Number.POSITIVE_INFINITY,
-    }).data
+        retry: false,
+    })
+    const status = statusQuery.data
     const [draft, setDraft] = useState(search)
     const [mount, setMount] = useState(1)
     const [ended, setEnded] = useState<string>()
     const [dialogOpen, setDialogOpen] = useState(false)
     const dialog = search.surface === 'dialog'
+    // The frame binds the app's bridge, routes, dialogs and keys when it opens, so a change of the
+    // committed settings, by Apply or by browser history, opens a new frame and resets the draft.
+    // The route alone changes in place.
+    const { route: _route, ...settings } = search
+    const committed = JSON.stringify(settings)
+    const [seen, setSeen] = useState(committed)
+    if (seen !== committed) {
+        setSeen(committed)
+        setDraft(search)
+        setEnded(undefined)
+        setMount((current) => current + 1)
+    }
 
     const app = useMemo<AppUiSummary>(
         () => ({
@@ -77,6 +91,7 @@ export default function useAppUiDevPreviewLogic({
     return {
         state: {
             status,
+            statusError: status === undefined && statusQuery.isError,
             draft,
             app,
             mount,
@@ -130,7 +145,12 @@ export default function useAppUiDevPreviewLogic({
                 const next = appUiDevPreviewSearch.parse({ ...draft, route: search.route })
                 setDraft(next)
                 onSearchChange(next)
-                restart()
+                // Unchanged settings open no new frame by themselves, so Apply reloads it.
+                const { route: _next, ...nextSettings } = next
+                if (JSON.stringify(nextSettings) === committed) restart()
+            },
+            handleRetryStatus: () => {
+                void statusQuery.refetch()
             },
             handleReload: restart,
             handleDialogOpenChange: (open) => {

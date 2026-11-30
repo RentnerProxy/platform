@@ -444,6 +444,7 @@
             "openDialog": "Ouvrir le dialogue",
             "missingDirectory": "Définissez APP_UI_DEV_DIR sur le dossier absolu de l'UI compilée de votre app et redémarrez le serveur de développement.",
             "missingApi": "Définissez APP_UI_DEV_API sur l'hôte de développement loopback de votre app pour que l'aperçu puisse répondre aux opérations.",
+            "statusError": "L'état de l'aperçu n'a pas pu être lu.",
             "ended": "Le cadre de l'app s'est terminé ({{reason}})."
         }
     },

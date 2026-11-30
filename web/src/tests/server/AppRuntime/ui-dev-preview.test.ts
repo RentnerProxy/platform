@@ -3,9 +3,13 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+// The owner may use the preview; another signed-in user may not.
+const sessions: Record<string, { id: string; user: { roles: string[] } }> = {
+    'signed-in': { id: 'owner-session', user: { roles: ['owner'] } },
+    viewer: { id: 'viewer-session', user: { roles: ['viewer'] } },
+}
 await mock.module('@/server/Auth/Access/sessions.service.ts', () => ({
-    getSessionByTokenService: async (token: string) =>
-        token === 'signed-in' ? { id: 'fixture-session' } : null,
+    getSessionByTokenService: async (token: string) => sessions[token] ?? null,
 }))
 const { getPublicOrigin } = await import('@/server/env.server.ts')
 const { appUiDevApi, appUiDevDirectory, serveAppUiDevPreview } =
@@ -151,6 +155,7 @@ describe('app UI dev preview files', () => {
     test('hides the preview when it is off, unsigned, queried or outside the folder', async () => {
         const cases: [string, RequestInit, number][] = [
             ['index.html', { headers: { ...iframe, cookie: 'rentnerproxy_session=expired' } }, 404],
+            ['index.html', { headers: { ...iframe, cookie: 'rentnerproxy_session=viewer' } }, 404],
             ['index.html', { headers: { ...iframe, cookie: '' } }, 404],
             ['index.html?debug=1', { headers: iframe }, 404],
             ['index.html', { headers: { ...session, 'sec-fetch-dest': 'document' } }, 403],
@@ -236,6 +241,8 @@ describe('app UI dev preview operations', () => {
             await call({ ...operation('echo'), extra: true }),
             await call(operation('Echo')),
             await call(operation('echo', { text: 'x'.repeat(1_048_576) })),
+            // Fewer than 1 MiB characters, but more than 1 MiB of UTF-8.
+            await call(operation('echo', { text: 'é'.repeat(600_000) })),
         ]
         for (const response of invalid) {
             // oxlint-disable-next-line no-await-in-loop -- Each case reads its own response.
@@ -244,6 +251,9 @@ describe('app UI dev preview operations', () => {
             )
         }
         expect((await call(operation('echo'), { cookie: '' })).status).toBe(404)
+        expect((await call(operation('echo'), { cookie: 'rentnerproxy_session=viewer' })).status).toBe(
+            404,
+        )
         expect(received).toEqual([])
     })
 })

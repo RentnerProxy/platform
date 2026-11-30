@@ -444,6 +444,7 @@
             "openDialog": "Abrir diálogo",
             "missingDirectory": "Defina APP_UI_DEV_DIR com a pasta absoluta da UI compilada da sua app e reinicie o servidor de desenvolvimento.",
             "missingApi": "Defina APP_UI_DEV_API com o host de desenvolvimento loopback da sua app para que a pré-visualização possa responder às operações.",
+            "statusError": "Não foi possível ler o estado da pré-visualização.",
             "ended": "O quadro da app terminou ({{reason}})."
         }
     },

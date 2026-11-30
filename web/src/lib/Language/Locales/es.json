@@ -444,6 +444,7 @@
             "openDialog": "Abrir diálogo",
             "missingDirectory": "Define APP_UI_DEV_DIR con la carpeta absoluta de la UI compilada de tu app y reinicia el servidor de desarrollo.",
             "missingApi": "Define APP_UI_DEV_API con el host de desarrollo loopback de tu app para que la vista previa pueda responder a las operaciones.",
+            "statusError": "No se pudo leer el estado de la vista previa.",
             "ended": "El marco de la app terminó ({{reason}})."
         }
     },

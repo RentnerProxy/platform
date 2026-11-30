@@ -442,6 +442,7 @@
             "openDialog": "Dialog öffnen",
             "missingDirectory": "Setze APP_UI_DEV_DIR auf den absoluten Ordner der gebauten App-Oberfläche und starte den Dev-Server neu.",
             "missingApi": "Setze APP_UI_DEV_API auf den Loopback-Dev-Host deiner App, damit die Vorschau Operationen beantworten kann.",
+            "statusError": "Der Status der Vorschau konnte nicht gelesen werden.",
             "ended": "Der App-Rahmen wurde beendet ({{reason}})."
         }
     },

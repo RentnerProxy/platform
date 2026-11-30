@@ -9,6 +9,7 @@ import { appUiAssetPolicy, appUiAssetType } from '@/lib/AppUi/asset-policy.ts'
 import { isAppUiPayload } from '@/lib/AppUi/bridge.ts'
 import type { AppUiPayload, AppUiResult } from '@/lib/AppUi/contract.ts'
 import { APP_UI_DEV_PREFIX, APP_UI_DEV_TOKEN } from '@/lib/AppUi/paths.ts'
+import { hasOwnerRole } from '@/server/Auth/Access/rbac.service.ts'
 import { getSessionByTokenService } from '@/server/Auth/Access/sessions.service.ts'
 import { getPublicOrigin } from '@/server/env.server.ts'
 import { uiProblems } from './transport.server.ts'
@@ -82,9 +83,36 @@ function answer(result: AppUiResult) {
     })
 }
 
-async function signedIn(request: Request) {
+/** The preview is the owner's: the page is owner-only, so are its document and operations. */
+async function owner(request: Request) {
     const token = new Bun.CookieMap(request.headers.get('cookie') ?? '').get(SESSION_COOKIE_NAME)
-    return token ? (await getSessionByTokenService(token)) !== null : false
+    const session = token ? await getSessionByTokenService(token) : null
+    return session !== null && hasOwnerRole(session.user.roles)
+}
+
+/** The body as text, or undefined once it grows past `limit` bytes; nothing more is buffered. */
+async function readLimited(request: Request, limit: number) {
+    if (!request.body) return undefined
+    const reader = request.body.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    try {
+        for (;;) {
+            // oxlint-disable-next-line no-await-in-loop -- Each chunk counts before the next one.
+            const { done, value } = await reader.read()
+            if (done) break
+            size += value.byteLength
+            if (size > limit) {
+                // The rest of the body is never read.
+                void reader.cancel().catch(() => undefined)
+                return undefined
+            }
+            chunks.push(value)
+        }
+        return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size))
+    } catch {
+        return undefined
+    }
 }
 
 async function asset(request: Request, path: string, origin: string, directory: string) {
@@ -112,10 +140,10 @@ async function call(request: Request, origin: string): Promise<Response> {
         request.headers.get('sec-fetch-site') !== 'same-origin'
     )
         return answer({ ok: false, problem: uiProblems.forbidden.document() })
-    const body = await request.text().catch(() => '')
+    const body = await readLimited(request, maxCallBytes)
     let decoded: unknown
     try {
-        decoded = body.length <= maxCallBytes ? JSON.parse(body) : undefined
+        decoded = body === undefined ? undefined : JSON.parse(body)
     } catch {
         decoded = undefined
     }
@@ -168,7 +196,7 @@ export async function serveAppUiDevPreview(request: Request, url: URL): Promise<
     const origin = getPublicOrigin()
     const path = url.pathname.slice(APP_UI_DEV_PREFIX.length)
     const gated = path === 'call' || path === 'index.html'
-    if (!directory || !origin || url.search || (gated && !(await signedIn(request))))
+    if (!directory || !origin || url.search || (gated && !(await owner(request))))
         return new Response(null, { status: 404, headers: noStore() })
     if (path === 'call') return call(request, origin)
     return (

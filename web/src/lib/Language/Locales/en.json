@@ -442,6 +442,7 @@
             "openDialog": "Open dialog",
             "missingDirectory": "Set APP_UI_DEV_DIR to the absolute folder of your app's built UI and restart the dev server.",
             "missingApi": "Set APP_UI_DEV_API to your app's loopback dev host so the preview can answer operations.",
+            "statusError": "The preview status could not be read.",
             "ended": "The app frame ended ({{reason}})."
         }
     },

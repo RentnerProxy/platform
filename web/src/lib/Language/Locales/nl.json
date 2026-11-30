@@ -423,6 +423,7 @@
             "openDialog": "Dialoog openen",
             "missingDirectory": "Stel APP_UI_DEV_DIR in op de absolute map van de gebouwde UI van je app en herstart de dev-server.",
             "missingApi": "Stel APP_UI_DEV_API in op de loopback-dev-host van je app, zodat het voorbeeld bewerkingen kan beantwoorden.",
+            "statusError": "De status van het voorbeeld kon niet worden gelezen.",
             "ended": "Het app-kader is beëindigd ({{reason}})."
         }
     },

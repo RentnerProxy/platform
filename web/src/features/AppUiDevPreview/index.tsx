@@ -65,7 +65,18 @@ export default function AppUiDevPreviewPage(props: AppUiDevPreviewPageProps) {
                     onApply={handler.handleApply}
                 />
                 <div className="grid min-w-0 content-start gap-4">
-                    {state.status === undefined ? (
+                    {state.statusError ? (
+                        <div className={`${notice} flex flex-wrap items-center gap-3`}>
+                            <output>{t('appUi.devPreview.statusError')}</output>
+                            <button
+                                type="button"
+                                className={buttonClassName('secondary')}
+                                onClick={handler.handleRetryStatus}
+                            >
+                                {t('common.retry')}
+                            </button>
+                        </div>
+                    ) : state.status === undefined ? (
                         <output className="block text-sm text-muted">{t('appUi.loading')}</output>
                     ) : null}
                     {state.status && !state.status.directory ? (

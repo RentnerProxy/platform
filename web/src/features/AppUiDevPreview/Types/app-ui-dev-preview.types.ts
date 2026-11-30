@@ -23,6 +23,8 @@ export interface AppUiDevPreviewSettingsProps {
 export interface AppUiDevPreviewLogicResult {
     readonly state: {
         readonly status: AppUiDevPreviewStatus | undefined
+        /** The status could not be read; the page offers to read it again. */
+        readonly statusError: boolean
         readonly draft: AppUiDevPreviewSearch
         readonly app: AppUiSummary
         readonly mount: number
@@ -35,6 +37,7 @@ export interface AppUiDevPreviewLogicResult {
     }
     readonly handler: {
         readonly handleApply: () => void
+        readonly handleRetryStatus: () => void
         readonly handleReload: () => void
         readonly handleDialogOpenChange: (open: boolean) => void
     }
