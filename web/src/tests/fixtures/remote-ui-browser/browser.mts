@@ -258,6 +258,95 @@ try {
         await expect(pooled.getByText('Checks 0')).toBeVisible()
         assert.deepEqual(errors, [])
 
+        // The dark theme and German reach the app; the platform draws in German around it.
+        const german = await context.newPage()
+        german.on('pageerror', (error) => errors.push(error.message))
+        await german.goto(origin + '/#dark-de')
+        await expect(german.getByRole('heading', { name: 'Remote fixture' })).toBeVisible()
+        await expect(german.getByText('Locale de-DE · Theme dark')).toBeVisible()
+
+        // An app dialog is the platform's dialog: focus stays inside, Escape closes it, and
+        // focus returns to what opened it.
+        const dialogPage = await context.newPage()
+        dialogPage.on('pageerror', (error) => errors.push(error.message))
+        await dialogPage.goto(origin + '/#dialog')
+        const opener = dialogPage.getByRole('button', { name: 'Open dialog' })
+        await opener.click()
+        const dialog = dialogPage.getByRole('dialog')
+        await expect(dialog.getByRole('heading', { name: 'Fixture dialog' })).toBeVisible()
+        await expect(dialog.getByText('Dialog body')).toBeVisible()
+        for (let press = 0; press < 8; press += 1) {
+            // oxlint-disable-next-line no-await-in-loop -- Each press depends on the previous focus.
+            await dialogPage.keyboard.press('Tab')
+            assert.ok(
+                // oxlint-disable-next-line no-await-in-loop -- The focus is read after each press.
+                await dialogPage.evaluate(() =>
+                    Boolean(document.activeElement?.closest('[role="dialog"]')),
+                ),
+                'focus left the dialog',
+            )
+        }
+        await dialogPage.keyboard.press('Escape')
+        await expect(dialog).toBeHidden()
+        await expect(opener).toBeFocused()
+
+        // Two apps side by side stay apart, and app code reaches neither the platform page, the
+        // other app, cookies nor storage; messages it forges for the other app are ignored.
+        const pair = await context.newPage()
+        pair.on('pageerror', (error) => errors.push(error.message))
+        await pair.goto(origin + '/#pair')
+        const appA = pair.locator('[data-app="a"]')
+        const appB = pair.locator('[data-app="b"]')
+        await expect(appA.getByRole('heading', { name: 'Remote fixture' })).toBeVisible()
+        await expect(appB.getByRole('heading', { name: 'Remote fixture' })).toBeVisible()
+        const frameA = pair.frameLocator('[data-app="a"] iframe').locator('html')
+        const frameB = pair.frameLocator('[data-app="b"] iframe').locator('html')
+        const reach = await frameA.evaluate(() => {
+            // oxlint-disable-next-line unicorn/consistent-function-scoping -- This runs in the frame, without the test's scope.
+            const attempt = (read: () => unknown) => {
+                try {
+                    read()
+                    return 'read'
+                } catch {
+                    return 'blocked'
+                }
+            }
+            return {
+                platformDocument: attempt(() => window.parent.document.body),
+                otherApp: attempt(() => window.parent.frames[1]?.document.body),
+                cookies: attempt(() => document.cookie),
+                storage: attempt(() => window.localStorage.length),
+            }
+        })
+        assert.deepEqual(reach, {
+            platformDocument: 'blocked',
+            otherApp: 'blocked',
+            cookies: 'blocked',
+            storage: 'blocked',
+        })
+        const bindingB = await frameB.evaluate(() => {
+            const session = window.fixtureSession
+            if (!session) throw new Error('Missing fixture session')
+            const { installId, installationGeneration, generation } = session
+            return { installId, installationGeneration, generation }
+        })
+        await frameA.evaluate((binding) => {
+            const forged = { id: '999999', type: 1, element: 'ui-text', children: [] }
+            window.parent.postMessage(
+                { type: 'remote:mutate', ...binding, records: [[0, '~', forged, 0]] },
+                '*',
+            )
+            window.parent.postMessage(
+                { type: 'toast', ...binding, tone: 'error', text: 'Forged' },
+                '*',
+            )
+        }, bindingB)
+        await appB.getByRole('button', { name: 'Check now' }).click()
+        await expect(appB.getByText('Checks 1')).toBeVisible()
+        await expect(appA.getByText('Checks 0')).toBeVisible()
+        await expect(pair.getByText('Forged')).toHaveCount(0)
+        assert.deepEqual(errors, [])
+
         await Bun.write(
             report,
             JSON.stringify(
@@ -274,6 +363,11 @@ try {
                         'pooled-frame-connects-hidden',
                         'pooled-frame-drawn-without-skeleton',
                         'pooled-frame-closes-with-view',
+                        'dark-theme-and-german-context',
+                        'dialog-focus-trap-escape-and-return',
+                        'two-apps-stay-apart',
+                        'hostile-frame-reads-blocked',
+                        'forged-messages-ignored',
                     ],
                 },
                 null,

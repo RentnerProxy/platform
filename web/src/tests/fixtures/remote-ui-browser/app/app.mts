@@ -2,6 +2,7 @@
 import {
     Badge,
     Button,
+    Dialog,
     Form,
     FormActions,
     mountAppUi,
@@ -18,7 +19,28 @@ import { createElement as h, useState } from 'react'
 
 type Saved = { readonly values: { readonly interval: number }; readonly version: string }
 
+/** The app's dialog root: the platform draws it as its own dialog, with title and body. */
+function FixtureDialog() {
+    const context = useAppContext()
+    return h(
+        Dialog,
+        { heading: 'Fixture dialog', description: `Locale ${context?.locale ?? 'none'}` },
+        h(
+            Stack,
+            { gap: 'md' },
+            h(Text, null, 'Dialog body'),
+            h(Button, { label: 'First action', onPress: () => {} }),
+            h(Button, { label: 'Second action', onPress: () => {} }),
+        ),
+    )
+}
+
 function RemoteFixture() {
+    const context = useAppContext()
+    return context?.route === 'dialog' ? h(FixtureDialog) : h(FixturePage)
+}
+
+function FixturePage() {
     const [checks, setChecks] = useState(0)
     const [saved, setSaved] = useState<Saved>({ values: { interval: 60 }, version: 'v1' })
     const [pending, setPending] = useState(false)
@@ -29,7 +51,10 @@ function RemoteFixture() {
         { gap: 'md' },
         h(
             PageHeader,
-            { heading: 'Remote fixture', description: `Locale ${context?.locale ?? 'none'}` },
+            {
+                heading: 'Remote fixture',
+                description: `Locale ${context?.locale ?? 'none'} · Theme ${context?.theme ?? 'none'}`,
+            },
             h(Button, {
                 slot: 'actions',
                 label: 'Check now',

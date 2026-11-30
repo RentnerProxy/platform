@@ -8,9 +8,11 @@ import { createRoot } from 'react-dom/client'
 import { TOAST_PROVIDER_PROPS } from '@/config/toast.config.ts'
 import { createAppFramePool, type AppFramePool } from '@/features/AppUi/appFramePool.ts'
 import AppFramePoolHost from '@/features/AppUi/Components/AppFramePoolHost.tsx'
+import AppDialogSurfaceModal from '@/features/AppUi/Components/AppDialogSurfaceModal.tsx'
 import AppFrameView from '@/features/AppUi/Components/AppFrameView.tsx'
 import PooledAppFrameView from '@/features/AppUi/Components/PooledAppFrameView.tsx'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
+import de from '@/lib/Language/Locales/de.json'
 import en from '@/lib/Language/Locales/en.json'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import { AuthenticatedLanguageProvider } from '@/shared/Language/Hooks/useTranslationStore.ts'
@@ -22,7 +24,7 @@ const app: AppUiSummary = {
     generation: 1,
     uiBridgeVersion: '1.3.0',
     name: 'Remote fixture',
-    routes: ['overview'],
+    routes: ['overview', 'dialog'],
     dialogs: [],
     slots: ['navigation'],
     events: [],
@@ -32,7 +34,7 @@ const app: AppUiSummary = {
     pages: [],
 }
 
-function Host() {
+function Host({ theme = 'light' }: { readonly theme?: 'light' | 'dark' }) {
     const [mount, setMount] = useState(1)
     const [ended, setEnded] = useState<string>()
     const nonce = `fixture-${mount}`
@@ -60,7 +62,7 @@ function Host() {
                     slot="navigation"
                     route="overview"
                     fill={false}
-                    theme="light"
+                    theme={theme}
                     onNavigate={() => {}}
                     onDisconnect={setEnded}
                     onApiRequest={noOperations}
@@ -138,14 +140,97 @@ function PoolHost() {
     )
 }
 
+function frameSource(nonce: string) {
+    return { nonce, url: `${APP_UI_PREFIX}${remoteFixtureToken}/index.html#nonce=${nonce}` }
+}
+
+/** An app whose root is a dialog, drawn as the platform's own dialog with its keyboard rules. */
+function DialogHost() {
+    const [opened, setOpened] = useState(0)
+    const [open, setOpen] = useState(false)
+    return (
+        <main data-mode="dialog">
+            <button
+                type="button"
+                onClick={() => {
+                    setOpened((count) => count + 1)
+                    setOpen(true)
+                }}
+            >
+                Open dialog
+            </button>
+            <AppDialogSurfaceModal
+                open={open}
+                onOpenChange={setOpen}
+                title="Fixture"
+                description="fixture.example.com"
+            >
+                {open ? (
+                    <AppFrameView
+                        key={opened}
+                        app={app}
+                        source={frameSource(`dialog-${opened}`)}
+                        slot="proxyHostTab"
+                        route="dialog"
+                        fill
+                        theme="light"
+                        onNavigate={() => {}}
+                        onDisconnect={() => setOpen(false)}
+                        onApiRequest={noOperations}
+                        onDialog={(_, settle) => settle('cancelled')}
+                    />
+                ) : null}
+            </AppDialogSurfaceModal>
+        </main>
+    )
+}
+
+/** Two apps side by side: each keeps its own frame, bridge and tree. */
+function PairHost() {
+    return (
+        <main data-mode="pair">
+            {(['a', 'b'] as const).map((name) => (
+                <section key={name} data-app={name}>
+                    <AppFrameView
+                        app={{ ...app, installationId: `remote-fixture-${name}` }}
+                        source={frameSource(`pair-${name}`)}
+                        slot="navigation"
+                        route="overview"
+                        fill={false}
+                        theme="light"
+                        onNavigate={() => {}}
+                        onDisconnect={() => {}}
+                        onApiRequest={noOperations}
+                        onDialog={(_, settle) => settle('cancelled')}
+                    />
+                </section>
+            ))}
+        </main>
+    )
+}
+
 const container = document.getElementById('host')
+const mode = window.location.hash
+const german = mode === '#dark-de'
 if (container)
     createRoot(container).render(
         <AuthenticatedLanguageProvider
-            bootstrap={{ language: 'en', resources: { en: { translation: en } } }}
+            bootstrap={
+                german
+                    ? { language: 'de', resources: { de: { translation: de } } }
+                    : { language: 'en', resources: { en: { translation: en } } }
+            }
         >
-            <ToastProvider {...TOAST_PROVIDER_PROPS} locale="en">
-                {window.location.hash === '#pool' ? <PoolHost /> : <Host />}
+            <ToastProvider {...TOAST_PROVIDER_PROPS} locale={german ? 'de' : 'en'}>
+                {mode === '#pool' ? (
+                    <PoolHost />
+                ) : mode === '#dialog' ? (
+                    <DialogHost />
+                ) : mode === '#pair' ? (
+                    <PairHost />
+                ) : (
+                    <Host theme={german ? 'dark' : 'light'} />
+                )}
             </ToastProvider>
         </AuthenticatedLanguageProvider>,
     )

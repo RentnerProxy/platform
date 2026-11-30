@@ -231,3 +231,47 @@ test('draws a loading state as the content skeleton and keeps its words for scre
     expect(container.querySelector('output[aria-busy="true"]')).toBeNull()
     expect(container.querySelector('h2')?.textContent).toBe('No hosts')
 })
+
+test('draws grids, times and action menus, and a chosen menu item reaches the app', async () => {
+    const { container, onEvent, apply } = await mount()
+    const layout = element('1', 'ui-grid', {
+        properties: { columns: 2, gap: 'md' },
+        children: [
+            element('2', 'ui-time', {
+                properties: { value: '2026-11-30T18:30:00.000Z', format: 'date' },
+            }),
+            element('3', 'ui-action-menu', {
+                properties: {
+                    label: 'Host actions',
+                    items: [
+                        { id: 'pause', label: 'Pause checks' },
+                        { id: 'remove', label: 'Remove', destructive: true },
+                    ],
+                },
+                eventListeners: { select: true },
+            }),
+        ],
+    })
+    expect(await apply([[0, '~', layout, 0]])).toBe(true)
+
+    const grid = container.firstElementChild?.querySelector('.grid')
+    expect(grid).not.toBeNull()
+    const time = container.querySelector('time')
+    expect(time?.getAttribute('datetime')).toBe('2026-11-30T18:30:00.000Z')
+    expect(time?.textContent).toContain('2026')
+    const trigger = container.querySelector('button[aria-label="Host actions"]')
+    expect(trigger).not.toBeNull()
+
+    await act(async () => {
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+            trigger!.dispatchEvent(
+                new PointerEvent(type, { bubbles: true, cancelable: true, button: 0 }),
+            )
+    })
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.includes('Pause checks'),
+    )
+    expect(item).toBeDefined()
+    await act(async () => (item as HTMLElement).click())
+    expect(onEvent).toHaveBeenCalledWith('3', 'select', { id: 'pause' })
+})
