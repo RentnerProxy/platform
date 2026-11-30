@@ -125,7 +125,7 @@ printf '#!/usr/bin/env bash\\nprintf fixture-audit\\n' > "$4/cargo-audit"
                     expect(log).toContain('--proto =https')
                     expect(log).toContain('--proto-redir =https')
                     expect(log).toContain(
-                        '--connect-timeout 15 --max-time 120 --retry 3 --retry-max-time 300',
+                        '--connect-timeout 15 --max-time 120 --retry 3 --retry-max-time 300 --retry-all-errors',
                     )
                     expect(log).toContain(
                         `https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/cargo-audit-${architecture}-unknown-linux-gnu-v0.22.2.tgz`,

@@ -60,6 +60,7 @@ jobs:
             title: RentnerProxy Dev
             description: Test image built from the current main branch; not a release.
             cache_scope: dev
+            registry_cache: true
 
     publish-image:
         needs:
