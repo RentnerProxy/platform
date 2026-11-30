@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useEffectEvent, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
 
 import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
 import type { AppUiSlot, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import { supportsRemoteRendering, type AppUiRevocation } from '@/lib/AppUi/session.ts'
+import { AppDraftHandoffContext, draftHandoff, type KeptDrafts } from './appDraftHandoffContext.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { ModalActionButton } from '@/shared/Modal/Components/ModalActions.tsx'
 import { useAppUi } from './AppUiProvider.tsx'
@@ -33,29 +34,42 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
     const current =
         route ??
         (localRoute && app.routes.includes(localRoute) ? localRoute : appUiDefaultRoute(app))
+    // A new generation, a reconnect or a retry remounts the view below; drafts the user did not
+    // save pass to the next view of the same session, app, slot and host, never to another.
+    const identity = JSON.stringify([
+        sessionId ?? null,
+        app.installationId,
+        slot ?? null,
+        hostId ?? null,
+    ])
+    // A holder the views write after render, from their layout effects; never read while rendering.
+    const [kept] = useState<KeptDrafts>(() => ({ current: null }))
+    const handoff = useMemo(() => draftHandoff(identity, kept), [identity, kept])
 
     if (!sessionId) return null
 
     // Routing updates the open document through the bridge.
     return (
-        <AppUiMount
-            key={JSON.stringify([
-                sessionId,
-                app.installationId,
-                app.generation,
-                slot,
-                hostId,
-                attempt,
-            ])}
-            sessionId={sessionId}
-            app={app}
-            slot={slot}
-            hostId={hostId}
-            route={current}
-            fill={fill}
-            onNavigate={onNavigate ?? setLocalRoute}
-            onRetry={() => setAttempt((previous) => previous + 1)}
-        />
+        <AppDraftHandoffContext value={handoff}>
+            <AppUiMount
+                key={JSON.stringify([
+                    sessionId,
+                    app.installationId,
+                    app.generation,
+                    slot,
+                    hostId,
+                    attempt,
+                ])}
+                sessionId={sessionId}
+                app={app}
+                slot={slot}
+                hostId={hostId}
+                route={current}
+                fill={fill}
+                onNavigate={onNavigate ?? setLocalRoute}
+                onRetry={() => setAttempt((previous) => previous + 1)}
+            />
+        </AppDraftHandoffContext>
     )
 }
 

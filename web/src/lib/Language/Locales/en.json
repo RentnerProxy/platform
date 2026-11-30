@@ -416,6 +416,12 @@
             },
             "form": {
                 "conflict": "The saved values changed in the meantime. Discard your changes to continue with the current values."
+            },
+            "carriedDrafts": {
+                "title": "The app was updated",
+                "restored": "Your unsaved changes were kept. Check them and save.",
+                "dropped": "These fields no longer exist and were left out: {{fields}}",
+                "dismiss": "Dismiss notice"
             }
         },
         "devPreview": {

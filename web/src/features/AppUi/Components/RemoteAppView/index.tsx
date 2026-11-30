@@ -1,9 +1,11 @@
-import { useContext, useId, useMemo, useState } from 'react'
+import { useContext, useId, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { createRemoteFormStore } from '@/lib/AppUi/remote-forms.ts'
 import { REMOTE_UI_ROOT } from '@/lib/AppUi/remote-tree.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { AppDialogSurfaceContext } from '../../appDialogSurfaceContext.ts'
+import { AppDraftHandoffContext } from '../../appDraftHandoffContext.ts'
+import CarriedDraftsNotice from './Components/CarriedDraftsNotice.tsx'
 import { RemoteNode } from './Components/RemoteNode.tsx'
 import useRemoteUiEntry, {
     useRemoteChildEntries,
@@ -27,11 +29,25 @@ export default function RemoteAppView({ store, onEvent, fill }: RemoteAppViewPro
         () => ({ store, forms, onEvent, idPrefix }),
         [forms, idPrefix, onEvent, store],
     )
+    // Unsaved changes survive an app update: the previous view hands its drafts over, and each
+    // returns when the new generation draws its form. Before the first paint, so none is missed.
+    const handoff = useContext(AppDraftHandoffContext)
+    useLayoutEffect(() => {
+        const carried = handoff?.take()
+        if (carried) forms.carry(carried)
+        return () => handoff?.keep(forms.unsavedDrafts())
+    }, [forms, handoff])
+    const carry = useSyncExternalStore(forms.subscribe, forms.carryResult, forms.carryResult)
+    const [noticeDismissed, setNoticeDismissed] = useState(false)
+    const showCarry = !noticeDismissed && (carry.restored > 0 || carry.dropped.length > 0)
     return (
         <RemoteAppViewContext value={context}>
             <div
                 className={`@container grid w-full min-w-0 content-start gap-5 ${fill ? 'h-full overflow-y-auto' : ''}`}
             >
+                {showCarry ? (
+                    <CarriedDraftsNotice carry={carry} onDismiss={() => setNoticeDismissed(true)} />
+                ) : null}
                 <RemoteRoot />
             </div>
         </RemoteAppViewContext>

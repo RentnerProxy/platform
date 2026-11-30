@@ -48,6 +48,17 @@ export type RemoteFormState = RemoteFormProps & {
     readonly canSubmit: boolean
 }
 
+/** Fields the user changed but did not save, per form ID, carried to a new app generation. */
+export type RemoteFormDrafts = ReadonlyMap<string, RemoteFormValues>
+
+/** What the drafts carried from the previous app generation became in this one. */
+export type RemoteFormCarry = {
+    /** Forms whose carried changes were set again. */
+    readonly restored: number
+    /** Changed fields the new generation's forms no longer have. */
+    readonly dropped: readonly string[]
+}
+
 export type RemoteFormHandlers = {
     readonly submit: (values: RemoteFormValues, version: string) => void
     readonly change: (values: RemoteFormValues, dirty: boolean, valid: boolean) => void
@@ -122,6 +133,9 @@ export function createRemoteFormStore({
 }: { readonly awaitingTimeoutMs?: number } = {}) {
     const forms = new Map<string, FormRecord>()
     const listeners = new Set<() => void>()
+    // Drafts of the previous app generation, waiting for their form to arrive.
+    let carried = new Map<string, RemoteFormValues>()
+    let carry: RemoteFormCarry = { restored: 0, dropped: [] }
 
     function snapshot(form: FormRecord): RemoteFormState | undefined {
         const { props } = form
@@ -229,6 +243,28 @@ export function createRemoteFormStore({
                 return
             // Any update of the form answers a submit that is still awaited.
             settle(form)
+            const pending = previous ? undefined : carried.get(id)
+            if (pending) {
+                // The user's unsaved changes from the previous generation return on the fields
+                // the new one still has; the rest is reported, never sent.
+                carried.delete(id)
+                const restored: Record<string, RemoteFormValue> = { ...props.values }
+                const dropped: string[] = []
+                for (const [name, value] of Object.entries(pending)) {
+                    if (Object.hasOwn(props.values, name)) restored[name] = value
+                    else dropped.push(name)
+                }
+                form.draft = restored
+                carry = {
+                    restored:
+                        carry.restored + (dropped.length < Object.keys(pending).length ? 1 : 0),
+                    dropped: [...carry.dropped, ...dropped],
+                }
+                form.props = props
+                changed(form)
+                notifyChange(form)
+                return
+            }
             if (!previous || previous.version !== props.version) form.draft = props.values
             else if (!sameValues(previous.values, props.values)) {
                 // Fields the user left untouched follow the new saved values.
@@ -283,6 +319,30 @@ export function createRemoteFormStore({
             form.handlers?.submit(state.draft, state.version)
             return true
         },
+
+        /** The fields the user changed and did not save, per form, for the next generation. */
+        unsavedDrafts(): RemoteFormDrafts {
+            const drafts = new Map<string, RemoteFormValues>()
+            for (const [id, form] of forms) {
+                const { props } = form
+                if (!props) continue
+                const changedFields = Object.entries(form.draft).filter(
+                    ([name, value]) => !Object.is(value, props.values[name]),
+                )
+                if (changedFields.length > 0) drafts.set(id, Object.fromEntries(changedFields))
+            }
+            // Drafts that never found their form in this generation travel on unchanged.
+            for (const [id, values] of carried) if (!drafts.has(id)) drafts.set(id, values)
+            return drafts
+        },
+
+        /** Takes the previous generation's unsaved drafts; each returns when its form arrives. */
+        carry(drafts: RemoteFormDrafts) {
+            carried = new Map(drafts)
+        },
+
+        /** What the carried drafts became so far. */
+        carryResult: () => carry,
 
         /** Whether a form in this dialog scope holds unsaved or unanswered changes. */
         blocksClose(scope: string) {
