@@ -23,7 +23,14 @@ import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 const textFilter = createTrimmedIncludesStringFilter<RoleManagementSummary>()
 const dateFilter = createDateRangeFilter<RoleManagementSummary>()
 
-export default function useRolesTableColumns(actions: RoleTableActionProps) {
+// The table passes a new actions object on every render; the action cell depends on the values
+// it passes on, so an open row menu survives a rerender of the table.
+export default function useRolesTableColumns({
+    canDelete,
+    canUpdate,
+    onDelete,
+    onEdit,
+}: RoleTableActionProps) {
     const { t } = useTranslationStore()
     return useMemo<Array<ColumnDef<ClientTableFeatures, RoleManagementSummary>>>(
         () => [
@@ -106,9 +113,15 @@ export default function useRolesTableColumns(actions: RoleTableActionProps) {
                 enableColumnFilter: false,
                 enableGlobalFilter: false,
                 cell: ({ row }) =>
-                    createElement(RoleTableActions, { ...actions, role: row.original }),
+                    createElement(RoleTableActions, {
+                        canDelete,
+                        canUpdate,
+                        onDelete,
+                        onEdit,
+                        role: row.original,
+                    }),
             },
         ],
-        [actions, t],
+        [canDelete, canUpdate, onDelete, onEdit, t],
     )
 }
