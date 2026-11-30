@@ -105,6 +105,28 @@ describe('catalog installation releases', () => {
         expect(catalogBlockedRelease(carried, [requesting])).toBeUndefined()
     })
 
+    test('offers handoff recovery only for stopped apps with an open handoff', () => {
+        expect(actions({ ...installation, state: 'disabled' })).not.toContain('abortHandoffs')
+        expect(
+            actions({
+                ...installation,
+                state: 'recoveryRequired',
+                providerDependencies: ['monitoring'],
+                openHandoffs: [],
+            }),
+        ).not.toContain('abortHandoffs')
+        const exporting = { ...installation, openHandoffs: ['monitoring' as const] }
+        for (const state of ['running', 'removing', 'purging'] as const) {
+            expect(actions({ ...exporting, state })).not.toContain('abortHandoffs')
+        }
+        for (const state of ['disabled', 'recoveryRequired', 'removed'] as const) {
+            expect(actions({ ...exporting, state })).toContain('abortHandoffs')
+            expect(actions({ ...installation, state })).not.toContain('abortHandoffs')
+        }
+        expect(actions({ ...exporting, state: 'interrupted' })).toEqual(['abortHandoffs'])
+        expect(actions({ ...installation, state: 'interrupted' })).toEqual([])
+    })
+
     test('stays silent when the newest release is offered or belongs to another app', () => {
         expect(
             catalogBlockedRelease(installation, [

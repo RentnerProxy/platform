@@ -1,13 +1,12 @@
 use super::{bad, journal::Slot};
-use crate::app_ipc::filesystem::{bridge_authorization, connect_peer};
+use crate::app_ipc::{filesystem::bridge_authorization, gateway::send_to_peer};
 use bytes::Bytes;
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Request, StatusCode,
-    client::conn::http1,
     header::{self, HeaderValue},
 };
-use hyper_util::rt::TokioIo;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     io,
@@ -63,14 +62,27 @@ impl Gateway {
         }
     }
     pub async fn post(&self, action: &'static str, body: Value) -> io::Result<()> {
+        self.request(action, body, StatusCode::NO_CONTENT)
+            .await
+            .map(drop)
+    }
+
+    pub(super) async fn query<T: DeserializeOwned>(
+        &self,
+        action: &'static str,
+        body: Value,
+    ) -> io::Result<T> {
+        let bytes = self.request(action, body, StatusCode::OK).await?;
+        serde_json::from_slice(&bytes).map_err(io::Error::from)
+    }
+
+    async fn request(
+        &self,
+        action: &'static str,
+        body: Value,
+        expected: StatusCode,
+    ) -> io::Result<Bytes> {
         timeout(Duration::from_secs(6), async {
-            let socket = connect_peer(&self.socket, self.uid).await?;
-            let (mut sender, connection) = http1::Builder::new()
-                .max_headers(32)
-                .max_buf_size(16384)
-                .handshake(TokioIo::new(socket))
-                .await
-                .map_err(io::Error::other)?;
             let request = Request::post(format!("/internal/v1/app-generations/{action}"))
                 .header(header::HOST, "localhost")
                 .header(header::CONNECTION, "close")
@@ -78,17 +90,8 @@ impl Gateway {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Full::new(Bytes::from(serde_json::to_vec(&body)?)))
                 .map_err(io::Error::other)?;
-            let response = sender.send_request(request);
-            tokio::pin!(response);
-            let response = tokio::select! {
-                response = &mut response => response,
-                closed = connection => {
-                    closed.map_err(io::Error::other)?;
-                    response.await
-                },
-            }
-            .map_err(io::Error::other)?;
-            if response.status() != StatusCode::NO_CONTENT {
+            let (response, _connection) = send_to_peer(&self.socket, self.uid, request).await?;
+            if response.status() != expected {
                 let status = response.status();
                 let kind = if status.is_server_error()
                     || matches!(
@@ -96,8 +99,11 @@ impl Gateway {
                         StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
                     ) {
                     io::ErrorKind::WouldBlock
-                } else if matches!(action, "workers-stopped" | "removable" | "purge-data")
-                    && status == StatusCode::CONFLICT
+                } else if status == StatusCode::CONFLICT
+                    && matches!(
+                        action,
+                        "workers-stopped" | "removable" | "abort-handoffs" | "purge-data"
+                    )
                 {
                     io::ErrorKind::ResourceBusy
                 } else {
@@ -111,7 +117,14 @@ impl Gateway {
                     ),
                 ));
             }
-            Ok(())
+            if expected == StatusCode::NO_CONTENT {
+                return Ok(Bytes::new());
+            }
+            Limited::new(response.into_body(), 4096)
+                .collect()
+                .await
+                .map(|body| body.to_bytes())
+                .map_err(io::Error::other)
         })
         .await?
     }

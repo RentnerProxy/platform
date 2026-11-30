@@ -185,8 +185,11 @@ pub(super) struct Slot {
     pub recovery_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants_uncertain: Option<bool>,
-    pub provider_dependencies_unknown: bool,
+    #[serde(default, rename = "providerDependenciesUnknown", skip_serializing)]
+    pub(super) legacy_provider_dependencies_unknown: Option<bool>,
     pub removal: Removal,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub confirmed_provider_dependencies: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_release: Option<ReleaseSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -487,8 +490,13 @@ impl Journal {
             return Err(bad("Invalid manager journal version"));
         }
         validate_installations(&state.installations)?;
+        let mut migrated = false;
         for slot in state.installations.values_mut() {
             slot.authority_recorded.get_or_insert(slot.generation > 0);
+            migrated |= slot.legacy_provider_dependencies_unknown.take().is_some();
+        }
+        if migrated {
+            persist_state(directory, &encode_state(&state)?, || Ok(()))?;
         }
         Ok(Self {
             directory: directory.to_owned(),
@@ -628,6 +636,9 @@ fn validate_installations(installations: &BTreeMap<String, Slot>) -> io::Result<
                 || !uids.insert(slot.uid)
                 || slot.generation > super::MAX_GENERATION
                 || slot.pending_fence && slot.generation == 0
+                || !super::removal::valid_domains(&slot.confirmed_provider_dependencies)
+                || slot.removal != Removal::Removing
+                    && !slot.confirmed_provider_dependencies.is_empty()
                 || slot
                     .approvals
                     .values()

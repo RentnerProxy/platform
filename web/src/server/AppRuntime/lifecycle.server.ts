@@ -21,7 +21,10 @@ import {
     type AppRuntimeStoredIncidentCategory,
 } from '@/db/schema.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
-import { abortInstallationLegacyHandoffsInTransaction } from '@/server/LegacyHandoff/app-api.server.ts'
+import {
+    abortInstallationLegacyHandoffsInTransaction,
+    readInstallationLegacyHandoffsInTransaction,
+} from '@/server/LegacyHandoff/app-api.server.ts'
 import {
     APP_RUNTIME_SUPPORT_CAPABILITIES,
     isAppRuntimeGrantTarget,
@@ -365,12 +368,39 @@ async function lockExistingInstallation(
     return true
 }
 
+async function abortRevokedAppRuntimeHandoffsInTransaction(
+    transaction: AuthTransaction,
+    installationId: string,
+): Promise<void> {
+    const [unrevoked] = await transaction
+        .select({ generation: appRuntimeGenerations.generation })
+        .from(appRuntimeGenerations)
+        .where(
+            and(
+                eq(appRuntimeGenerations.installationId, installationId),
+                ne(appRuntimeGenerations.state, 'revoked'),
+            ),
+        )
+        .limit(1)
+    if (unrevoked) throw new AppRuntimeAuthorityError('conflict')
+    await abortInstallationLegacyHandoffsInTransaction(transaction, installationId)
+}
+
+export async function abortAppRuntimeHandoffsInTransaction(
+    transaction: AuthTransaction,
+    identity: AppRuntimeIdentity,
+): Promise<void> {
+    if (!(await lockExistingInstallation(transaction, identity))) return
+    await abortRevokedAppRuntimeHandoffsInTransaction(transaction, identity.installationId)
+}
+
 export async function checkAppRuntimeDependenciesInTransaction(
     transaction: AuthTransaction,
     identity: AppRuntimeIdentity,
     action: 'workers-stopped' | 'removable' | 'purge-data',
-): Promise<void> {
-    if (!(await lockExistingInstallation(transaction, identity))) return
+) {
+    if (!(await lockExistingInstallation(transaction, identity)))
+        return action === 'removable' ? { openHandoffs: [], providerDependencies: [] } : undefined
     const installationId = identity.installationId
     const [pending] = await transaction
         .select({ id: appRuntimeOperations.id })
@@ -390,44 +420,30 @@ export async function checkAppRuntimeDependenciesInTransaction(
         .where(eq(appRuntimeOwnedProxyHosts.installationId, installationId))
         .limit(1)
     if (host) throw new AppRuntimeAuthorityError('conflict')
-    // Platform resumes uncommitted built-in domains with their untouched state; ownership an app
-    // committed stays recorded, because its platform state is already retired. The app manager
-    // repeats this check after it stopped the app's broker, so a handoff begun before that stop is
-    // released too, and no App API request can begin another one afterwards.
     if (action === 'removable')
-        await abortInstallationLegacyHandoffsInTransaction(transaction, installationId)
-    if (action === 'purge-data') {
-        const [live] = await transaction
-            .select({ generation: appRuntimeGenerations.generation })
-            .from(appRuntimeGenerations)
-            .where(
-                and(
-                    eq(appRuntimeGenerations.installationId, installationId),
-                    ne(appRuntimeGenerations.state, 'revoked'),
-                ),
-            )
-            .limit(1)
-        if (live) throw new AppRuntimeAuthorityError('conflict')
-        await transaction
-            .delete(appRuntimeSecrets)
-            .where(eq(appRuntimeSecrets.installationId, installationId))
-        await transaction
-            .delete(appRuntimePendingSecrets)
-            .where(eq(appRuntimePendingSecrets.installationId, installationId))
-        await transaction
-            .delete(appRuntimeRolePermissions)
-            .where(eq(appRuntimeRolePermissions.installationId, installationId))
-        await transaction
-            .delete(appRuntimeGrants)
-            .where(eq(appRuntimeGrants.installationId, installationId))
-        await transaction
-            .delete(legacyFeatureHandoffRequests)
-            .where(eq(legacyFeatureHandoffRequests.installationId, installationId))
-        await transaction
-            .delete(legacyFeatureHandoffRefusals)
-            .where(eq(legacyFeatureHandoffRefusals.installationId, installationId))
-        await bumpAuthorizationEpoch(transaction, installationId)
-    }
+        return readInstallationLegacyHandoffsInTransaction(transaction, installationId)
+
+    await abortRevokedAppRuntimeHandoffsInTransaction(transaction, installationId)
+    await transaction
+        .delete(appRuntimeSecrets)
+        .where(eq(appRuntimeSecrets.installationId, installationId))
+    await transaction
+        .delete(appRuntimePendingSecrets)
+        .where(eq(appRuntimePendingSecrets.installationId, installationId))
+    await transaction
+        .delete(appRuntimeRolePermissions)
+        .where(eq(appRuntimeRolePermissions.installationId, installationId))
+    await transaction
+        .delete(appRuntimeGrants)
+        .where(eq(appRuntimeGrants.installationId, installationId))
+    await transaction
+        .delete(legacyFeatureHandoffRequests)
+        .where(eq(legacyFeatureHandoffRequests.installationId, installationId))
+    await transaction
+        .delete(legacyFeatureHandoffRefusals)
+        .where(eq(legacyFeatureHandoffRefusals.installationId, installationId))
+    await bumpAuthorizationEpoch(transaction, installationId)
+    return undefined
 }
 
 export async function revokeAppRuntimeGenerationInTransaction(

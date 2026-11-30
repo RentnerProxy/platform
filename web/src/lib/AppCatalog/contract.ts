@@ -116,10 +116,20 @@ const installedReleaseSchema = releaseSchema.extend({
 const installationSchema = installedReleaseSchema.extend({
     installationId: appRecordId,
     appId: appIdSchema,
-    state: z.enum(['running', 'disabled', 'recoveryRequired', 'removing', 'removed', 'purging']),
+    state: z.enum([
+        'running',
+        'disabled',
+        'recoveryRequired',
+        'interrupted',
+        'removing',
+        'removed',
+        'purging',
+    ]),
     /** Display name from the verified manifest of the installed release, when known. */
     name: displayText(80).nullable(),
     providers: appProviderProfilesSchema.nullable(),
+    providerDependencies: appProviderProfilesSchema.optional(),
+    openHandoffs: appProviderProfilesSchema.optional(),
     /** The grants approved for this exact release; null if it predates recorded approvals. */
     grants: z.array(grantSchema).max(APP_CATALOG_MAX_GRANTS).nullable(),
     update: releaseSchema.nullable(),
@@ -153,6 +163,7 @@ const lifecycleReceipt = z.strictObject({
         'deactivate',
         'reactivate',
         'uninstall',
+        'abortHandoffs',
         'recover',
         'rollback',
         'purge',
@@ -163,10 +174,11 @@ const lifecycleReceipt = z.strictObject({
     expected: installedReleaseSchema,
     target: releaseSchema.optional(),
 })
-/** Receipts never repeat an approval or the revoked grants. */
+/** Decisions are sent with the request and omitted from receipts. */
 const lifecycleInput = lifecycleReceipt.extend({
     approval: approvalSchema.optional(),
     grants: z.array(revokedGrantSchema).min(1).max(APP_CATALOG_MAX_GRANTS).optional(),
+    confirmedProviderDependencies: appProviderProfilesSchema.min(1).optional(),
 })
 
 function hasExpectedLifecycleTarget({ action, target }: z.infer<typeof lifecycleReceipt>) {
@@ -186,7 +198,10 @@ function hasExpectedLifecycleGrants({ action, approval, grants }: z.infer<typeof
 }
 
 export const catalogLifecycleInputSchema = lifecycleInput.refine(
-    (input) => hasExpectedLifecycleTarget(input) && hasExpectedLifecycleGrants(input),
+    (input) =>
+        hasExpectedLifecycleTarget(input) &&
+        hasExpectedLifecycleGrants(input) &&
+        (input.confirmedProviderDependencies === undefined || input.action === 'uninstall'),
 )
 export const catalogLifecycleSchema = z
     .discriminatedUnion('status', [
@@ -197,6 +212,7 @@ export const catalogLifecycleSchema = z
             error: z.enum([
                 'conflict',
                 'approvalRequired',
+                'confirmationRequired',
                 'dependencyBlocked',
                 'unavailable',
                 ...sourceOutages,

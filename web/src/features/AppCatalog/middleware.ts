@@ -3,6 +3,7 @@ import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import type { CatalogSnapshot } from '@/lib/AppCatalog/contract.ts'
 import type { CatalogProxyHost } from '@/lib/AppCatalog/grantApproval.ts'
 import { requireOwnerSessionService } from '@/server/Auth/Access/authorization.service.ts'
+import { withCatalogHandoffState } from '@/server/AppRuntime/catalog/handoffs.server.ts'
 import { listCatalogProxyHosts } from '@/server/AppRuntime/catalog/hosts.server.ts'
 import {
     handleCatalogInstall,
@@ -20,7 +21,12 @@ export const getAppCatalogHandler = createServerFn({ method: 'GET' }).handler(
             return 'forbidden'
         }
         try {
-            if (appUiEnabled()) return await nativeAppCatalog(appUiSignal(getRequest()))
+            if (appUiEnabled()) {
+                const signal = appUiSignal(getRequest())
+                const snapshot = await nativeAppCatalog(signal)
+                signal.throwIfAborted()
+                return await withCatalogHandoffState(snapshot)
+            }
         } catch {
             return null
         }

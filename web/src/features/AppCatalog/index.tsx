@@ -205,21 +205,16 @@ export default function AppCatalogPage() {
                         ? t(`appCatalog.management.actions.${confirmation.request.action}`)
                         : ''
                 }
-                description={
-                    confirmation
-                        ? t(`appCatalog.management.confirm.${confirmation.request.action}`, {
-                              name: confirmation.name,
-                              version: confirmation.request.target?.version,
-                              grant: confirmation.grant,
-                          })
-                        : ''
-                }
+                description={state.confirmationDescription}
                 confirmLabel={
                     confirmation
                         ? t(`appCatalog.management.actions.${confirmation.request.action}`)
                         : ''
                 }
-                destructive={confirmation?.request.action !== 'rollback'}
+                destructive={
+                    confirmation?.request.action !== 'rollback' &&
+                    confirmation?.request.action !== 'abortHandoffs'
+                }
                 onConfirm={handler.handleConfirm}
             />
             {state.approval ? (

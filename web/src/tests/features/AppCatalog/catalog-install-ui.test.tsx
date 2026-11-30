@@ -726,6 +726,131 @@ test('reports a dependency that blocks an uninstall apart from a conflict', asyn
     }
 })
 
+test('confirms exactly the named provider dependencies and refreshes when they change', async () => {
+    const uninstall = {
+        action: 'uninstall',
+        installationId: current.installationId,
+        expected: { generation: current.generation, version, archiveSha256 },
+    } satisfies CatalogLifecycleInput
+    snapshot = {
+        ...ready,
+        installations: [
+            { ...current, providerDependencies: ['monitoring', 'oidc'], openHandoffs: ['dns'] },
+        ],
+    }
+    apps = []
+    const post = spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        Response.json({ ...uninstall, status: 'pending' }, { status: 202 }),
+    )
+    const { container, button, unmount } = await mountCatalog()
+    try {
+        await waitFor(() => button('Uninstall')?.disabled === false)
+        await act(async () => button('Uninstall')!.click())
+        const dialog = document.querySelector('[role="dialog"]')
+        expect(dialog?.textContent).toContain('Monitoring and OIDC sign-in')
+        expect(dialog?.textContent).toContain('stay off after uninstalling')
+        expect(dialog?.textContent).toContain('until you delete it separately')
+        expect(dialog?.textContent).not.toContain('DNS')
+        expect(post).not.toHaveBeenCalled()
+
+        snapshot = {
+            ...snapshot,
+            installations: [{ ...current, providerDependencies: ['dns'] }],
+            lifecycle: { ...uninstall, status: 'failed', error: 'confirmationRequired' },
+        }
+        const confirm = [...(dialog?.querySelectorAll('button') ?? [])].find(
+            (candidate) => candidate.textContent === 'Uninstall',
+        )
+        expect(confirm).toBeDefined()
+        await act(async () => confirm!.click())
+        await waitFor(
+            () =>
+                container.textContent?.includes(
+                    'The features affected by uninstalling have changed',
+                ) === true && button('Uninstall')?.disabled === false,
+        )
+        expect(post).toHaveBeenCalledTimes(1)
+        expect(post).toHaveBeenCalledWith(
+            APP_CATALOG_LIFECYCLE_PATH,
+            expect.objectContaining({
+                body: JSON.stringify({
+                    ...uninstall,
+                    confirmedProviderDependencies: ['monitoring', 'oidc'],
+                }),
+            }),
+        )
+        await act(async () => button('Uninstall')!.click())
+        const refreshedDialog = document.querySelector('[role="dialog"]')
+        expect(refreshedDialog?.textContent).toContain('DNS')
+        expect(refreshedDialog?.textContent).not.toContain('OIDC sign-in')
+        expect(post).toHaveBeenCalledTimes(1)
+    } finally {
+        await unmount()
+        post.mockRestore()
+    }
+})
+
+test.each([
+    ['recoveryRequired', 'Recovery needed'],
+    ['interrupted', 'Recovery needed'],
+    ['removed', 'Data retained'],
+] as const)('returns an open handoff to RentnerProxy for %s apps', async (state, status) => {
+    const abortHandoffs = {
+        action: 'abortHandoffs',
+        installationId: current.installationId,
+        expected: { generation: current.generation, version, archiveSha256 },
+    } satisfies CatalogLifecycleInput
+    const stopped = { ...current, state }
+    snapshot = { ...ready, installations: [{ ...stopped, openHandoffs: ['dns'] }] }
+    apps = []
+    const post = spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        Response.json({ ...abortHandoffs, status: 'pending' }, { status: 202 }),
+    )
+    const { container, button, unmount } = await mountCatalog()
+    const action = 'Cancel feature handoffs'
+    try {
+        await waitFor(() => button(action)?.disabled === false)
+        expect(container.textContent).toContain(status)
+        if (state === 'interrupted') {
+            expect(button('Uninstall')).toBeUndefined()
+            expect(button('Retry activation')).toBeUndefined()
+            expect(button('Install')).toBeUndefined()
+        }
+        await act(async () => button(action)!.click())
+        const dialog = document.querySelector('[role="dialog"]')
+        expect(dialog?.textContent).toContain('RentnerProxy will resume control')
+        expect(dialog?.textContent).toContain('DNS')
+        expect(post).not.toHaveBeenCalled()
+        const confirm = [...(dialog?.querySelectorAll('button') ?? [])].find(
+            (candidate) => candidate.textContent === action,
+        )
+        expect(confirm).toBeDefined()
+        snapshot = {
+            ...snapshot,
+            installations: state === 'interrupted' ? [] : [stopped],
+            lifecycle: { ...abortHandoffs, status: 'succeeded' },
+        }
+        await act(async () => confirm!.click())
+        await waitFor(
+            () => container.textContent?.includes('back under RentnerProxy control') === true,
+        )
+        expect(post).toHaveBeenCalledTimes(1)
+        expect(post).toHaveBeenCalledWith(
+            APP_CATALOG_LIFECYCLE_PATH,
+            expect.objectContaining({ body: JSON.stringify(abortHandoffs) }),
+        )
+        expect(button(action)).toBeUndefined()
+        if (state === 'interrupted') {
+            expect(button('Install')?.disabled).toBe(false)
+        } else {
+            expect(container.textContent).toContain(status)
+        }
+    } finally {
+        await unmount()
+        post.mockRestore()
+    }
+})
+
 test('shows uncached packages as requiring their source after a package source outage', async () => {
     const listed = ready.entries[0]!
     const stored = {

@@ -30,6 +30,7 @@ const RESUMED_REMOVAL: &str = "resumed-removal";
 const RESUMED_PURGE: &str = "resumed-purge";
 /// While this file exists next to the authority socket, `removable` checks fail as unavailable.
 const REFUSE_REMOVAL: &str = "refuse-removal";
+const HANDOFF_STATE: &str = "handoff-state";
 /// With this variable, the authority fixture records every grant publication in the named file,
 /// also for an activated generation, instead of accepting only an empty set before activation.
 const GRANT_LOG: &str = "RENTNERPROXY_TEST_GRANT_LOG";
@@ -143,6 +144,15 @@ struct Recorded {
 const FIXTURE_PROVIDERS: &str =
     r#"[{"id":"fixture-monitor","profile":"monitoring","version":"1.0.0"}]"#;
 
+fn removal_dependencies(open: &[&str], committed: &[&str]) -> Response<Full<Bytes>> {
+    let response = json!({"openHandoffs": open, "providerDependencies": committed});
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(response.to_string())))
+        .unwrap()
+}
+
 async fn authority(
     request: Request<Incoming>,
     generations: Arc<Mutex<BTreeMap<u64, Recorded>>>,
@@ -206,7 +216,9 @@ async fn authority(
         assert_eq!(value["identity"]["uid"], uid);
         let status = match path.rsplit('/').next().unwrap() {
             "register" => StatusCode::SERVICE_UNAVAILABLE,
-            "retire" | "workers-stopped" | "removable" | "purge-data" => StatusCode::NO_CONTENT,
+            "retire" | "workers-stopped" | "purge-data" => StatusCode::NO_CONTENT,
+            "removable" if uid == UID + 3 => return Ok(removal_dependencies(&[], &["dns"])),
+            "removable" => return Ok(removal_dependencies(&[], &[])),
             action => panic!("unexpected unregistered fixture action {action}"),
         };
         return Ok(Response::builder()
@@ -351,13 +363,34 @@ async fn authority(
             });
         }
         "retire" => {
-            states.remove(&generation);
+            let handoff = Path::new(SOCKET).with_file_name(HANDOFF_STATE);
+            if states.remove(&generation).is_some()
+                && fs::read_to_string(&handoff).as_deref().ok() == Some("commit-on-retire")
+            {
+                fs::write(handoff, "committed").unwrap();
+            }
         }
         "workers-stopped" | "purge-data" => assert!(states.is_empty()),
         "removable" => {
             // An unavailable web authority cannot confirm that the installation is removable.
             if Path::new(SOCKET).with_file_name(REFUSE_REMOVAL).exists() {
                 status = StatusCode::SERVICE_UNAVAILABLE;
+            } else {
+                let handoff = Path::new(SOCKET).with_file_name(HANDOFF_STATE);
+                return Ok(match fs::read_to_string(handoff).as_deref().ok() {
+                    Some("exported" | "commit-on-retire") => {
+                        removal_dependencies(&["monitoring"], &[])
+                    }
+                    Some("committed") => removal_dependencies(&[], &["monitoring"]),
+                    _ => removal_dependencies(&[], &[]),
+                });
+            }
+        }
+        "abort-handoffs" => {
+            assert!(states.is_empty());
+            let handoff = Path::new(SOCKET).with_file_name(HANDOFF_STATE);
+            if fs::read_to_string(&handoff).as_deref().ok() == Some("exported") {
+                fs::remove_file(handoff).unwrap();
             }
         }
         _ => panic!("unexpected private action {action}"),
@@ -782,6 +815,62 @@ async fn ui_action(action: &str, expected_status: u16) {
     .await;
 }
 
+async fn check_provider_removal(controller: &Path, data: &Path, first: &Release) {
+    let handoff = Path::new(SOCKET).with_file_name(HANDOFF_STATE);
+    fs::write(&handoff, "exported").unwrap();
+    ui_action("abortHandoffs", 409).await;
+    ui_action("deactivate", 202).await;
+    ui_action("abortHandoffs", 202).await;
+    assert!(!handoff.exists());
+    ui_action("reactivate", 202).await;
+
+    fs::write(&handoff, "exported").unwrap();
+    ui_action("uninstall", 202).await;
+    assert!(!handoff.exists());
+    assert_eq!(fs::read(data).unwrap(), b"data before update");
+    let view = ready_view().await;
+    let removed = catalog_row(&view);
+    assert_eq!(removed["state"], "removed");
+    let selection = json!(journal::ReleaseSelection::from(first));
+    let mut reinstall = lifecycle_input("reinstall", removed, Some(&selection));
+    reinstall["approval"] = json!([monitoring_grant()]);
+    ui_mutate(&reinstall, 202).await;
+    assert_eq!(fs::read(data).unwrap(), b"data before update");
+
+    let view = ready_view().await;
+    let older = catalog_row(&view);
+    let mut update = lifecycle_input("update", older, Some(&older["update"]));
+    update["approval"] = json!([monitoring_grant()]);
+    ui_mutate(&update, 202).await;
+
+    // The dependency lookup sees an export. The authority records a commit before
+    // fencing completes, so the second lookup keeps the stopped installation and its data.
+    fs::write(&handoff, "commit-on-retire").unwrap();
+    chown(&handoff, Some(10002), Some(10002)).unwrap();
+    let view = manager_catalog(None, 200).await;
+    let uninstall = lifecycle_input("uninstall", catalog_row(&view), None);
+    manager_catalog(Some(&uninstall), 202).await;
+    assert_eq!(
+        ui_outcome(&uninstall).await["error"],
+        "confirmationRequired"
+    );
+    let stopped = installation(controller).await;
+    assert_eq!(stopped["removal"], "installed");
+    assert_eq!(stopped["running"], false);
+    assert_eq!(fs::read_to_string(&handoff).unwrap(), "committed");
+
+    ui_action("reactivate", 202).await;
+    let view = manager_catalog(None, 200).await;
+    let mut uninstall = lifecycle_input("uninstall", catalog_row(&view), None);
+    uninstall["confirmedProviderDependencies"] = json!(["dns"]);
+    manager_catalog(Some(&uninstall), 202).await;
+    assert_eq!(
+        ui_outcome(&uninstall).await["error"],
+        "confirmationRequired"
+    );
+    assert_eq!(installation(controller).await["running"], true);
+}
+
 async fn ui_signed_switch(controller: &Path, first: &Release, second: &Release) -> Value {
     let view = manager_catalog(None, 200).await;
     let updated_by_cli = catalog_row(&view);
@@ -796,18 +885,7 @@ async fn ui_signed_switch(controller: &Path, first: &Release, second: &Release) 
     );
     ui_mutate(&rollback, 202).await;
 
-    let view = timeout(Duration::from_secs(10), async {
-        loop {
-            let view = manager_catalog(None, 200).await;
-            if view["state"] == "ready" {
-                break view;
-            }
-            assert_eq!(view["state"], "loading", "{view}");
-            sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let view = ready_view().await;
     let active = catalog_row(&view);
     assert_eq!(active["archiveSha256"], first.archive_sha256);
     assert_eq!(active["update"]["version"], second.version);
@@ -1232,8 +1310,6 @@ async fn check_interrupted_transitions(
     let committed = preseed(|slot| {
         slot.removal = Removal::Removing;
         slot.desired_running = false;
-        // Removal reserves only installations without unresolved provider dependencies.
-        slot.provider_dependencies_unknown = false;
     });
     let mut manager = mount_manager(controller, config, token, BootState::Recovery).await;
     assert_eq!(installation(controller).await["removal"], "removing");
@@ -1478,8 +1554,13 @@ pub(super) async fn exercise() {
     chown(&note, Some(UID), Some(UID)).unwrap();
     ui_signed_switch(&controller, &release(&packages[0]), &release(&packages[1])).await;
     check_revocation(&controller).await;
+    check_provider_removal(&controller, &note, &release(&packages[0])).await;
     let updated = installation(&controller).await;
     halt(&mut manager).await;
+    // The following offline recovery scenarios start with a previous release that predates approvals.
+    preseed(|slot| {
+        slot.approvals.remove(&packages[0].archive_sha256);
+    });
     drop(catalog);
     let mut manager = mount_manager(&controller, &config, &token, BootState::Running).await;
     let restored = invoke(&controller, &["status"]).await.unwrap();
@@ -1590,13 +1671,7 @@ pub(super) async fn exercise() {
     assert!(snapshot["installations"][ID]["candidate"].is_null());
     crate::app_install::tests::revoke_lifecycle_release(&config, "1.0.0");
     assert!(!capture().output().await.unwrap().status.success());
-    // Declared provider profiles conservatively block removal until an operator
-    // resolution exists. Clear that marker offline so the removal path stays covered.
     let mut journal = Journal::open(Path::new(ROOT)).unwrap();
-    let mut slot = journal.slot(ID).unwrap().clone();
-    assert!(slot.provider_dependencies_unknown);
-    slot.provider_dependencies_unknown = false;
-    journal.save(ID, slot).unwrap();
     // A removal and a purge that stopped after they reserved their installations finish at the
     // next boot. The removal keeps the installation's data and the purge erases it.
     let removed_data = reserve_interrupted(
@@ -1611,6 +1686,7 @@ pub(super) async fn exercise() {
             desired_running: false,
             pending_fence: true,
             removal: Removal::Removing,
+            confirmed_provider_dependencies: ["dns".into()].into(),
             ..Default::default()
         },
     );
@@ -1637,11 +1713,18 @@ pub(super) async fn exercise() {
     assert!(!purged_data.exists());
     assert!(!storage::directory(UID + 4).exists());
     ui_action("purge", 409).await;
-    ui_action("uninstall", 202).await;
+    let view = manager_catalog(None, 200).await;
+    let mut uninstall = lifecycle_input("uninstall", catalog_row(&view), None);
+    uninstall["confirmedProviderDependencies"] = json!(["monitoring"]);
+    ui_mutate(&uninstall, 202).await;
     let data = super::super::storage::directory(UID);
     assert!(data.join("data/app-pid").is_file());
     ui_action("purge", 202).await;
     assert!(!data.exists());
+    assert_eq!(
+        fs::read_to_string(Path::new(SOCKET).with_file_name(HANDOFF_STATE)).unwrap(),
+        "committed"
+    );
     halt(&mut manager).await;
     verify_uid_stopped(UID).unwrap();
     gateway.kill().await.unwrap();

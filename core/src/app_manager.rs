@@ -537,9 +537,6 @@ impl Manager {
             .await?;
         }
         slot.written = data;
-        slot.provider_dependencies_unknown |= package.manifest["providers"]
-            .as_array()
-            .is_none_or(|providers| !providers.is_empty());
         self.journal.save(id, slot.clone())?;
         let mut live = self
             .during(
@@ -666,6 +663,7 @@ impl Manager {
                 self.fence(id).await?;
                 let mut slot = self.journal.slot(id)?.clone();
                 slot.removal = Removal::Installed;
+                slot.confirmed_provider_dependencies.clear();
                 self.journal.save(id, slot)?;
             } else {
                 return Err(bad("Installation is reserved for removal or purge"));
@@ -687,7 +685,7 @@ impl Manager {
                 self.stage(&installation_id, app_id, version, download, None)
                     .await?;
             }
-            Command::Remove { installation_id } => self.remove(&installation_id).await?,
+            Command::Remove { installation_id } => self.remove(&installation_id, None).await?,
             Command::Discard {
                 installation_id,
                 release,
@@ -796,7 +794,7 @@ impl Manager {
             let mut slot = self.journal.slot(&id)?.clone();
             let result = async {
                 match slot.removal {
-                    Removal::Removing => return self.remove(&id).await,
+                    Removal::Removing => return self.remove(&id, None).await,
                     Removal::Purging => return self.purge(&id).await,
                     Removal::Removed | Removal::Purged => {
                         if slot.pending_fence {

@@ -153,36 +153,46 @@ async function install(negotiated?: string) {
     }
     const control = (action: string, fields: Record<string, unknown> = {}) =>
         send('/internal/v1/app-generations/' + action, { identity, ...fields })
-    const leaseExpiresAt = new Date(Date.now() + 120_000).toISOString()
-    expect(
-        (
-            await control('register', {
-                leaseExpiresAt,
-                capabilities: [incidentGrant, readHosts],
-                providerProfiles: ['monitoring'],
-                incidentCategories: categories,
-                ...(negotiated !== undefined && {
-                    versions: { appProtocol: negotiated, platformApi: negotiated },
-                }),
-            })
-        ).status,
-    ).toBe(204)
-    expect(
-        (
-            await control('grants', {
-                grants: [
-                    grant(APP_RUNTIME_SUPPORT_CAPABILITIES.events, identity.installationId),
-                    grant(APP_RUNTIME_SUPPORT_CAPABILITIES.provider, 'monitoring'),
-                    grant(incidentGrant, identity.installationId),
-                    grant({ id: readHosts.id, scope: 'allProxyHosts' }, 'all'),
-                ],
-            })
-        ).status,
-    ).toBe(204)
-    expect((await control('activate', { leaseExpiresAt })).status).toBe(204)
+    const startGeneration = async () => {
+        const leaseExpiresAt = new Date(Date.now() + 120_000).toISOString()
+        expect(
+            (
+                await control('register', {
+                    leaseExpiresAt,
+                    capabilities: [incidentGrant, readHosts],
+                    providerProfiles: ['monitoring'],
+                    incidentCategories: categories,
+                    ...(negotiated !== undefined && {
+                        versions: { appProtocol: negotiated, platformApi: negotiated },
+                    }),
+                })
+            ).status,
+        ).toBe(204)
+        expect(
+            (
+                await control('grants', {
+                    grants: [
+                        grant(APP_RUNTIME_SUPPORT_CAPABILITIES.events, identity.installationId),
+                        grant(APP_RUNTIME_SUPPORT_CAPABILITIES.provider, 'monitoring'),
+                        grant(incidentGrant, identity.installationId),
+                        grant({ id: readHosts.id, scope: 'allProxyHosts' }, 'all'),
+                    ],
+                })
+            ).status,
+        ).toBe(204)
+        expect((await control('activate', { leaseExpiresAt })).status).toBe(204)
+    }
+    await startGeneration()
     return {
         identity,
-        control,
+        stopAndAbortHandoffs: async () => {
+            expect((await control('revoke')).status).toBe(204)
+            expect((await control('abort-handoffs')).status).toBe(204)
+        },
+        restart: async () => {
+            identity.generation += 1
+            await startGeneration()
+        },
         /** Keep a long-running app's lease alive, as its broker does. */
         renew: async () =>
             expect(
@@ -776,7 +786,8 @@ describe('monitoring legacy handoff', () => {
             expect(open.length).toBeGreaterThanOrEqual(HOST_MONITORING_LIMITS.maxPolicies)
 
             // Aborting returns the domain; the same retained state exports to the same digest.
-            expect((await app.control('removable')).status).toBe(204)
+            await app.stopAndAbortHandoffs()
+            await app.restart()
             expect(exported(await app.begin('begin-2'))).toEqual(first)
             expect(await readParts(app, first)).toEqual(parts)
         },
@@ -906,7 +917,7 @@ describe('monitoring legacy handoff', () => {
                 await waitFor(() => !worker.running, 'the begin to stop the worker')
 
                 // Uninstalling before commit aborts: the worker resumes on the untouched data.
-                expect((await app.control('removable')).status).toBe(204)
+                await app.stopAndAbortHandoffs()
                 await waitFor(() => worker.running, 'the abort to resume the worker')
                 expect(worker.starts).toBe(2)
                 expect(await monitoringSnapshot()).toEqual(before)
@@ -916,6 +927,7 @@ describe('monitoring legacy handoff', () => {
                 )
                 expect(await releaseHostMonitoringClaims(resumed)).toEqual([true, true])
 
+                await app.restart()
                 const export2 = exported(await app.begin('begin-2'))
                 expect(export2.partCount).toBe(export1.partCount)
                 await waitFor(() => !worker.running, 'the second begin to stop the worker')
@@ -1382,8 +1394,9 @@ describe('monitoring legacy handoff', () => {
             })
             expect(await monitoringSnapshot()).toEqual(before)
             // Once the handoff is aborted, or committed, the host can be deleted again.
-            expect((await app.control('removable')).status).toBe(204)
+            await app.stopAndAbortHandoffs()
             await remove(host!.id)
+            await app.restart()
             exported(await app.begin('begin-2'))
             await handOver(app)
             await remove(other!.id)
@@ -1433,7 +1446,7 @@ describe('monitoring legacy handoff', () => {
             }
             expect(await state(renamed!.id)).toMatchObject({ state: 'unhealthy', reason: 'open' })
             // The abort applies the skipped resets before the worker resumes, and only once.
-            expect((await app.control('removable')).status).toBe(204)
+            await app.stopAndAbortHandoffs()
             expect(await state(renamed!.id)).toEqual({
                 state: 'unknown',
                 reason: 'policy_changed',
@@ -1449,8 +1462,9 @@ describe('monitoring legacy handoff', () => {
                 reason: 'open',
             })
             const reset = await monitoringSnapshot()
+            await app.restart()
             exported(await app.begin('begin-2'))
-            expect((await app.control('removable')).status).toBe(204)
+            await app.stopAndAbortHandoffs()
             expect(await monitoringSnapshot()).toEqual(reset)
         },
         30_000,
