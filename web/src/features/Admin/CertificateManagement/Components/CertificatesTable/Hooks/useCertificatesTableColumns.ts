@@ -18,7 +18,18 @@ import { getCertificateOperationSearchValues } from '@/lib/Admin/CertificateMana
 
 const expiryFilter = createDateRangeFilter<CertificateSummary>()
 
-export default function useCertificatesTableColumns(actions: CertificateTableProps) {
+// The table's props object is new on every render; the action cell depends on the values it
+// passes on, so an open row menu survives the page's polling.
+export default function useCertificatesTableColumns({
+    canRenew,
+    canUpdate,
+    canDelete,
+    isPending,
+    onDetails,
+    onRenew,
+    onReplace,
+    onDelete,
+}: CertificateTableProps) {
     const { t } = useTranslationStore()
     return useMemo<Array<ColumnDef<ClientTableFeatures, CertificateSummary>>>(
         () => [
@@ -87,11 +98,18 @@ export default function useCertificatesTableColumns(actions: CertificateTablePro
                 enableGlobalFilter: false,
                 cell: ({ row }) =>
                     createElement(CertificateTableActions, {
-                        ...actions,
+                        canRenew,
+                        canUpdate,
+                        canDelete,
+                        isPending,
+                        onDetails,
+                        onRenew,
+                        onReplace,
+                        onDelete,
                         certificate: row.original,
                     }),
             },
         ],
-        [actions, t],
+        [canDelete, canRenew, canUpdate, isPending, onDelete, onDetails, onRenew, onReplace, t],
     )
 }
