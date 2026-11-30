@@ -1,7 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import { realpath } from 'node:fs/promises'
-import { isAbsolute, resolve, sep } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import { z } from 'zod'
 
 import { SESSION_COOKIE_NAME } from '@/config/auth.config.ts'
@@ -22,6 +22,8 @@ import { uiProblems } from './transport.server.ts'
 
 const recordId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/u)
 const maxCallBytes = 1_048_576
+// A reply holds one payload of at most 1 MiB and a small envelope around it.
+const maxReplyBytes = maxCallBytes + 65_536
 const callTimeoutMs = 15_000
 const assetPath = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/u
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -90,10 +92,10 @@ async function owner(request: Request) {
     return session !== null && hasOwnerRole(session.user.roles)
 }
 
-/** The body as text, or undefined once it grows past `limit` bytes; nothing more is buffered. */
-async function readLimited(request: Request, limit: number) {
-    if (!request.body) return undefined
-    const reader = request.body.getReader()
+/** A body as text, or undefined once it grows past `limit` bytes; nothing more is buffered. */
+async function readLimited(body: ReadableStream<Uint8Array> | null, limit: number) {
+    if (!body) return undefined
+    const reader = body.getReader()
     const chunks: Uint8Array[] = []
     let size = 0
     try {
@@ -122,8 +124,10 @@ async function asset(request: Request, path: string, origin: string, directory: 
     if (!mime) return new Response(null, { status: 403 })
     const root = await realpath(directory).catch(() => undefined)
     const file = root ? await realpath(resolve(root, path)).catch(() => undefined) : undefined
-    // Links inside the directory may not lead out of it.
-    if (!root || !file?.startsWith(root + sep)) return undefined
+    // Links inside the directory may not lead out of it, also when the directory is a root.
+    if (!root || !file) return undefined
+    const inside = relative(root, file)
+    if (!inside || inside.startsWith('..') || isAbsolute(inside)) return undefined
     return new Response(Bun.file(file), {
         headers: noStore({
             'Content-Type': mime,
@@ -140,7 +144,7 @@ async function call(request: Request, origin: string): Promise<Response> {
         request.headers.get('sec-fetch-site') !== 'same-origin'
     )
         return answer({ ok: false, problem: uiProblems.forbidden.document() })
-    const body = await readLimited(request, maxCallBytes)
+    const body = await readLimited(request.body, maxCallBytes)
     let decoded: unknown
     try {
         decoded = body === undefined ? undefined : JSON.parse(body)
@@ -167,7 +171,10 @@ async function call(request: Request, origin: string): Promise<Response> {
             signal: AbortSignal.timeout(callTimeoutMs),
             redirect: 'error',
         })
-        const reply = devAnswer.safeParse(await response.json())
+        // The dev host's answer is read with a bound too, before it is decoded.
+        const text = await readLimited(response.body, maxReplyBytes)
+        if (text === undefined) throw new Error('The dev host answered too much')
+        const reply = devAnswer.safeParse(JSON.parse(text))
         if (!reply.success) throw new Error('The dev host answered no app UI result')
         if (reply.data.ok) return answer(reply.data)
         const { status, code, title, type } = reply.data.problem

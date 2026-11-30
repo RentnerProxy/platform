@@ -10,7 +10,10 @@ import type { AppUiDevPreviewStatus } from './Types/app-ui-dev-preview.types.ts'
 export const readAppUiDevPreviewStatusHandler = createServerFn({ method: 'GET' }).handler(
     async (): Promise<AppUiDevPreviewStatus> => {
         setResponseHeader('Cache-Control', 'private, no-store')
-        const session = await getCurrentSessionService().catch(() => null)
+        // A failed lookup fails the call, so the page offers a retry instead of a disabled preview.
+        const session = await getCurrentSessionService().catch(() => {
+            throw new Error('The session could not be read.')
+        })
         // The preview is owner-only; everyone else learns nothing about its configuration.
         if (!session || !hasOwnerRole(session.user.roles)) return { directory: null, api: null }
         return { directory: appUiDevDirectory() ?? null, api: appUiDevApi()?.href ?? null }

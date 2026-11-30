@@ -69,7 +69,8 @@ export default function useAppUiDevPreviewLogic({
             dialogs: listEntries(search.dialogs),
             slots: [dialog ? 'proxyHostTab' : 'navigation'],
             events: [],
-            permissionKeys: listEntries(search.keys),
+            // The summary carries the keys unique and in ASCII order, like the platform's.
+            permissionKeys: listEntries(search.keys).toSorted(),
             hostColumns: [],
             hostActions: [],
             pages: [],

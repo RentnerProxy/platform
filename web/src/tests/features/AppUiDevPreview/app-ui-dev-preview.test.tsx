@@ -253,12 +253,12 @@ describe('app UI dev preview page', () => {
         const keys = container.querySelector<HTMLInputElement>('input[name="keys"]')
         if (!name || !keys) throw new Error('Settings fields are missing')
         await setInputValue(name, 'Monitoring')
-        await setInputValue(keys, 'monitor-read,monitor-write')
+        await setInputValue(keys, 'monitor-write,monitor-read,monitor-write')
         await click(button('Apply'))
         expect(changes.at(-1)).toEqual({
             ...search,
             name: 'Monitoring',
-            keys: 'monitor-read,monitor-write',
+            keys: 'monitor-write,monitor-read,monitor-write',
         })
         await render()
         expect(frame().source.nonce).toBe('dev-2')

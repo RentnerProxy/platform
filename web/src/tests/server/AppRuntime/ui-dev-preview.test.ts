@@ -27,10 +27,15 @@ await writeFile(join(root, 'outside.js'), 'export const outside = true')
 await symlink(root, join(ui, 'linked'), 'junction')
 
 const received: unknown[] = []
+let redirectTargetHits = 0
 const devHost = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
+        if (new URL(request.url).pathname === '/target') {
+            redirectTargetHits += 1
+            return Response.json({ ok: true, payload: { followed: true } })
+        }
         const body = (await request.json()) as { operationId: string; payload: unknown }
         received.push(body)
         if (body.operationId === 'echo') return Response.json({ ok: true, payload: body.payload })
@@ -39,7 +44,12 @@ const devHost = Bun.serve({
                 ok: false,
                 problem: { status: 409, code: 'conflict', title: 'The entry changed.' },
             })
-        if (body.operationId === 'moved') return Response.redirect('http://127.0.0.1:1/', 302)
+        // A redirect to a route that would answer well: refusing it is the only way to fail.
+        if (body.operationId === 'moved') return Response.redirect(new URL('/target', request.url), 302)
+        if (body.operationId === 'flood')
+            return new Response(`{"ok":true,"payload":{"text":"${'x'.repeat(1_200_000)}"}}`, {
+                headers: { 'Content-Type': 'application/json' },
+            })
         return Response.json({ ok: 'maybe' })
     },
 })
@@ -205,13 +215,14 @@ describe('app UI dev preview operations', () => {
     })
 
     test('reports an unusable dev host answer as unavailable upstream', async () => {
-        for (const id of ['garbage', 'moved']) {
+        for (const id of ['garbage', 'moved', 'flood']) {
             // oxlint-disable-next-line no-await-in-loop -- Each case reads its own response.
             const result = (await (await call(operation(id))).json()) as {
                 problem: { code: string; requestId: string }
             }
             expect(result.problem).toMatchObject({ code: 'appUnavailable', requestId: 'request-1' })
         }
+        expect(redirectTargetHits).toBe(0)
     })
 
     test('explains the missing dev host instead of calling anything', async () => {
@@ -243,6 +254,8 @@ describe('app UI dev preview operations', () => {
             await call(operation('echo', { text: 'x'.repeat(1_048_576) })),
             // Fewer than 1 MiB characters, but more than 1 MiB of UTF-8.
             await call(operation('echo', { text: 'é'.repeat(600_000) })),
+            // A small payload whose body alone exceeds 1 MiB: only the body limit refuses it.
+            await call(' '.repeat(1_048_576) + JSON.stringify(operation('echo'))),
         ]
         for (const response of invalid) {
             // oxlint-disable-next-line no-await-in-loop -- Each case reads its own response.
