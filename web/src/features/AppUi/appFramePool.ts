@@ -75,15 +75,23 @@ type Entry = PooledFrame & {
 
 const opening: PooledFrameState = { phase: 'opening' }
 
-/** One key per document: the session, the app generation, the slot and the host. */
-export function appFrameKey({ sessionId, app, slot, hostId }: AppFrameRequest) {
+/**
+ * One key per document: the session, the app generation, the slot, the host and the route it
+ * starts on. A frame opened for one action never shows up in the dialog of another.
+ */
+export function appFrameKey({ sessionId, app, slot, hostId, route }: AppFrameRequest) {
     return JSON.stringify([
         sessionId,
         app.installationId,
         app.generation,
         slot ?? null,
         hostId ?? null,
+        route,
     ])
+}
+
+function appKey({ installationId, generation }: Pick<AppUiSummary, 'installationId' | 'generation'>) {
+    return `${installationId}:${generation}`
 }
 
 export function createAppFramePool({
@@ -92,6 +100,8 @@ export function createAppFramePool({
 }: { readonly ttlMs?: number; readonly maxWaiting?: number } = {}) {
     const entries = new Map<string, Entry>()
     const listeners = new Set<() => void>()
+    // App generations that answered with their own document, which the pool cannot show.
+    const ownDocuments = new Set<string>()
     let frames: readonly PooledFrame[] = []
 
     function changed() {
@@ -155,8 +165,13 @@ export function createAppFramePool({
             return () => listeners.delete(listener)
         },
 
+        /** Whether this app generation draws its own document; it opens with its view instead. */
+        rendersOwnDocument: (app: Pick<AppUiSummary, 'installationId' | 'generation'>) =>
+            ownDocuments.has(appKey(app)),
+
         /** Starts the frame for a request the user is about to open. */
         prewarm(request: AppFrameRequest) {
+            if (ownDocuments.has(appKey(request.app))) return
             const existing = find(request)
             if (existing?.viewRef) return
             if (existing && existing.current.phase !== 'ended') {
@@ -208,6 +223,8 @@ export function createAppFramePool({
         update(frame: PooledFrame, state: PooledFrameState) {
             const entry = entryOf(frame)
             if (!entry) return
+            if (state.phase === 'open' && state.rendering === 'frame')
+                ownDocuments.add(appKey(entry.request.app))
             entry.current = state
             for (const listener of entry.listeners) listener()
             // A frame nobody shows yet and that ended is of no use anymore.

@@ -131,10 +131,10 @@ function PooledFrameDocument({
                 }
             },
             onRemoteMutate: (records) => frame.store.apply(records),
-            // Until a view shows the frame, the app cannot talk to the user.
-            onToast: (message) => {
-                if (frame.view()) showAppToast(app.name, message)
-            },
+            // Until a view shows the frame, the app cannot talk to the user, and what it tries
+            // does not use up the toasts it may show once it is shown.
+            mayToast: () => frame.view() !== null,
+            onToast: (message) => showAppToast(app.name, message),
             onNavigate: (route) => frame.view()?.onNavigate(route),
             onDialog: (request: AppUiDialogRequest, settle) => {
                 if (!frame.view()) {

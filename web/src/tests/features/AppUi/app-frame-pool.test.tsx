@@ -118,6 +118,34 @@ describe('app frame pool', () => {
     })
 })
 
+describe('what a frame opened ahead is for', () => {
+    test('a frame opened for one route is not shown for another of the same host', () => {
+        const pool = createAppFramePool()
+        pool.prewarm({ ...request, route: 'overview' })
+        const [warm] = pool.frames()
+        const shown = pool.adopt(request, view)
+        expect(shown).not.toBe(warm!)
+        expect(shown.request.route).toBe('host')
+        // The other one still waits for its own action.
+        expect(warm?.view()).toBeNull()
+        pool.closeAll()
+    })
+
+    test('an app generation that draws its own document is not opened ahead again', () => {
+        const pool = createAppFramePool()
+        const shown = pool.adopt(request, view)
+        expect(pool.rendersOwnDocument(app)).toBe(false)
+        pool.update(shown, { phase: 'open', rendering: 'frame' })
+        expect(pool.rendersOwnDocument(app)).toBe(true)
+        // Another generation of the app may render remotely again.
+        expect(pool.rendersOwnDocument({ ...app, generation: app.generation + 1 })).toBe(false)
+        pool.release(shown)
+        pool.closeAll()
+        pool.prewarm({ ...request, hostId: 'other-host' })
+        expect(pool.frames()).toEqual([])
+    })
+})
+
 describe('pooled app frames in the page', () => {
     let root: ReturnType<typeof createRoot> | undefined
     afterEach(async () => {
@@ -200,9 +228,8 @@ describe('pooled app frames in the page', () => {
             tone: 'info' as const,
             text: 'Saved',
         }
-        // Not shown yet: no toast, and a confirmation is declined.
-        callbacks.onToast(saved)
-        expect(toastSpy).not.toHaveBeenCalled()
+        // Not shown yet: the bridge may not toast, and a confirmation is declined.
+        expect(callbacks.mayToast?.()).toBe(false)
         const settle = mock(() => {})
         callbacks.onDialog({ dialogId: 'pause', requestId: 'r1' } as never, settle)
         expect(settle).toHaveBeenCalledWith('cancelled')
@@ -213,6 +240,7 @@ describe('pooled app frames in the page', () => {
         expect(bindFrame).toHaveBeenCalledTimes(1)
         expect(container.textContent).toContain('Upstream healthy')
         expect(container.querySelector('output[aria-busy="true"]')).toBeNull()
+        expect(callbacks.mayToast?.()).toBe(true)
         callbacks.onToast(saved)
         expect(toastSpy).toHaveBeenCalledTimes(1)
 

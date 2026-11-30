@@ -99,8 +99,12 @@ export default function AppUiProvider({
     const busy = useRef<AppDialog | null>(null)
     const [dialog, setDialog] = useState<AppDialog | null>(null)
     const [framePool] = useState(createAppFramePool)
-    // A frame belongs to its session through its key; all of them close with the provider.
+    // A frame belongs to its session through its key; all of them close with the provider, and
+    // when the app UI turns off, for example during maintenance, as their documents go too.
     useEffect(() => () => framePool.closeAll(), [framePool])
+    useEffect(() => {
+        if (!enabled) framePool.closeAll()
+    }, [enabled, framePool])
 
     const settle = useCallback((outcome: DialogOutcome) => {
         const current = busy.current

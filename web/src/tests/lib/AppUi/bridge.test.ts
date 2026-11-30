@@ -408,6 +408,33 @@ describe('app UI remote rendering', () => {
         })
     })
 
+    test('drops toasts the platform may not show yet without using the budget', async () => {
+        const onToast = mock(() => {})
+        let shown = false
+        const navigated = Promise.withResolvers<void>()
+        const later = Promise.withResolvers<void>()
+        using connection = await connect('1.3.0', 'remote', {
+            onToast,
+            mayToast: () => shown,
+            onNavigate: (route: string) => (route === 'details' ? navigated : later).resolve(),
+        })
+        const toast = (text: string) =>
+            connection.session.postMessage(
+                { type: 'toast', ...binding, tone: 'info', text },
+                [],
+            )
+        for (let index = 0; index < 5; index += 1) toast(`Hidden ${index}`)
+        connection.session.postMessage({ type: 'navigate', ...binding, route: 'details' }, [])
+        await navigated.promise
+        expect(onToast).not.toHaveBeenCalled()
+
+        shown = true
+        for (let index = 0; index < 3; index += 1) toast(`Shown ${index}`)
+        connection.session.postMessage({ type: 'navigate', ...binding, route: 'overview' }, [])
+        await later.promise
+        expect(onToast).toHaveBeenCalledTimes(3)
+    })
+
     test('ignores toasts of older bridges', async () => {
         const onToast = mock(() => {})
         const navigated = Promise.withResolvers<void>()
