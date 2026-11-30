@@ -417,6 +417,33 @@
             "form": {
                 "conflict": "Die gespeicherten Werte haben sich inzwischen geändert. Verwirf deine Änderungen, um mit den aktuellen Werten weiterzumachen."
             }
+        },
+        "devPreview": {
+            "eyebrow": "Entwicklung",
+            "title": "App-UI-Vorschau",
+            "description": "Öffne die App-Oberfläche, an der du arbeitest, im Rahmen der Platform, als wäre die App installiert.",
+            "settings": "Vorschau-Einstellungen",
+            "surface": "Oberfläche",
+            "surfacePage": "Seite",
+            "surfaceDialog": "Dialog einer Hostzeile",
+            "bridge": "UI-Bridge",
+            "name": "App-Name",
+            "routes": "Routen",
+            "routesHint": "Durch Kommas getrennt; die erste öffnet sich standardmäßig.",
+            "keys": "Berechtigungsschlüssel",
+            "keysHint": "Die Manifest-Schlüssel, die der Vorschau-Nutzer hat, durch Kommas getrennt.",
+            "dialogs": "Bestätigungsdialoge",
+            "dialogsHint": "Die Dialog-IDs, die die App öffnen darf, durch Kommas getrennt.",
+            "host": "Host-ID",
+            "hostHint": "Die ID des Proxy-Hosts, für den sich der Dialog öffnet.",
+            "noHost": "Kein Host ausgewählt",
+            "apply": "Übernehmen",
+            "reload": "Neu laden",
+            "openDialog": "Dialog öffnen",
+            "missingDirectory": "Setze APP_UI_DEV_DIR auf den absoluten Ordner der gebauten App-Oberfläche und starte den Dev-Server neu.",
+            "missingApi": "Setze APP_UI_DEV_API auf den Loopback-Dev-Host deiner App, damit die Vorschau Operationen beantworten kann.",
+            "statusError": "Der Status der Vorschau konnte nicht gelesen werden.",
+            "ended": "Der App-Rahmen wurde beendet ({{reason}})."
         }
     },
     "quickSearch": {

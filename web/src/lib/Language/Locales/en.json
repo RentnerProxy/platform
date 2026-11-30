@@ -417,6 +417,33 @@
             "form": {
                 "conflict": "The saved values changed in the meantime. Discard your changes to continue with the current values."
             }
+        },
+        "devPreview": {
+            "eyebrow": "Development",
+            "title": "App UI preview",
+            "description": "Open the app UI you are building in the platform's own frame, as if the app were installed.",
+            "settings": "Preview settings",
+            "surface": "Surface",
+            "surfacePage": "Page",
+            "surfaceDialog": "Host row dialog",
+            "bridge": "UI bridge",
+            "name": "App name",
+            "routes": "Routes",
+            "routesHint": "Comma separated; the first one opens by default.",
+            "keys": "Permission keys",
+            "keysHint": "The manifest keys the preview user holds, comma separated.",
+            "dialogs": "Confirmation dialogs",
+            "dialogsHint": "The dialog IDs the app may open, comma separated.",
+            "host": "Host ID",
+            "hostHint": "The proxy host ID the dialog opens for.",
+            "noHost": "No host selected",
+            "apply": "Apply",
+            "reload": "Reload",
+            "openDialog": "Open dialog",
+            "missingDirectory": "Set APP_UI_DEV_DIR to the absolute folder of your app's built UI and restart the dev server.",
+            "missingApi": "Set APP_UI_DEV_API to your app's loopback dev host so the preview can answer operations.",
+            "statusError": "The preview status could not be read.",
+            "ended": "The app frame ended ({{reason}})."
         }
     },
     "quickSearch": {

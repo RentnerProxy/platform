@@ -419,6 +419,33 @@
             "form": {
                 "conflict": "I valori salvati sono cambiati nel frattempo. Annulla le modifiche per continuare con i valori attuali."
             }
+        },
+        "devPreview": {
+            "eyebrow": "Sviluppo",
+            "title": "Anteprima UI dell'app",
+            "description": "Apri l'interfaccia dell'app che stai sviluppando nel riquadro della piattaforma, come se l'app fosse installata.",
+            "settings": "Impostazioni dell'anteprima",
+            "surface": "Superficie",
+            "surfacePage": "Pagina",
+            "surfaceDialog": "Finestra di una riga host",
+            "bridge": "Bridge UI",
+            "name": "Nome dell'app",
+            "routes": "Route",
+            "routesHint": "Separate da virgole; la prima si apre per impostazione predefinita.",
+            "keys": "Chiavi di autorizzazione",
+            "keysHint": "Le chiavi del manifest dell'utente dell'anteprima, separate da virgole.",
+            "dialogs": "Finestre di conferma",
+            "dialogsHint": "Gli ID delle finestre che l'app può aprire, separati da virgole.",
+            "host": "ID host",
+            "hostHint": "L'ID dell'host proxy per cui si apre la finestra.",
+            "noHost": "Nessun host selezionato",
+            "apply": "Applica",
+            "reload": "Ricarica",
+            "openDialog": "Apri finestra",
+            "missingDirectory": "Imposta APP_UI_DEV_DIR sulla cartella assoluta della UI compilata della tua app e riavvia il server di sviluppo.",
+            "missingApi": "Imposta APP_UI_DEV_API sull'host di sviluppo loopback della tua app, così l'anteprima può rispondere alle operazioni.",
+            "statusError": "Non è stato possibile leggere lo stato dell'anteprima.",
+            "ended": "Il riquadro dell'app è terminato ({{reason}})."
         }
     },
     "quickSearch": {

@@ -1,0 +1,347 @@
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { Root } from 'react-dom/client'
+import type { AppFrameViewProps } from '@/features/AppUi/Types/app-frame-view.types.ts'
+import type { AppUiDevPreviewStatus } from '@/features/AppUiDevPreview/Types/app-ui-dev-preview.types.ts'
+import type { AppUiDevPreviewSearch } from '@/features/AppUiDevPreview/validation.ts'
+import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
+
+if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: 'https://platform.test/' })
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+let status: AppUiDevPreviewStatus = { directory: '/work/app/ui', api: null }
+const frames: AppFrameViewProps[] = []
+const openDialog = mock((_dialog: { mount: string; dialogId: string; appName: string }) => {})
+const cancelDialog = mock((_mount: string) => {})
+
+let statusFails = false
+await mock.module('@/features/AppUiDevPreview/middleware.ts', () => ({
+    readAppUiDevPreviewStatusHandler: async () => {
+        if (statusFails) throw new Error('The dev server is restarting')
+        return status
+    },
+}))
+await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
+    useAppUi: () => ({ theme: 'dark', openDialog, cancelDialog }),
+}))
+await mock.module('@/features/AppUi/Components/AppFrameView.tsx', () => ({
+    default: (props: AppFrameViewProps) => {
+        frames.push(props)
+        return <output data-frame={props.source.url} />
+    },
+}))
+
+const { act } = await import('react')
+const { createRoot } = await import('react-dom/client')
+const { default: AppUiDevPreviewPage } = await import('@/features/AppUiDevPreview/index.tsx')
+const { appUiDevPreviewSearch } = await import('@/features/AppUiDevPreview/validation.ts')
+
+const defaults = appUiDevPreviewSearch.parse({})
+let root: Root
+let container: HTMLDivElement
+let search: AppUiDevPreviewSearch
+const changes: AppUiDevPreviewSearch[] = []
+const originalFetch = globalThis.fetch
+
+async function render(next: AppUiDevPreviewSearch = search) {
+    search = next
+    const client = new QueryClient()
+    await act(async () => {
+        root.render(
+            withTestLanguage(
+                <QueryClientProvider client={client}>
+                    <AppUiDevPreviewPage
+                        search={search}
+                        onSearchChange={(value) => {
+                            changes.push(value)
+                            search = value
+                        }}
+                    />
+                </QueryClientProvider>,
+            ),
+        )
+    })
+    await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+}
+
+function frame() {
+    const last = frames.at(-1)
+    if (!last) throw new Error('No app frame was drawn')
+    return last
+}
+
+async function click(element: Element | null | undefined) {
+    if (!element) throw new Error('Nothing to click')
+    await act(async () => {
+        element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+    })
+}
+
+function button(text: string) {
+    return [...document.querySelectorAll('button')].find((item) => item.textContent === text)
+}
+
+async function setInputValue(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+        setter?.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+        await Promise.resolve()
+    })
+}
+
+beforeEach(() => {
+    status = { directory: '/work/app/ui', api: null }
+    statusFails = false
+    frames.length = 0
+    changes.length = 0
+    openDialog.mockClear()
+    cancelDialog.mockClear()
+    document.body.innerHTML = ''
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    search = { ...defaults, routes: 'overview,details', keys: 'monitor-read', dialogs: 'confirm' }
+})
+
+afterEach(async () => {
+    globalThis.fetch = originalFetch
+    await act(async () => root.unmount())
+})
+
+describe('app UI dev preview settings', () => {
+    test('fall back to a working preview for anything malformed', () => {
+        expect(defaults).toEqual({
+            surface: 'page',
+            bridge: '1.3.0',
+            routes: 'overview',
+            keys: '',
+            dialogs: '',
+            name: 'App preview',
+        })
+        expect(
+            appUiDevPreviewSearch.parse({
+                surface: 'popup',
+                bridge: '2.0.0',
+                routes: 'Bad Route',
+                route: '../x',
+                keys: 'Monitor',
+                dialogs: 'a,,b',
+                name: '   ',
+                host: 'Not A Host!',
+            }),
+        ).toEqual({ ...defaults, route: undefined, host: undefined })
+    })
+})
+
+describe('app UI dev preview page', () => {
+    test('draws the local build as an installed app page', async () => {
+        await render()
+        const current = frame()
+        expect(current.slot).toBe('navigation')
+        expect(current.source).toEqual({
+            nonce: 'dev-1',
+            url: '/__app-ui/dev-preview/index.html#nonce=dev-1&slot=navigation',
+        })
+        expect(current.theme).toBe('dark')
+        expect(current.route).toBe('overview')
+        expect(current.app).toMatchObject({
+            appId: 'dev.preview',
+            uiBridgeVersion: '1.3.0',
+            name: 'App preview',
+            routes: ['overview', 'details'],
+            dialogs: ['confirm'],
+            permissionKeys: ['monitor-read'],
+            slots: ['navigation'],
+        })
+        expect(document.body.textContent).toContain('Set APP_UI_DEV_API')
+
+        await act(async () => current.onNavigate('details'))
+        expect(changes.at(-1)?.route).toBe('details')
+        await render()
+        expect(frame().route).toBe('details')
+        expect(frame().source.nonce).toBe('dev-1')
+    })
+
+    test('asks for the build folder before drawing anything', async () => {
+        status = { directory: null, api: null }
+        await render()
+        expect(frames).toEqual([])
+        expect(document.body.textContent).toContain('Set APP_UI_DEV_DIR')
+        expect(document.body.textContent).not.toContain('Set APP_UI_DEV_API')
+    })
+
+    test('answers operations through the dev server and checks what comes back', async () => {
+        status = { directory: '/work/app/ui', api: 'http://127.0.0.1:8787/call' }
+        const requests: { url: string; body: unknown }[] = []
+        let answer: unknown = { ok: true, payload: { checks: 3 } }
+        globalThis.fetch = Object.assign(
+            async (input: string | URL | Request, init?: RequestInit) => {
+                requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+                return Response.json(answer)
+            },
+            { preconnect: originalFetch.preconnect },
+        )
+        await render()
+        const request = {
+            requestId: 'request-1',
+            operationId: 'checks-list',
+            idempotencyKey: 'key-1',
+            payload: { page: 1 },
+        }
+        const message = {
+            ...request,
+            type: 'apiRequest' as const,
+            installId: 'dev-preview',
+            installationGeneration: 1,
+            generation: 1,
+        }
+        const signal = new AbortController().signal
+        expect(await frame().onApiRequest(message, signal)).toEqual({
+            ok: true,
+            payload: { checks: 3 },
+        })
+        expect(requests).toEqual([
+            {
+                url: '/__app-ui/dev-preview/call',
+                body: { ...request, permissionKeys: ['monitor-read'] },
+            },
+        ])
+        answer = { ok: 'maybe' }
+        expect(await frame().onApiRequest(message, signal)).toMatchObject({
+            ok: false,
+            problem: { requestId: 'request-1', code: 'unavailable', status: 503 },
+        })
+        expect(document.body.textContent).not.toContain('Set APP_UI_DEV_API')
+    })
+
+    test('opens confirmations in the platform and closes them with the frame', async () => {
+        await render()
+        const settle = mock(() => {})
+        frame().onDialog({ dialogId: 'confirm' } as never, settle)
+        expect(openDialog).toHaveBeenCalledWith({
+            appName: 'App preview',
+            dialogId: 'confirm',
+            mount: 'dev-1',
+            settle,
+        })
+        frame().onEnded?.()
+        expect(cancelDialog).toHaveBeenCalledWith('dev-1')
+    })
+
+    test('shows why the frame ended and reloads it with a new session', async () => {
+        await render()
+        await act(async () => frame().onDisconnect('disconnected'))
+        expect(container.querySelector('[data-frame]')).toBeNull()
+        expect(document.body.textContent).toContain('The app frame ended (disconnected).')
+        const reloads = [...container.querySelectorAll('button')].filter(
+            (item) => item.textContent === 'Reload',
+        )
+        await click(reloads.at(-1))
+        expect(container.querySelector('[data-frame]')).not.toBeNull()
+        expect(frame().source.nonce).toBe('dev-2')
+    })
+
+    test('applies edited settings and opens a fresh frame for them', async () => {
+        await render()
+        const name = container.querySelector<HTMLInputElement>('input[name="name"]')
+        const keys = container.querySelector<HTMLInputElement>('input[name="keys"]')
+        if (!name || !keys) throw new Error('Settings fields are missing')
+        await setInputValue(name, 'Monitoring')
+        await setInputValue(keys, 'monitor-write,monitor-read,monitor-write')
+        await click(button('Apply'))
+        expect(changes.at(-1)).toEqual({
+            ...search,
+            name: 'Monitoring',
+            keys: 'monitor-write,monitor-read,monitor-write',
+        })
+        await render()
+        expect(frame().source.nonce).toBe('dev-2')
+        expect(frame().app).toMatchObject({
+            name: 'Monitoring',
+            permissionKeys: ['monitor-read', 'monitor-write'],
+        })
+    })
+
+    test('follows settings from browser history: a new frame and the draft, not for the route', async () => {
+        await render()
+        await render({ ...search, route: 'details' })
+        expect(frame().source.nonce).toBe('dev-1')
+        await render({ ...search, name: 'From history' })
+        expect(frame().source.nonce).toBe('dev-2')
+        expect(frame().app.name).toBe('From history')
+        expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe(
+            'From history',
+        )
+    })
+
+    test('offers to read the status again when it could not be read', async () => {
+        statusFails = true
+        await render()
+        expect(document.body.textContent).toContain('The preview status could not be read.')
+        expect(frames).toEqual([])
+        statusFails = false
+        await click(button('Try again'))
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+        expect(document.body.textContent).not.toContain('could not be read')
+        expect(frame().source.nonce).toBe('dev-1')
+    })
+
+    test('draws a host row dialog in the platform dialog surface', async () => {
+        const host = '0198d98a-0000-7000-8000-000000000001'
+        await render({ ...search, surface: 'dialog', host })
+        expect(frames).toEqual([])
+        await click(button('Open dialog'))
+        const current = frame()
+        expect(current.slot).toBe('proxyHostTab')
+        expect(current.app.slots).toEqual(['proxyHostTab'])
+        expect(current.source.url).toBe(
+            `/__app-ui/dev-preview/index.html#nonce=dev-2&slot=proxyHostTab&hostId=${host}`,
+        )
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain(host)
+        await click(button('Close'))
+        expect(document.querySelector('[data-frame]')).toBeNull()
+    })
+})
+
+describe('app UI dev preview route', () => {
+    test('exists only on the dev server and only for owners', async () => {
+        const registry = new Map<string, { beforeLoad: (input: unknown) => void }>()
+        await mock.module('@/features/Auth/middleware.ts', () => ({
+            getAuthStateHandler: async () => null,
+            logoutHandler: async () => ({ success: true }),
+        }))
+        await mock.module('@tanstack/react-router', () => ({
+            createFileRoute:
+                (path: string) => (options: { beforeLoad: (input: unknown) => void }) => {
+                    registry.set(path, options)
+                    return { options }
+                },
+            notFound: () => new Error('not-found'),
+            redirect: (options: { to: string }) => new Error(`redirect:${options.to}`),
+        }))
+        await import('@/routes/_authenticated/dev.app-ui.tsx')
+        const route = registry.get('/_authenticated/dev/app-ui')
+        const owner = { context: { user: { roles: ['owner'] } } }
+        const viewer = { context: { user: { roles: ['viewer'] } } }
+        // Bun reads import.meta.env from the process environment; Vite replaces it at build time.
+        const previous = process.env.DEV
+        try {
+            delete process.env.DEV
+            expect(() => route?.beforeLoad(owner)).toThrow('not-found')
+            process.env.DEV = 'true'
+            expect(() => route?.beforeLoad(owner)).not.toThrow()
+            expect(() => route?.beforeLoad(viewer)).toThrow('redirect:/')
+        } finally {
+            if (previous === undefined) delete process.env.DEV
+            else process.env.DEV = previous
+        }
+    })
+})

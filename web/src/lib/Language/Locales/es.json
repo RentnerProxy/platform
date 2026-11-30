@@ -419,6 +419,33 @@
             "form": {
                 "conflict": "Los valores guardados han cambiado mientras tanto. Descarta tus cambios para continuar con los valores actuales."
             }
+        },
+        "devPreview": {
+            "eyebrow": "Desarrollo",
+            "title": "Vista previa de la UI de la app",
+            "description": "Abre la interfaz de la app que estás creando en el marco de la plataforma, como si la app estuviera instalada.",
+            "settings": "Ajustes de la vista previa",
+            "surface": "Superficie",
+            "surfacePage": "Página",
+            "surfaceDialog": "Diálogo de fila de host",
+            "bridge": "Puente de UI",
+            "name": "Nombre de la app",
+            "routes": "Rutas",
+            "routesHint": "Separadas por comas; la primera se abre por defecto.",
+            "keys": "Claves de permiso",
+            "keysHint": "Las claves del manifiesto que tiene el usuario de la vista previa, separadas por comas.",
+            "dialogs": "Diálogos de confirmación",
+            "dialogsHint": "Los ID de diálogo que la app puede abrir, separados por comas.",
+            "host": "ID del host",
+            "hostHint": "El ID del host proxy para el que se abre el diálogo.",
+            "noHost": "Ningún host seleccionado",
+            "apply": "Aplicar",
+            "reload": "Recargar",
+            "openDialog": "Abrir diálogo",
+            "missingDirectory": "Define APP_UI_DEV_DIR con la carpeta absoluta de la UI compilada de tu app y reinicia el servidor de desarrollo.",
+            "missingApi": "Define APP_UI_DEV_API con el host de desarrollo loopback de tu app para que la vista previa pueda responder a las operaciones.",
+            "statusError": "No se pudo leer el estado de la vista previa.",
+            "ended": "El marco de la app terminó ({{reason}})."
         }
     },
     "quickSearch": {
