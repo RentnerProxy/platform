@@ -418,6 +418,12 @@
             },
             "form": {
                 "conflict": "I valori salvati sono cambiati nel frattempo. Annulla le modifiche per continuare con i valori attuali."
+            },
+            "carriedDrafts": {
+                "title": "L’app è stata aggiornata",
+                "restored": "Le modifiche non salvate sono state mantenute. Controllale e salva.",
+                "dropped": "Questi campi non esistono più e sono stati omessi: {{fields}}",
+                "dismiss": "Chiudi avviso"
             }
         },
         "devPreview": {

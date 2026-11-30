@@ -173,3 +173,71 @@ describe('remote form drafts', () => {
         other()
     })
 })
+
+describe('drafts carried across app generations', () => {
+    test('only changed fields travel, and they return when the same form arrives again', () => {
+        const old = form()
+        old.store.setValue('policy', 'interval', 120)
+        old.store.setValue('policy', 'domain', 'www.example.com')
+        const drafts = old.store.unsavedDrafts()
+        expect(Object.fromEntries(drafts)).toEqual({
+            policy: { interval: 120, domain: 'www.example.com' },
+        })
+
+        // The new generation's form has the interval but no domain field anymore.
+        const next = createRemoteFormStore()
+        next.carry(drafts)
+        const change = mock(() => {})
+        next.attach('policy', 'dialog')
+        next.registerField('policy', '7', 'interval', intervalRule)
+        next.sync(
+            'policy',
+            { ...saved, values: { interval: 60, enabled: true }, version: 'v2' },
+            { submit: () => {}, change },
+        )
+        const state = next.get('policy')
+        expect(state?.draft).toEqual({ interval: 120, enabled: true })
+        expect(state?.dirty).toBe(true)
+        // The app hears about the restored draft, so its own save state follows.
+        expect(change).toHaveBeenCalledWith({ interval: 120, enabled: true }, true, true)
+        expect(next.carryResult()).toEqual({ restored: 1, dropped: ['domain'] })
+
+        // A later update of the same form follows the usual rules again.
+        next.sync(
+            'policy',
+            { ...saved, values: { interval: 90, enabled: true }, version: 'v3' },
+            { submit: () => {}, change },
+        )
+        expect(next.get('policy')?.draft).toEqual({ interval: 90, enabled: true })
+    })
+
+    test('a clean form carries nothing, and drafts whose form never came travel on', () => {
+        const clean = form()
+        expect(clean.store.unsavedDrafts().size).toBe(0)
+
+        const waiting = createRemoteFormStore()
+        waiting.carry(new Map([['other', { note: 'kept' }]]))
+        expect(Object.fromEntries(waiting.unsavedDrafts())).toEqual({ other: { note: 'kept' } })
+        expect(waiting.carryResult()).toEqual({ restored: 0, dropped: [] })
+    })
+})
+
+describe('the draft handoff of one frame', () => {
+    test('passes drafts once, and only to a view of the same session, app, slot and host', async () => {
+        const { draftHandoff } = await import('@/features/AppUi/appDraftHandoffContext.ts')
+        const kept = { current: null }
+        const drafts = new Map([['policy', { interval: 120 }]])
+        const hostA = draftHandoff('["session",1,"proxyHostTab","a"]', kept)
+        hostA.keep(drafts)
+        expect(hostA.take()).toBe(drafts)
+        expect(hostA.take()).toBeUndefined()
+
+        hostA.keep(drafts)
+        // Another host, or a new session, never sees them; they are gone after the attempt.
+        expect(draftHandoff('["session",1,"proxyHostTab","b"]', kept).take()).toBeUndefined()
+        expect(hostA.take()).toBeUndefined()
+
+        hostA.keep(new Map())
+        expect(kept.current).toBeNull()
+    })
+})
