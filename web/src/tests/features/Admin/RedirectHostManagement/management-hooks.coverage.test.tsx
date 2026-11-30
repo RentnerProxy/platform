@@ -352,6 +352,12 @@ test('redirect row actions keep their identity while the page refreshes and a mu
     await hook.run((value) => value.handler.enable(host))
     await hook.waitFor((value) => !value.state.isMutating)
     const after = hook.current.handler
-    for (const name of ['openDelete', 'openDisable', 'enable', 'openEditor', 'openDuplicate'] as const)
+    for (const name of [
+        'openDelete',
+        'openDisable',
+        'enable',
+        'openEditor',
+        'openDuplicate',
+    ] as const)
         expect(after[name], name).toBe(before[name])
 })
