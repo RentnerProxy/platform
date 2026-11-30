@@ -104,8 +104,9 @@ liest Issues, der abschließende Release-Job schreibt Inhalte und liest Actions.
 Wiederverwendbare Workflows und Aufrufer begrenzen Rechte pro Job. Checkout-
 Zugangsdaten werden nicht persistiert. autofix.ci arbeitet über seine eigene App.
 
-Preview-Builds lesen nur den Build-Cache und schreiben keinen Cache. Dev und Release nutzen getrennte
-Buildx-Scopes (`dev`, `release-<channel>`). Publisher führen keine Quellskripte
+Preview-Builds lesen nur den Build-Cache und schreiben keinen Cache. Dev-Images lesen ebenfalls
+nur den Registry-Cache von main und schreiben keinen; Releases nutzen eigene Buildx-Scopes
+(`release-<channel>`). Publisher führen keine Quellskripte
 oder Images aus. Dev und Release sind jeweils serialisiert und werden nicht
 abgebrochen. Normale CI-Läufe ersetzen ältere Läufe desselben PRs; Compatibility
 und Reliability brechen nur ältere PR-Läufe ab.
@@ -114,9 +115,11 @@ und Reliability brechen nur ältere PR-Läufe ab.
 
 Die Dockerfiles kompilieren die Rust-Abhängigkeiten in einer eigenen Stage, die nur von
 `core/Cargo.toml` und `core/Cargo.lock` abhängt. **Build Cache** schreibt alle Stages nach
-jedem Main-Push in `ghcr.io/rentnerproxy/platform-build-cache`. PR-, Smoke-, Coverage- und
-Preview-Builds lesen diesen Cache anonym und bauen bei reinen Codeänderungen nur noch den
-Controller selbst. So bleibt der große Cargo-Layer außerhalb des 10-GB-Actions-Caches.
+jedem Main-Push in `ghcr.io/rentnerproxy/platform-build-cache`. PR-, Smoke-, Coverage-, Preview-
+und Dev-Image-Builds lesen diesen Cache anonym und bauen bei reinen Codeänderungen nur noch den
+Controller selbst. Die Build-Version ist kein Input des Controller-Schritts: Der Controller liest sie
+beim Start aus der Image-Identität (`/usr/share/rentnerproxy/backup-source.json`), sodass ein neues
+Dev-Image einen Controller aus dem Cache übernimmt, solange sich `core/` nicht ändert. So bleibt der große Cargo-Layer außerhalb des 10-GB-Actions-Caches.
 Das Cache-Paket muss öffentlich sichtbar sein, damit PRs von Forks und Dependabot es lesen.
 
 Alle Workflows mit Pflicht-Checks reagieren auf `merge_group`. Mit der Repository-Variable

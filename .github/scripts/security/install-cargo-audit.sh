@@ -22,8 +22,10 @@ release_url="https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0
 directory=$(mktemp -d "$RUNNER_TEMP/cargo-audit-install.XXXXXXXX")
 trap 'rm -rf -- "$directory"' EXIT
 
+# The release CDN sometimes answers with a status curl does not retry, such as 618. The checksum
+# below accepts only the exact archive, so retrying on any error is safe.
 curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --connect-timeout 15 --max-time 120 --retry 3 --retry-max-time 300 \
+    --connect-timeout 15 --max-time 120 --retry 3 --retry-max-time 300 --retry-all-errors \
     --output "$directory/$archive" "$release_url"
 printf '%s  %s\n' "$checksum" "$directory/$archive" | sha256sum --check --strict
 tar -xzf "$directory/$archive" -C "$directory" --strip-components=1 \
