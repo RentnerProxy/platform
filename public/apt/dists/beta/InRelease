@@ -7,8 +7,8 @@ Suite: beta
 Codename: beta
 Architectures: amd64 arm64
 Components: main
-Valid-Until: Mon, 28 Dec 2026 14:46:53 GMT
-Date: Mon, 23 Nov 2026 14:46:54 +0000
+Valid-Until: Mon, 04 Jan 2027 15:36:12 GMT
+Date: Mon, 30 Nov 2026 15:36:13 +0000
 MD5Sum:
  415aa3e3b92397363ac51b2d1715b62e             2669 main/binary-amd64/Packages
  bfbf6cf1a88422666705cb1ea1ce840a             1013 main/binary-amd64/Packages.gz
@@ -31,17 +31,17 @@ SHA512:
  1c8e13c1026c94924636859653eb514d64b86b3fb64b48618c62d3026283a3554f4e4a1da93b3b2ac60551fdc420d367ebd652814e6180d305a00db59a375352             1012 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEHDH7A2IKyeXyTyzwjhqMvhtoLLsFAmsEUd4ACgkQjhqMvhto
-LLt7IhAAr0Dn3VCdj086Zdd/JSCsbrMBwyrfgnkCGKlSQuJir6o171hXzGum75Wq
-h1o1nt/nY3ea6nLOku7yqaRpE2qwn/jsuxYC25OQTLgjZHBy2x7s8zd/YcIP1BQD
-OkbWioFDH6QdmOAs5o12/qqKYTebCkdowcILBzg8nWoJGZ82MuYzAd0ZkbO+Yzgh
-gBc8J8QIaSnNH3+yM8ktVQP/ZaijO6en/oYIKEaib/ZgazkXpHbDsHIkkza/gb9E
-LJrbRh/sFwIlL7O8fsejfL51vB6qO9LLNJ20nk9erLfm0yB6Dlthjgo1irlDSU9O
-8x2RZol+rJYTohPKdzH0u4pwlxm+LAlgfmVCQi7p9/VLhaIlj/LnLoRC5RRv4Cv6
-Yg+6T6goshlm/RHhAeHV/wKxKFEpkBsVOzwVFSWclKLYfw8uxeYpj5k2ClCGeZ4A
-wQvvu2AJwfqZ6tMUSst8BuUxSdaVQCrYgFxSiGJ3I4W17xEskIIHCeBUzEsShvMd
-o+JGiR6o3ypBz410jtNJemjym6LNh2DWLzeJ9NifwNFe0NnzxvnlTQvC6vqFJLdw
-4bf3qxbuJOCkqsZSZ+Q+OPXghcrZpGJr438fUXRNM3JeIBtM6knNMkHI5put43EG
-2gr/0JYYOrISOE2/iZOR9kVSuu+ixQUhedCG/BpEtTydvGd2n/Y=
-=k6tu
+iQIzBAEBCgAdFiEEHDH7A2IKyeXyTyzwjhqMvhtoLLsFAmsNl+0ACgkQjhqMvhto
+LLvGVg//T/nXIdAaOhDUo21lOK9lPQ7DD1JWfqSxm5ZVlrvfJBcC+8clF1sKs5AT
+BzJj/Stzzccl+uyPfRF+ucVwes89gbun+pmfxkfwloahGjzy4yaqEMuc+8c+wtoD
+AOj8VWBWK9Eo29xOZjWvDusmGYqcstv/gKYbye2f7+SJ/yGY39exgjKZ7i043kde
+vB0oxe+hFn1Y50XAdJWkaJaJSO5lD2ccIVc5hFZ0iS2kdtlsAAi17rR+OejereSk
+hx1W3duz6RX7sLjs7YRzdjGFTM6z32VsD3zTU25jiWFMcOc9v+da2UscD1eg3DS2
+xwtlptbgdTf15crOSmARX1V7UV4x/9upHaCgDMeTf8KNvrbmLsISrcR3k3YkJ3oe
+VlL8GKMF4PF3QuZRlb+e6xwskkGaLMuUu8Nrxy2NfszcXfJhLqCMR1p1ezr+EERx
+QEsLaEAspB6Ak9KxOQsaGhcGrziUgKqsyM9F3TN9haauRXKyZ+T7MhNgrkYWLR2O
+hvQHz2TNDivfZzQrE0fdu8KsTRtD9T/oHT2nExcMSX1lcoo6WBRtvrXqRbheXG9n
+EjJTuAM7Qi5WKF8slGJjl2Y5zsIOJSHXWJ2AgpMISXQ05Y2Y/wSJRTqyeKWesrwS
+a5ukitxH4CcFBHMyFNTYeYieV0Q7hmAzRkFqmpVKBxdhl1DJho4=
+=6sgB
 -----END PGP SIGNATURE-----
