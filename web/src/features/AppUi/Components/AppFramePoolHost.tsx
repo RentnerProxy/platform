@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+    useEffect,
+    useEffectEvent,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react'
 
 import type { AppUiApiRequest, AppUiDialogRequest } from '@/lib/AppUi/bridge.ts'
 import type { AppUiProblem, AppUiResult } from '@/lib/AppUi/contract.ts'
@@ -89,12 +96,16 @@ function PooledFrameDocument({
                     if (code === 'staleGeneration' && status === 409) refreshInventory()
                     pool.update(frame, {
                         phase: 'ended',
-                        reason: code === 'frameRevoked' && status === 401 ? 'revoked' : 'disconnected',
+                        reason:
+                            code === 'frameRevoked' && status === 401 ? 'revoked' : 'disconnected',
                     })
                     return
                 }
                 const url = new URL(result.src, window.location.origin)
-                if (url.origin !== window.location.origin || !url.pathname.startsWith(APP_UI_PREFIX)) {
+                if (
+                    url.origin !== window.location.origin ||
+                    !url.pathname.startsWith(APP_UI_PREFIX)
+                ) {
                     pool.update(frame, { phase: 'ended', reason: 'disconnected' })
                     return
                 }
@@ -130,7 +141,12 @@ function PooledFrameDocument({
                     settle('cancelled')
                     return
                 }
-                openDialog({ appName: app.name, dialogId: request.dialogId, mount: frame.nonce, settle })
+                openDialog({
+                    appName: app.name,
+                    dialogId: request.dialogId,
+                    mount: frame.nonce,
+                    settle,
+                })
             },
             onApiRequest: ({ requestId, operationId, idempotencyKey, payload }, signal) =>
                 callApi(

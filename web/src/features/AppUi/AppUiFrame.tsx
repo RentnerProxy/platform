@@ -74,7 +74,9 @@ type MountProps = FrameProps & {
 function AppUiMount(props: MountProps) {
     const ui = useAppUi()
     const pool = ui?.framePool
-    const [pooled, setPooled] = useState(() => pool !== undefined && supportsRemoteRendering(props.app))
+    const [pooled, setPooled] = useState(
+        () => pool !== undefined && supportsRemoteRendering(props.app),
+    )
     const showOwnFrame = useCallback(() => setPooled(false), [])
     if (!pooled || !pool) return <OwnFrameMount {...props} />
     const { app, sessionId, slot, hostId, route, fill, onNavigate, onRetry } = props

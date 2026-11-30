@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react'
 
 import type { RemoteUiEvent } from '@/lib/AppUi/remote-tree.ts'
 import type { AppUiRemoteEventDetail } from '@/lib/AppUi/session.ts'

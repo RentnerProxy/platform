@@ -1,5 +1,9 @@
 import type { AppUiSlot, AppUiSummary } from '@/lib/AppUi/contract.ts'
-import { createRemoteUiStore, type RemoteUiEvent, type RemoteUiStore } from '@/lib/AppUi/remote-tree.ts'
+import {
+    createRemoteUiStore,
+    type RemoteUiEvent,
+    type RemoteUiStore,
+} from '@/lib/AppUi/remote-tree.ts'
 import type { AppUiRemoteEventDetail } from '@/lib/AppUi/session.ts'
 
 /*
@@ -73,7 +77,13 @@ const opening: PooledFrameState = { phase: 'opening' }
 
 /** One key per document: the session, the app generation, the slot and the host. */
 export function appFrameKey({ sessionId, app, slot, hostId }: AppFrameRequest) {
-    return JSON.stringify([sessionId, app.installationId, app.generation, slot ?? null, hostId ?? null])
+    return JSON.stringify([
+        sessionId,
+        app.installationId,
+        app.generation,
+        slot ?? null,
+        hostId ?? null,
+    ])
 }
 
 export function createAppFramePool({

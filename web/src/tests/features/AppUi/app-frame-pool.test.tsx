@@ -50,7 +50,8 @@ await mock.module('@/lib/AppUi/session.ts', () => ({
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createAppFramePool, appFrameKey } = await import('@/features/AppUi/appFramePool.ts')
-const { default: AppFramePoolHost } = await import('@/features/AppUi/Components/AppFramePoolHost.tsx')
+const { default: AppFramePoolHost } =
+    await import('@/features/AppUi/Components/AppFramePoolHost.tsx')
 const { default: PooledAppFrameView } =
     await import('@/features/AppUi/Components/PooledAppFrameView.tsx')
 const { toast } = await import('@rentnerkev/toasts')

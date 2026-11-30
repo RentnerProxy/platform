@@ -111,9 +111,7 @@ export default function AppFrameView({
                         : undefined
                 }
             />
-            {rendering === 'pending' ? (
-                <AppContentSkeleton label={t('appUi.loading')} />
-            ) : null}
+            {rendering === 'pending' ? <AppContentSkeleton label={t('appUi.loading')} /> : null}
             {rendering === 'remote' ? (
                 <RemoteAppView store={remoteTree} onEvent={onRemoteEvent} fill={fill} />
             ) : null}

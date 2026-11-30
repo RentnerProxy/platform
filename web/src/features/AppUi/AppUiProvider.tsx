@@ -137,7 +137,18 @@ export default function AppUiProvider({
             },
             framePool,
         }),
-        [data, enabled, framePool, isError, isFetching, isPending, refetch, sessionId, settle, theme],
+        [
+            data,
+            enabled,
+            framePool,
+            isError,
+            isFetching,
+            isPending,
+            refetch,
+            sessionId,
+            settle,
+            theme,
+        ],
     )
 
     return (
