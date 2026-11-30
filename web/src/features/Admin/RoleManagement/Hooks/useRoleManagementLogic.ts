@@ -60,25 +60,28 @@ export default function useRoleManagementLogic({
             setSelectedRole(null)
         }
     }, [])
+    // A mutation result is a new object on every render, but its functions keep their identity,
+    // so the callbacks below keep theirs and the table does not rebuild its row actions.
+    const { reset: resetDelete, mutateAsync: deleteRole } = deleteMutation
     const openDelete = useCallback(
         (role: RoleManagementSummary) => {
             if (role.isSystem || role.userCount > 0) {
                 return
             }
 
-            deleteMutation.reset()
+            resetDelete()
             setDeleteTarget(role)
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const setDeleteOpen = useCallback(
         (open: boolean) => {
             if (!open) {
-                deleteMutation.reset()
+                resetDelete()
                 setDeleteTarget(null)
             }
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const confirmDelete = useCallback(async () => {
         if (!deleteTarget) {
@@ -86,9 +89,9 @@ export default function useRoleManagementLogic({
         }
 
         try {
-            await deleteMutation.mutateAsync(deleteTarget)
+            await deleteRole(deleteTarget)
         } catch {}
-    }, [deleteMutation, deleteTarget])
+    }, [deleteRole, deleteTarget])
     const handleFormSuccess = useCallback(() => {
         setShowCreate(false)
         setSelectedRole(null)

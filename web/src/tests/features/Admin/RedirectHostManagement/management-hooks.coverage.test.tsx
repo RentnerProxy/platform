@@ -334,3 +334,24 @@ test('redirect table filters domains and tags through row models and clears bulk
     await hook.run((value) => value.handler.handleClearSelection())
     expect(hook.current.state.bulkIds).toHaveLength(0)
 })
+
+// The table builds its columns from these handlers and remounts every row cell when one of them
+// changes, which closes an open row menu. A refresh or a running mutation must not change them.
+test('redirect row actions keep their identity while the page refreshes and a mutation runs', async () => {
+    const hook = await renderLogicHook(() =>
+        useManagement({ permissions: Object.values(PERMISSIONS) }),
+    )
+    dispose = hook.dispose
+    await hook.waitFor((value) => !value.state.isLoading)
+    const before = { ...hook.current.handler }
+    const loads = page.mock.calls.length
+    await hook.run(() =>
+        hook.client.invalidateQueries({ queryKey: redirectHostManagementQueryKeys.all }),
+    )
+    await hook.waitFor(() => page.mock.calls.length > loads)
+    await hook.run((value) => value.handler.enable(host))
+    await hook.waitFor((value) => !value.state.isMutating)
+    const after = hook.current.handler
+    for (const name of ['openDelete', 'openDisable', 'enable', 'openEditor', 'openDuplicate'] as const)
+        expect(after[name], name).toBe(before[name])
+})

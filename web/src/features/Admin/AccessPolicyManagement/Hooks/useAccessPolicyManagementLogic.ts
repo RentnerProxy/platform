@@ -124,26 +124,29 @@ export default function useAccessPolicyManagementLogic({
     const handleAccountsChange = useCallback(async () => {
         await invalidateAccessPoliciesCache(queryClient, true)
     }, [queryClient])
+    // A mutation result is a new object on every render, but its functions keep their identity,
+    // so the callbacks below keep theirs and the table does not rebuild its row actions.
+    const { reset: resetDelete, mutateAsync: deleteAccessPolicy } = deleteMutation
     const openDelete = useCallback(
         (policy: AccessPolicySummary) => {
             if (policy.assignedHostCount > 0) return
-            deleteMutation.reset()
+            resetDelete()
             setDeleteTarget(policy)
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const setDeleteOpen = useCallback(
         (open: boolean) => {
             if (!open) {
-                deleteMutation.reset()
+                resetDelete()
                 setDeleteTarget(null)
             }
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const confirmDelete = useCallback(async () => {
-        if (deleteTarget) await deleteMutation.mutateAsync(deleteTarget).catch(() => undefined)
-    }, [deleteMutation, deleteTarget])
+        if (deleteTarget) await deleteAccessPolicy(deleteTarget).catch(() => undefined)
+    }, [deleteAccessPolicy, deleteTarget])
     const handleFormSuccess = useCallback(() => {
         setShowCreate(false)
         setSelectedPolicy(null)

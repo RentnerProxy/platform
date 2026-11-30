@@ -172,19 +172,25 @@ export default function useRedirectHostManagementLogic({
         setShowCreate(false)
         setSelected(null)
     }, [])
+    // A mutation result is a new object on every render, but its functions keep their identity.
+    // The row actions close over the functions only, so the table keeps its columns and an open
+    // row menu stays open while the page refreshes.
+    const { reset: resetDelete } = deleteMutation
+    const { reset: resetDisable } = disableMutation
+    const { mutate: enableRedirectHost } = enableMutation
     const openDelete = useCallback(
         (host: RedirectHostSummary) => {
-            deleteMutation.reset()
+            resetDelete()
             setDeleteTarget(host)
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const openDisable = useCallback(
         (host: RedirectHostSummary) => {
-            disableMutation.reset()
+            resetDisable()
             setDisableTarget(host)
         },
-        [disableMutation],
+        [resetDisable],
     )
     useQuickAction('createRedirectHost', openCreate, canView && canCreate)
     return {
@@ -234,7 +240,7 @@ export default function useRedirectHostManagementLogic({
                 if (disableTarget)
                     await disableMutation.mutateAsync(disableTarget).catch(() => undefined)
             },
-            enable: (host: RedirectHostSummary) => enableMutation.mutate(host),
+            enable: enableRedirectHost,
             handleFormSuccess,
             openCreate,
             openDuplicate,
