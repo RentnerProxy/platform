@@ -78,6 +78,11 @@ export type AppUiSummary = {
      * slot has one page in the apps group, as before extensions existed.
      */
     pages: AppUiPage[]
+    /**
+     * Entry routes of the app's pages this user may not open; the page route refuses them. Absent
+     * for a summary without extensions.
+     */
+    deniedRoutes?: string[]
     /** The proxy host table columns this user may see. */
     hostColumns: AppUiHostColumn[]
     /** The proxy host row actions this user may open. */

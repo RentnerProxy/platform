@@ -47,7 +47,7 @@ let apps: NativeAppUi[]
 /** The grants and held app keys each installation has for this user. */
 let access: Record<string, { grants: string[]; held: string[] }>
 let policies: Record<string, AppUiOperationPolicy>
-let answers: Record<string, () => unknown>
+let answers: Record<string, (signal: AbortSignal) => unknown>
 const calls: { operationId: string; payload: unknown }[] = []
 
 const realAuthority = await import('@/server/AppRuntime/authority.server.ts')
@@ -100,15 +100,20 @@ void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
         const policy = policies[operationId]
         return policy ? Promise.resolve(policy) : Promise.reject(realTransport.uiProblems.missing)
     },
-    nativeAppUiCall: ({ operationId, payload }: { operationId: string; payload: unknown }) => {
+    nativeAppUiCall: (
+        { operationId, payload }: { operationId: string; payload: unknown },
+        signal: AbortSignal,
+    ) => {
         calls.push({ operationId, payload })
-        return Promise.resolve(answers[operationId]!())
+        return Promise.resolve(answers[operationId]!(signal))
     },
 }))
 
 const { readAppHostTables } = await import('@/server/AppRuntime/ui/host-table.server.ts')
-const read = (ids = [hostA, hostB, hostC]) =>
-    readAppHostTables('session', ids, AbortSignal.timeout(1_000))
+const read = (ids = [hostA, hostB, hostC], appTimeoutMs?: number) =>
+    readAppHostTables('session', ids, AbortSignal.timeout(1_000), {
+        ...(appTimeoutMs !== undefined && { appTimeoutMs }),
+    })
 
 beforeEach(() => {
     calls.length = 0
@@ -241,6 +246,46 @@ describe('readAppHostTables', () => {
             ['state', 'available'],
         ])
         expect(calls.map(({ operationId }) => operationId)).toEqual(['failing', 'get-cells'])
+    })
+
+    test('a late or oversized answer leaves only the columns of that app unavailable', async () => {
+        access = {
+            watcher: { grants: [hostA, hostB], held: ['read'] },
+            slow: { grants: [hostA, hostB], held: ['read'] },
+            large: { grants: [hostA, hostB], held: ['read'] },
+        }
+        policies = {
+            'get-cells': resultsPolicy,
+            'get-late-cells': resultsPolicy,
+            'get-large-cells': resultsPolicy,
+        }
+        // The slow app answers only when its deadline gives up on it.
+        answers['get-late-cells'] = (signal) =>
+            new Promise((_resolve, reject) =>
+                signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+            )
+        answers['get-large-cells'] = () => {
+            throw realTransport.uiProblems.tooLarge
+        }
+        apps = [
+            app('slow', [column('late', 'get-late-cells', 'read')]),
+            app('large', [column('large', 'get-large-cells', 'read')]),
+            ...apps,
+        ]
+        const started = performance.now()
+        const tables = await read(undefined, 50)
+        // Well inside the request's own second: the slow app did not hold up the others.
+        expect(performance.now() - started).toBeLessThan(900)
+        expect(
+            tables.map(({ installationId, columns }) => [
+                installationId,
+                columns.map(({ status }) => status),
+            ]),
+        ).toEqual([
+            ['slow', ['unavailable']],
+            ['large', ['unavailable']],
+            ['watcher', ['available']],
+        ])
     })
 
     test('withholds the cells when the operation permission is missing', async () => {
