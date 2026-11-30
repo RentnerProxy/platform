@@ -24,7 +24,6 @@ FROM controller-dependencies AS controller-build
 ARG TARGETOS
 ARG TARGETARCH
 COPY core/src ./src
-ARG RENTNERPROXY_BUILD_VERSION
 RUN --mount=type=cache,id=rentnerproxy-cargo-registry,target=/usr/local/cargo/registry \
     set -eu; \
     case "$TARGETOS/$TARGETARCH" in \
@@ -33,7 +32,7 @@ RUN --mount=type=cache,id=rentnerproxy-cargo-registry,target=/usr/local/cargo/re
         *) echo 'Unsupported controller platform' >&2; exit 1 ;; \
     esac; \
     test "$(rustc -vV | sed -n 's/^host: //p')" = "$rust_host"; \
-    RENTNERPROXY_BUILD_VERSION="${RENTNERPROXY_BUILD_VERSION:-}" cargo build --locked --release; \
+    cargo build --locked --release; \
     linkage=$(readelf --wide --program-headers --dynamic target/release/rentnerproxy-controller); \
     if printf '%s\n' "$linkage" | grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)'; then \
         echo 'Expected a static musl controller' >&2; exit 1; \
