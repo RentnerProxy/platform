@@ -72,3 +72,35 @@ test('only aggregate invalidation revision leaves the reader, including desired 
     digest = 'invalid'
     await expect(read('proxy-hosts')).rejects.toThrow('Invalid live database digest')
 })
+
+test('recovery telemetry that moves on every read keeps the revision, so pages do not refetch', async () => {
+    let runtime: ProxyRuntimeStatus = {
+        available: true,
+        running: true,
+        activeRevision: 'active',
+        lastApplyAt: null,
+        recovery: {
+            workerRunning: true,
+            completedTicks: 529,
+            lastCompletedAgeSeconds: 3,
+            circuitOpen: false,
+            restartsInWindow: 0,
+            faults: 0,
+            consecutiveProbeFailures: 0,
+        },
+    }
+    const read = createProxyLiveRevisionReader({
+        authorize: async () => undefined,
+        readDigest: async () => 'a'.repeat(64),
+        readRuntime: async () => runtime,
+    })
+    const first = await read('proxy-hosts')
+    runtime = {
+        ...runtime,
+        recovery: { ...runtime.recovery!, completedTicks: 530, lastCompletedAgeSeconds: 1 },
+    }
+    expect(await read('proxy-hosts')).toEqual(first)
+    // What the pages show still moves the revision, also when the recovery circuit opens.
+    runtime = { ...runtime, available: false }
+    expect(await read('proxy-hosts')).not.toEqual(first)
+})

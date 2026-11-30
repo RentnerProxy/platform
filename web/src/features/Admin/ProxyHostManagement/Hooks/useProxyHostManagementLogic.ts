@@ -223,6 +223,13 @@ export default function useProxyHostManagementLogic({
                 title: t('toast.titles.error'),
             }),
     })
+    // A mutation result is a new object on every render, but its functions keep their identity.
+    // The row actions close over the functions only, so the table keeps its columns and an open
+    // row menu stays open while the page refreshes.
+    const { reset: resetDelete, mutateAsync: deleteProxyHost } = deleteMutation
+    const { reset: resetDisable, mutateAsync: disableProxyHost } = disableMutation
+    const { mutate: enableProxyHost } = enableMutation
+    const { mutate: applyRuntime } = applyMutation
     const openCertificateRequest = useCallback((proxyHost: ProxyHostSummary) => {
         setDuplicateSource(null)
         setConfigTarget(null)
@@ -283,51 +290,51 @@ export default function useProxyHostManagementLogic({
     }, [])
     const openDelete = useCallback(
         (proxyHost: ProxyHostSummary) => {
-            deleteMutation.reset()
+            resetDelete()
             setDeleteTarget(proxyHost)
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const openDisable = useCallback(
         (proxyHost: ProxyHostSummary) => {
-            disableMutation.reset()
+            resetDisable()
             setDisableTarget(proxyHost)
         },
-        [disableMutation],
+        [resetDisable],
     )
     const setDeleteOpen = useCallback(
         (open: boolean) => {
             if (!open) {
-                deleteMutation.reset()
+                resetDelete()
                 setDeleteTarget(null)
             }
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const setDisableOpen = useCallback(
         (open: boolean) => {
             if (!open) {
-                disableMutation.reset()
+                resetDisable()
                 setDisableTarget(null)
             }
         },
-        [disableMutation],
+        [resetDisable],
     )
     const confirmDelete = useCallback(async () => {
-        if (deleteTarget) await deleteMutation.mutateAsync(deleteTarget).catch(() => undefined)
-    }, [deleteMutation, deleteTarget])
+        if (deleteTarget) await deleteProxyHost(deleteTarget).catch(() => undefined)
+    }, [deleteProxyHost, deleteTarget])
     const confirmDisable = useCallback(async () => {
-        if (disableTarget) await disableMutation.mutateAsync(disableTarget).catch(() => undefined)
-    }, [disableMutation, disableTarget])
+        if (disableTarget) await disableProxyHost(disableTarget).catch(() => undefined)
+    }, [disableProxyHost, disableTarget])
     const enable = useCallback(
         (proxyHost: ProxyHostSummary) => {
-            enableMutation.mutate(proxyHost)
+            enableProxyHost(proxyHost)
         },
-        [enableMutation],
+        [enableProxyHost],
     )
     const apply = useCallback(() => {
-        applyMutation.mutate()
-    }, [applyMutation])
+        applyRuntime()
+    }, [applyRuntime])
     const handleCertificateRequestSuccess = useCallback(() => {
         setCertificateRequestTarget(null)
         runAction(() => invalidateProxyHostManagementCache(queryClient))

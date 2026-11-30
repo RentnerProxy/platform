@@ -74,22 +74,25 @@ export default function useBasicAuthAccountsLogic({
             }),
     })
 
+    // A mutation result is a new object on every render, but its functions keep their identity,
+    // so the callbacks below keep theirs and the table does not rebuild its row actions.
+    const { reset: resetDelete, mutateAsync: deleteAccount } = deleteMutation
     const openCreate = useCallback(() => {
         if (!canUpdate || (accountsQuery.data?.length ?? 0) >= MAX_BASIC_AUTH_ACCOUNTS_PER_POLICY)
             return
-        deleteMutation.reset()
+        resetDelete()
         setFormAccount(null)
         setShowForm(true)
-    }, [accountsQuery.data?.length, canUpdate, deleteMutation])
+    }, [accountsQuery.data?.length, canUpdate, resetDelete])
 
     const openEdit = useCallback(
         (account: BasicAuthAccount) => {
             if (!canUpdate) return
-            deleteMutation.reset()
+            resetDelete()
             setFormAccount(account)
             setShowForm(true)
         },
-        [canUpdate, deleteMutation],
+        [canUpdate, resetDelete],
     )
 
     const setFormOpen = useCallback((nextOpen: boolean) => {
@@ -102,25 +105,25 @@ export default function useBasicAuthAccountsLogic({
             if (!canUpdate) return
             setShowForm(false)
             setFormAccount(null)
-            deleteMutation.reset()
+            resetDelete()
             setDeleteTarget(account)
         },
-        [canUpdate, deleteMutation],
+        [canUpdate, resetDelete],
     )
 
     const setDeleteOpen = useCallback(
         (nextOpen: boolean) => {
             if (!nextOpen) {
-                deleteMutation.reset()
+                resetDelete()
                 setDeleteTarget(null)
             }
         },
-        [deleteMutation],
+        [resetDelete],
     )
 
     const confirmDelete = useCallback(async () => {
-        if (deleteTarget) await deleteMutation.mutateAsync(deleteTarget).catch(() => undefined)
-    }, [deleteMutation, deleteTarget])
+        if (deleteTarget) await deleteAccount(deleteTarget).catch(() => undefined)
+    }, [deleteAccount, deleteTarget])
 
     const handleFormSuccess = useCallback(async () => {
         setShowForm(false)
@@ -134,11 +137,11 @@ export default function useBasicAuthAccountsLogic({
                 setShowForm(false)
                 setFormAccount(null)
                 setDeleteTarget(null)
-                deleteMutation.reset()
+                resetDelete()
             }
             onOpenChange(nextOpen)
         },
-        [deleteMutation, onOpenChange],
+        [resetDelete, onOpenChange],
     )
 
     return {

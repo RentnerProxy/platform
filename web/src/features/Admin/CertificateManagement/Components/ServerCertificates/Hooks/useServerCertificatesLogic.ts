@@ -140,12 +140,15 @@ export default function useServerCertificatesLogic({
         },
         [renewMutation],
     )
+    // A mutation result is a new object on every render, but its functions keep their identity,
+    // so the callbacks below keep theirs and the table does not rebuild its row actions.
+    const { reset: resetDelete, mutateAsync: deleteCertificate } = deleteMutation
     const openDelete = useCallback(
         (certificate: CertificateSummary) => {
-            deleteMutation.reset()
+            resetDelete()
             setDeleteTarget(certificate)
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const setDetailsDialogOpen = useCallback(
         (open: boolean) => {
@@ -171,18 +174,18 @@ export default function useServerCertificatesLogic({
     const setDeleteDialogOpen = useCallback(
         (open: boolean) => {
             if (!open) {
-                deleteMutation.reset()
+                resetDelete()
                 setDeleteTarget(null)
             }
         },
-        [deleteMutation],
+        [resetDelete],
     )
     const confirmRenew = useCallback(async () => {
         if (renewTarget) await renewMutation.mutateAsync(renewTarget.id).catch(() => undefined)
     }, [renewMutation, renewTarget])
     const confirmDelete = useCallback(async () => {
-        if (deleteTarget) await deleteMutation.mutateAsync(deleteTarget.id).catch(() => undefined)
-    }, [deleteMutation, deleteTarget])
+        if (deleteTarget) await deleteCertificate(deleteTarget.id).catch(() => undefined)
+    }, [deleteCertificate, deleteTarget])
     const handleFormSuccess = useCallback(
         async (certificateId?: string) => {
             // The mutation already succeeded; refresh failures remain query errors.
