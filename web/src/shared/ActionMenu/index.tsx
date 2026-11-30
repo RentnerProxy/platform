@@ -6,9 +6,9 @@ import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import useActionMenuLogic from './Hooks/useActionMenuLogic.ts'
 import type { ActionMenuProps } from './Types/action-menu.types.ts'
 
-export function ActionMenu({ items, ariaLabel, openOnHover = true }: ActionMenuProps) {
+export function ActionMenu({ items, ariaLabel, openOnHover = true, onOpenChange }: ActionMenuProps) {
     const { t } = useTranslationStore()
-    const { state, handler } = useActionMenuLogic(items)
+    const { state, handler } = useActionMenuLogic(items, onOpenChange)
 
     return (
         <Menu

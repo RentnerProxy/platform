@@ -44,6 +44,8 @@ export interface AppHostTableCellProps {
     readonly view: AppHostCellView
     readonly hostName: string
     readonly onOpen?: (() => void) | undefined
+    /** The user is about to open the cell's action. */
+    readonly onIntent?: (() => void) | undefined
 }
 
 export interface AppHostActionDialogProps {

@@ -3,6 +3,7 @@ import {
     createContext,
     useCallback,
     useContext,
+    useEffect,
     useMemo,
     useRef,
     useState,
@@ -16,6 +17,8 @@ import { PERMISSIONS } from '@/config/permissions.config.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { Modal } from '@/shared/Modal/index.tsx'
 import { ModalActionButton, ModalCancelButton } from '@/shared/Modal/Components/ModalActions.tsx'
+import { createAppFramePool, type AppFramePool } from './appFramePool.ts'
+import AppFramePoolHost from './Components/AppFramePoolHost.tsx'
 import { listAppUisHandler } from './middleware.ts'
 
 type DialogOutcome = 'confirmed' | 'cancelled'
@@ -36,6 +39,8 @@ type AppUiContext = {
     refresh: () => Promise<AppUiSummary[]>
     openDialog: (dialog: AppDialog) => void
     cancelDialog: (mount: string) => void
+    /** App frames opened ahead of a click and the frames dialogs show. */
+    framePool: AppFramePool
 }
 
 const appUiContext = createContext<AppUiContext | null>(null)
@@ -82,6 +87,9 @@ export default function AppUiProvider({
     })
     const busy = useRef<AppDialog | null>(null)
     const [dialog, setDialog] = useState<AppDialog | null>(null)
+    const [framePool] = useState(createAppFramePool)
+    // A frame belongs to its session through its key; all of them close with the provider.
+    useEffect(() => () => framePool.closeAll(), [framePool])
 
     const settle = useCallback((outcome: DialogOutcome) => {
         const current = busy.current
@@ -90,6 +98,9 @@ export default function AppUiProvider({
         current?.settle(outcome)
     }, [])
     const { data, isError, isFetching, isPending, refetch } = inventory
+    const refreshInventory = useCallback(() => {
+        if (enabled) void refetch().catch(() => undefined)
+    }, [enabled, refetch])
     const context = useMemo<AppUiContext>(
         () => ({
             apps: enabled && !isError ? (data ?? []) : [],
@@ -113,13 +124,23 @@ export default function AppUiProvider({
             cancelDialog: (mount) => {
                 if (busy.current?.mount === mount) settle('cancelled')
             },
+            framePool,
         }),
-        [data, enabled, isError, isFetching, isPending, refetch, sessionId, settle, theme],
+        [data, enabled, framePool, isError, isFetching, isPending, refetch, sessionId, settle, theme],
     )
 
     return (
         <appUiContext.Provider value={context}>
             {children}
+            {enabled ? (
+                <AppFramePoolHost
+                    pool={framePool}
+                    theme={theme}
+                    openDialog={context.openDialog}
+                    cancelDialog={context.cancelDialog}
+                    refresh={refreshInventory}
+                />
+            ) : null}
             <Modal
                 open={dialog !== null}
                 onOpenChange={(open) => {

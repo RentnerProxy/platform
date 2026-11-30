@@ -1,15 +1,16 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 
 import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
 import type { AppUiSlot, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
-import type { AppUiRevocation } from '@/lib/AppUi/session.ts'
+import { supportsRemoteRendering, type AppUiRevocation } from '@/lib/AppUi/session.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { ModalActionButton } from '@/shared/Modal/Components/ModalActions.tsx'
 import { useAppUi } from './AppUiProvider.tsx'
 import { callAppUi } from '@/lib/AppUi/client.ts'
 import { openAppUiHandler } from './middleware.ts'
 import AppFrameView from './Components/AppFrameView.tsx'
+import PooledAppFrameView from './Components/PooledAppFrameView.tsx'
 import type { AppFrameSource as OpenedSource } from './Types/app-frame-view.types.ts'
 import AppContentSkeleton from './Components/AppContentSkeleton.tsx'
 
@@ -58,7 +59,39 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
     )
 }
 
-function AppUiMount({
+type MountProps = FrameProps & {
+    sessionId: string
+    route: string
+    onNavigate: (route: string) => void
+    onRetry: () => void
+}
+
+/**
+ * An app that renders remotely is shown from the frame pool, so a frame opened when the user
+ * pointed at the app is ready by the time the view opens. An app that draws its own document
+ * keeps a frame of its own in the view.
+ */
+function AppUiMount(props: MountProps) {
+    const ui = useAppUi()
+    const pool = ui?.framePool
+    const [pooled, setPooled] = useState(() => pool !== undefined && supportsRemoteRendering(props.app))
+    const showOwnFrame = useCallback(() => setPooled(false), [])
+    if (!pooled || !pool) return <OwnFrameMount {...props} />
+    const { app, sessionId, slot, hostId, route, fill, onNavigate, onRetry } = props
+    return (
+        <PooledAppFrameView
+            pool={pool}
+            request={{ app, sessionId, slot, hostId, route }}
+            theme={ui?.theme ?? 'light'}
+            fill={fill}
+            onNavigate={onNavigate}
+            onRetry={onRetry}
+            onFrameRendering={showOwnFrame}
+        />
+    )
+}
+
+function OwnFrameMount({
     app,
     sessionId,
     slot,
@@ -67,12 +100,7 @@ function AppUiMount({
     onNavigate,
     onRetry,
     fill,
-}: FrameProps & {
-    sessionId: string
-    route: string
-    onNavigate: (route: string) => void
-    onRetry: () => void
-}) {
+}: MountProps) {
     const inventory = useAppUi()
     const { t } = useTranslationStore()
     const [source, setSource] = useState<AppFrameSource | 'disconnected' | 'revoked'>()
