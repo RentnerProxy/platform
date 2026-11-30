@@ -90,7 +90,10 @@ export function appFrameKey({ sessionId, app, slot, hostId, route }: AppFrameReq
     ])
 }
 
-function appKey({ installationId, generation }: Pick<AppUiSummary, 'installationId' | 'generation'>) {
+function appKey({
+    installationId,
+    generation,
+}: Pick<AppUiSummary, 'installationId' | 'generation'>) {
     return `${installationId}:${generation}`
 }
 

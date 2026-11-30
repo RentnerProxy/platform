@@ -419,10 +419,7 @@ describe('app UI remote rendering', () => {
             onNavigate: (route: string) => (route === 'details' ? navigated : later).resolve(),
         })
         const toast = (text: string) =>
-            connection.session.postMessage(
-                { type: 'toast', ...binding, tone: 'info', text },
-                [],
-            )
+            connection.session.postMessage({ type: 'toast', ...binding, tone: 'info', text }, [])
         for (let index = 0; index < 5; index += 1) toast(`Hidden ${index}`)
         connection.session.postMessage({ type: 'navigate', ...binding, route: 'details' }, [])
         await navigated.promise
