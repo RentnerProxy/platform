@@ -65,7 +65,7 @@
         "@rentnerkev/select": "6.2.1",
         "@rentnerkev/toasts": "3.9.1",
         "@rentnerkev/tooltips": "2.3.3",
-        "@rentnerproxy/app-contracts": "1.7.0",
+        "@rentnerproxy/app-contracts": "1.8.1",
         "@simplewebauthn/browser": "14.0.0",
         "@simplewebauthn/server": "14.1.0",
         "@tanstack/charts": "1.5.0",
