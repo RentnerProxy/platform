@@ -47,7 +47,12 @@ test('certificate, role and access policy tables keep their columns across reren
     )
     await dispose?.()
     await expectStableColumns(() =>
-        useRolesTableColumns({ canDelete: true, canUpdate: true, onDelete: handler, onEdit: handler }),
+        useRolesTableColumns({
+            canDelete: true,
+            canUpdate: true,
+            onDelete: handler,
+            onEdit: handler,
+        }),
     )
     await dispose?.()
     await expectStableColumns(() =>
