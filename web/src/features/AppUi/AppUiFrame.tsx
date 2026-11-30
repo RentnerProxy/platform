@@ -11,6 +11,7 @@ import { callAppUi } from '@/lib/AppUi/client.ts'
 import { openAppUiHandler } from './middleware.ts'
 import AppFrameView from './Components/AppFrameView.tsx'
 import type { AppFrameSource as OpenedSource } from './Types/app-frame-view.types.ts'
+import AppContentSkeleton from './Components/AppContentSkeleton.tsx'
 
 type FrameProps = {
     app: AppUiSummary
@@ -117,8 +118,7 @@ function AppUiMount({
         return () => controller.abort()
     }, [generation, hostId, installationId, sessionId, slot])
 
-    if (source === undefined)
-        return <output className="block p-3 text-sm text-muted">{t('appUi.loading')}</output>
+    if (source === undefined) return <AppContentSkeleton label={t('appUi.loading')} />
     if (typeof source === 'string') {
         return (
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-3">

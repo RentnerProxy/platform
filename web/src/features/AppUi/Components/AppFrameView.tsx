@@ -12,6 +12,7 @@ import {
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import type { AppFrameViewProps } from '../Types/app-frame-view.types.ts'
 import RemoteAppView from './RemoteAppView/index.tsx'
+import AppContentSkeleton from './AppContentSkeleton.tsx'
 
 /** A toast an app asked for, always titled with the app's name so it never looks like the platform's. */
 function showAppToast(appName: string, { tone, heading, text }: AppUiToast) {
@@ -116,7 +117,7 @@ export default function AppFrameView({
                 }
             />
             {rendering === 'pending' ? (
-                <output className="block p-3 text-sm text-muted">{t('appUi.loading')}</output>
+                <AppContentSkeleton label={t('appUi.loading')} />
             ) : null}
             {rendering === 'remote' ? (
                 <RemoteAppView store={remoteTree} onEvent={onRemoteEvent} fill={fill} />

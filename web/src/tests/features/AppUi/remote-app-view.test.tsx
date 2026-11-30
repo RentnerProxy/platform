@@ -205,3 +205,24 @@ test('updates drawn nodes in place and keeps the tree when a batch is rejected',
     expect(await apply([[1, '~', 0]])).toBe(true)
     expect(container.textContent).toBe('')
 })
+
+test('draws a loading state as the content skeleton and keeps its words for screen readers', async () => {
+    const { container, apply } = await mount()
+    // Before the first batch the platform shows the same skeleton while the app starts.
+    expect(container.querySelector('output[aria-busy="true"]')).not.toBeNull()
+
+    const loading = element('1', 'ui-state', {
+        properties: { kind: 'loading', heading: 'Waiting for the app…' },
+    })
+    expect(await apply([[0, '~', loading, 0]])).toBe(true)
+    const status = container.querySelector('output[aria-busy="true"]')
+    expect(status?.querySelector('.sr-only')?.textContent).toBe('Waiting for the app…')
+    expect(status?.querySelectorAll('[aria-hidden="true"]').length).toBeGreaterThan(0)
+    // No dashed empty-state box with a lone line of text.
+    expect(container.querySelector('h2')).toBeNull()
+
+    const empty = element('2', 'ui-state', { properties: { kind: 'empty', heading: 'No hosts' } })
+    expect(await apply([[1, '~', 0], [0, '~', empty, 0]])).toBe(true)
+    expect(container.querySelector('output[aria-busy="true"]')).toBeNull()
+    expect(container.querySelector('h2')?.textContent).toBe('No hosts')
+})
