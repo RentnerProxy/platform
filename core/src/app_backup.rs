@@ -196,6 +196,9 @@ fn validate_snapshot(snapshot: &Snapshot) -> io::Result<()> {
             || slot
                 .get("authorityRecorded")
                 .is_some_and(|v| !v.is_boolean())
+            || slot
+                .get("providerDependenciesUnknown")
+                .is_some_and(|v| !v.is_boolean())
             || slot.get("desiredRunning").is_some_and(|v| !v.is_boolean())
             || slot["databaseProvisioned"] != false
             || !slot["written"].is_null()
@@ -220,6 +223,9 @@ fn compatible_inventory(snapshot: &mut Snapshot, inventory: &Value) -> io::Resul
         .as_object_mut()
         .ok_or_else(|| invalid("Missing snapshot inventory"))?
     {
+        slot.as_object_mut()
+            .ok_or_else(|| invalid("Invalid snapshot installation"))?
+            .remove("providerDependenciesUnknown");
         if slot.get("authorityRecorded").is_none()
             && inventory[id].get("authorityRecorded").is_some()
         {

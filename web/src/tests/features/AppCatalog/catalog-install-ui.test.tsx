@@ -596,7 +596,7 @@ test('reviews an update that requests more access and revokes approved access', 
         expect(container.textContent).toContain(
             'Version 1.1.0 requests additional access. Review it before updating.',
         )
-        expect(container.textContent).toContain('Read proxy hosts: app.example.com')
+        await waitFor(() => container.textContent.includes('Read proxy hosts: app.example.com'))
         await act(async () => button('Review update to 1.1.0')!.click())
         // The approved host is preselected, so only the new capability needs a decision.
         await waitFor(() => dialogButton('Approve and update to 1.1.0')?.disabled === false)
