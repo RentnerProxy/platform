@@ -251,9 +251,9 @@ describe('app UI dev preview operations', () => {
             )
         }
         expect((await call(operation('echo'), { cookie: '' })).status).toBe(404)
-        expect((await call(operation('echo'), { cookie: 'rentnerproxy_session=viewer' })).status).toBe(
-            404,
-        )
+        expect(
+            (await call(operation('echo'), { cookie: 'rentnerproxy_session=viewer' })).status,
+        ).toBe(404)
         expect(received).toEqual([])
     })
 })

@@ -19,9 +19,8 @@ await mock.module('@/server/AppRuntime/ui/dev-preview.server.ts', () => ({
     appUiDevApi: () => new URL('http://127.0.0.1:8787/call'),
 }))
 
-const { readAppUiDevPreviewStatusHandler } = await import(
-    '@/features/AppUiDevPreview/middleware.ts'
-)
+const { readAppUiDevPreviewStatusHandler } =
+    await import('@/features/AppUiDevPreview/middleware.ts')
 const read = readAppUiDevPreviewStatusHandler as unknown as () => Promise<unknown>
 
 beforeEach(() => headers.clear())
