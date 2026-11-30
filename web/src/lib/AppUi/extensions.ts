@@ -154,6 +154,8 @@ function allowed<T extends { permission?: string }>(
 export interface AppUiExtensions {
     extensionCatalog?: string
     pages: AppUiPage[]
+    /** Entry routes of pages this user may not open, which no page they may open shares. */
+    deniedRoutes: string[]
     hostColumns: AppUiHostColumn[]
     hostActions: AppUiHostAction[]
 }
@@ -170,18 +172,26 @@ export function appUiExtensions(
     const extensions = resolveAppExtensions(app)
     if (!extensions) {
         if (!app.slots.includes('navigation'))
-            return { pages: [], hostColumns: [], hostActions: [] }
+            return { pages: [], deniedRoutes: [], hostColumns: [], hostActions: [] }
         const route = app.routes.includes('overview') ? 'overview' : (app.routes[0] ?? 'overview')
         return {
             pages: [{ id: 'navigation', route, title: app.name, group: 'apps', icon: 'puzzle' }],
+            deniedRoutes: [],
             hostColumns: [],
             hostActions: [],
         }
     }
     const hostActions = allowed(extensions.hostActions, heldKeys)
+    const pages = allowed(extensions.pages, heldKeys)
+    // A page's own route stays closed by URL to users who may not open that page.
+    const open = new Set(pages.map(({ route }) => route))
+    const deniedRoutes = [
+        ...new Set(extensions.pages.map(({ route }) => route).filter((route) => !open.has(route))),
+    ].toSorted()
     return {
         extensionCatalog: extensions.catalog,
-        pages: allowed(extensions.pages, heldKeys),
+        pages,
+        deniedRoutes,
         hostColumns: allowed(extensions.hostColumns, heldKeys).map(
             ({ operation: _operation, action, ...column }): AppUiHostColumn =>
                 action !== undefined && hostActions.some(({ id }) => id === action)

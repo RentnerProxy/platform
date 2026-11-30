@@ -117,6 +117,6 @@ export type AppUiToast = Extract<z.infer<typeof appUiMessage>, { type: 'toast' }
 export type AppUiApiRequest = Extract<z.infer<typeof appUiMessage>, { type: 'apiRequest' }>
 export type AppUiDialogRequest = Extract<z.infer<typeof appUiMessage>, { type: 'dialog' }>
 
-export function appUiDefaultRoute(app: AppUiSummary) {
+export function appUiDefaultRoute(app: Pick<AppUiSummary, 'routes'>) {
     return app.routes.includes('overview') ? 'overview' : (app.routes[0] ?? 'overview')
 }

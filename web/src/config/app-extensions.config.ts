@@ -18,6 +18,9 @@ export const APP_EXTENSION_CATALOG = {
 export const APP_HOST_TABLE = {
     staleTimeMs: 10_000,
     refetchIntervalMs: 20_000,
+    // Each app answers its columns within this share of the request's 10 s; a slower app shows
+    // its own columns as unavailable while the other apps' columns still arrive.
+    appTimeoutMs: 6_000,
     maxHosts: 100,
     maxCellText: 120,
 } as const

@@ -184,6 +184,7 @@ describe('appUiExtensions', () => {
                     icon: 'activity',
                 },
             ],
+            deniedRoutes: [],
             hostColumns: [
                 { id: 'availability', title: 'Upstream availability', action: 'monitoring' },
                 { id: 'open-column', title: 'Upstream availability', action: 'monitoring' },
@@ -202,6 +203,8 @@ describe('appUiExtensions', () => {
                     icon: 'activity',
                 },
             ],
+            // The checks page's own route stays closed by URL without its key.
+            deniedRoutes: ['checks'],
             hostColumns: [{ id: 'open-column', title: 'Upstream availability' }],
             hostActions: [],
         })
@@ -213,7 +216,13 @@ describe('appUiExtensions', () => {
                 source({ version: '1.0.0', extensions: [] }, ['navigation', 'search']),
                 ['read'],
             ),
-        ).toEqual({ extensionCatalog: '1.0.0', pages: [], hostColumns: [], hostActions: [] })
+        ).toEqual({
+            extensionCatalog: '1.0.0',
+            pages: [],
+            deniedRoutes: [],
+            hostColumns: [],
+            hostActions: [],
+        })
     })
 
     test('keeps one apps entry for a slot-only navigation app and no host extensions', () => {
@@ -227,11 +236,13 @@ describe('appUiExtensions', () => {
                     icon: 'puzzle',
                 },
             ],
+            deniedRoutes: [],
             hostColumns: [],
             hostActions: [],
         })
         expect(appUiExtensions(source(undefined, ['proxyHostTab']), [])).toEqual({
             pages: [],
+            deniedRoutes: [],
             hostColumns: [],
             hostActions: [],
         })

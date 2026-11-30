@@ -1,5 +1,6 @@
 import '@tanstack/react-start/server-only'
 
+import { APP_HOST_TABLE } from '@/config/app-extensions.config.ts'
 import type { AppUiHostColumnData, AppUiHostTable } from '@/lib/AppUi/contract.ts'
 import {
     parseHostCells,
@@ -42,6 +43,7 @@ export async function readAppHostTables(
     sessionId: string,
     proxyHostIds: readonly string[],
     signal: AbortSignal,
+    { appTimeoutMs = APP_HOST_TABLE.appTimeoutMs }: { readonly appTimeoutMs?: number } = {},
 ): Promise<AppUiHostTable[]> {
     if (!appUiEnabled() || proxyHostIds.length === 0) return []
     const targets = (await nativeAppUis(signal)).flatMap((app) => {
@@ -89,30 +91,41 @@ export async function readAppHostTables(
         }
         return visible
     })
-    const tables: AppUiHostTable[] = []
-    for (const { app, extensions, heldKeys, coveredHostIds } of scopes) {
-        const columns: AppUiHostColumnData[] = []
-        for (const column of extensions.hostColumns) {
-            if (column.permission !== undefined && !heldKeys.includes(column.permission)) continue
-            // oxlint-disable-next-line no-await-in-loop -- The core runs a few calls per installation.
-            columns.push(await readColumn(sessionId, app, column, coveredHostIds, signal))
-        }
-        tables.push({
-            installationId: app.installationId,
-            generation: app.generation,
-            coveredHostIds,
-            columns,
-        })
-    }
-    return tables
+    // Apps answer side by side, each within its own deadline inside the request's: a slow or
+    // broken app shows only its own columns as unavailable.
+    return Promise.all(
+        scopes.map(async ({ app, extensions, heldKeys, coveredHostIds }) => {
+            const deadline = AbortSignal.any([signal, AbortSignal.timeout(appTimeoutMs)])
+            const columns: AppUiHostColumnData[] = []
+            for (const column of extensions.hostColumns) {
+                if (column.permission !== undefined && !heldKeys.includes(column.permission))
+                    continue
+                columns.push(
+                    // oxlint-disable-next-line no-await-in-loop -- An app answers its columns in turn.
+                    await readColumn(sessionId, app, column, coveredHostIds, deadline, signal),
+                )
+            }
+            return {
+                installationId: app.installationId,
+                generation: app.generation,
+                coveredHostIds,
+                columns,
+            }
+        }),
+    )
 }
 
+/**
+ * One column's cells. `deadline` bounds this app's answer; only the end of the whole request,
+ * `request`, fails the table.
+ */
 async function readColumn(
     sessionId: string,
     app: NativeAppUi,
     column: AppHostColumnExtension,
     coveredHostIds: string[],
-    signal: AbortSignal,
+    deadline: AbortSignal,
+    request: AbortSignal,
 ): Promise<AppUiHostColumnData> {
     if (coveredHostIds.length === 0) return { id: column.id, status: 'available', cells: {} }
     const binding = {
@@ -121,7 +134,7 @@ async function readColumn(
         operationId: column.operation,
     }
     try {
-        const policy = await nativeAppUiPolicy(binding, signal)
+        const policy = await nativeAppUiPolicy(binding, deadline)
         const { results } = policy
         // A column operation answers per host, so the platform can drop every cell the user's
         // grants do not cover, even if the app returns more.
@@ -142,7 +155,7 @@ async function readColumn(
                 idempotencyKey: crypto.randomUUID(),
                 payload: { proxyHostIds: coveredHostIds },
             },
-            signal,
+            deadline,
         )
         const cells = Array.isArray(answer.cells) ? answer.cells : []
         return {
@@ -151,7 +164,7 @@ async function readColumn(
             cells: parseHostCells(cells, new Set(coveredHostIds)),
         }
     } catch (error) {
-        if (signal.aborted) throw error
+        if (request.aborted) throw error
         return { id: column.id, status: 'unavailable' }
     }
 }
