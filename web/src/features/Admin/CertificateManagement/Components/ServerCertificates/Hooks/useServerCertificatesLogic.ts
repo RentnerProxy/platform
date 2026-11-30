@@ -133,16 +133,17 @@ export default function useServerCertificatesLogic({
         (certificate: CertificateSummary) => setReplaceTarget(certificate),
         [],
     )
-    const openRenew = useCallback(
-        (certificate: CertificateSummary) => {
-            renewMutation.reset()
-            setRenewTarget(certificate)
-        },
-        [renewMutation],
-    )
     // A mutation result is a new object on every render, but its functions keep their identity,
     // so the callbacks below keep theirs and the table does not rebuild its row actions.
+    const { reset: resetRenew, mutateAsync: renewCertificate } = renewMutation
     const { reset: resetDelete, mutateAsync: deleteCertificate } = deleteMutation
+    const openRenew = useCallback(
+        (certificate: CertificateSummary) => {
+            resetRenew()
+            setRenewTarget(certificate)
+        },
+        [resetRenew],
+    )
     const openDelete = useCallback(
         (certificate: CertificateSummary) => {
             resetDelete()
@@ -165,11 +166,11 @@ export default function useServerCertificatesLogic({
     const setRenewDialogOpen = useCallback(
         (open: boolean) => {
             if (!open) {
-                renewMutation.reset()
+                resetRenew()
                 setRenewTarget(null)
             }
         },
-        [renewMutation],
+        [resetRenew],
     )
     const setDeleteDialogOpen = useCallback(
         (open: boolean) => {
@@ -181,8 +182,8 @@ export default function useServerCertificatesLogic({
         [resetDelete],
     )
     const confirmRenew = useCallback(async () => {
-        if (renewTarget) await renewMutation.mutateAsync(renewTarget.id).catch(() => undefined)
-    }, [renewMutation, renewTarget])
+        if (renewTarget) await renewCertificate(renewTarget.id).catch(() => undefined)
+    }, [renewCertificate, renewTarget])
     const confirmDelete = useCallback(async () => {
         if (deleteTarget) await deleteCertificate(deleteTarget.id).catch(() => undefined)
     }, [deleteCertificate, deleteTarget])

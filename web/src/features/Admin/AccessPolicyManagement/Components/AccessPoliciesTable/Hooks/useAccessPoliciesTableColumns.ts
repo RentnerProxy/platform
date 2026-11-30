@@ -24,7 +24,17 @@ import type { AccessPolicyTableActionProps } from '../../../Types/access-policy-
 const textFilter = createTrimmedIncludesStringFilter<AccessPolicySummary>()
 const dateFilter = createDateRangeFilter<AccessPolicySummary>()
 
-export default function useAccessPoliciesTableColumns(actions: AccessPolicyTableActionProps) {
+// The table passes its props object, new on every render; the action cell depends on the values
+// it passes on, so an open row menu survives the page's refreshes.
+export default function useAccessPoliciesTableColumns({
+    canDelete,
+    canUpdate,
+    canViewCredentials,
+    isPending,
+    onCredentials,
+    onDelete,
+    onEdit,
+}: AccessPolicyTableActionProps) {
     const { t } = useTranslationStore()
 
     return useMemo<Array<ColumnDef<ClientTableFeatures, AccessPolicySummary>>>(
@@ -121,11 +131,17 @@ export default function useAccessPoliciesTableColumns(actions: AccessPolicyTable
                 enableGlobalFilter: false,
                 cell: ({ row }) =>
                     createElement(AccessPolicyTableActions, {
-                        ...actions,
+                        canDelete,
+                        canUpdate,
+                        ...(canViewCredentials !== undefined && { canViewCredentials }),
+                        isPending,
+                        ...(onCredentials && { onCredentials }),
+                        onDelete,
+                        onEdit,
                         policy: row.original,
                     }),
             },
         ],
-        [actions, t],
+        [canDelete, canUpdate, canViewCredentials, isPending, onCredentials, onDelete, onEdit, t],
     )
 }
