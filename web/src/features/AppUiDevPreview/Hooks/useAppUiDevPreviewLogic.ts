@@ -150,7 +150,8 @@ export default function useAppUiDevPreviewLogic({
                 if (JSON.stringify(nextSettings) === committed) restart()
             },
             handleRetryStatus: () => {
-                void statusQuery.refetch()
+                // A failed read shows as the query's error again.
+                statusQuery.refetch().catch(() => undefined)
             },
             handleReload: restart,
             handleDialogOpenChange: (open) => {
