@@ -6,6 +6,7 @@ import PageHeader from '@/shared/Management/PageHeader.tsx'
 import NativeAppForm from './Components/NativeAppForm.tsx'
 import NativeAppTable from './Components/NativeAppTable.tsx'
 import { useNativeAppUiLogic, type NativeAppSession } from './Hooks/useNativeAppUiLogic.ts'
+import AppContentSkeleton from './Components/AppContentSkeleton.tsx'
 
 export default function NativeAppUi({
     app,
@@ -36,7 +37,7 @@ export default function NativeAppUi({
                 }
             />
             {source.isPending ? (
-                <output className="text-sm text-muted">{t('appUi.loading')}</output>
+                <AppContentSkeleton label={t('appUi.loading')} />
             ) : !source.data || !activePage || !session ? (
                 <div className="flex flex-wrap items-center gap-3">
                     <output className="text-sm text-muted">{t('appUi.unavailable')}</output>

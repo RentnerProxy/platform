@@ -7,6 +7,7 @@ import { appUiBadgeClassName, appUiMeasureFormats, appUiTones } from '../../../a
 import useRemoteProperties from '../Hooks/useRemoteProperties.ts'
 import type { RemoteElementProps } from '../Types/remote-app-view.types.ts'
 import RemoteUiIcon from './RemoteUiIcon.tsx'
+import AppContentSkeleton from '../../AppContentSkeleton.tsx'
 
 const textTones = {
     default: 'text-ink-soft',
@@ -140,9 +141,21 @@ export function RemoteState({ entry, children }: RemoteElementProps) {
         entry,
     )
     const { t } = useTranslationStore()
+    // A loading app shows the shape of content, like the platform while the app starts; its
+    // heading and description stay for assistive technology.
+    if (kind === 'loading')
+        return (
+            <>
+                <AppContentSkeleton
+                    label={[heading ?? t('appUi.remote.states.loading'), description]
+                        .filter(Boolean)
+                        .join(' ')}
+                />
+                {children}
+            </>
+        )
     return (
         <ContentState
-            busy={kind === 'loading'}
             title={heading ?? t(`appUi.remote.states.${kind}`)}
             description={description}
             action={children}

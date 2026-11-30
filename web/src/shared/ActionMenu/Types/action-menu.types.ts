@@ -13,6 +13,8 @@ export interface ActionMenuProps {
     readonly ariaLabel?: string
     readonly items: readonly ActionMenuItem[]
     readonly openOnHover?: boolean
+    /** Hears the menu open and close, for example to prepare what its items open. */
+    readonly onOpenChange?: ((open: boolean) => void) | undefined
 }
 
 export interface ActionMenuLogicResult {

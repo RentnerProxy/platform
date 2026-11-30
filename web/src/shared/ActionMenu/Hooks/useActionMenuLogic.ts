@@ -5,6 +5,7 @@ import type { ActionMenuItem, ActionMenuLogicResult } from '../Types/action-menu
 
 export default function useActionMenuLogic(
     items: readonly ActionMenuItem[],
+    onOpenChange?: (open: boolean) => void,
 ): ActionMenuLogicResult {
     const [open, setOpen] = useState(false)
     const menuItems = useMemo(
@@ -22,7 +23,10 @@ export default function useActionMenuLogic(
     return {
         state: { open, items: menuItems },
         handler: {
-            handleOpenChange: setOpen,
+            handleOpenChange: (next) => {
+                setOpen(next)
+                onOpenChange?.(next)
+            },
             handleAction: (id) => {
                 const item = items.find((candidate) => candidate.id === id)
                 if (!item || item.disabled) return

@@ -27,6 +27,8 @@ type AppUiCallbacks = {
     /** Applies one checked batch to the drawn tree; false retires the frame. */
     onRemoteMutate: (records: readonly unknown[]) => boolean
     onToast: (toast: AppUiToast) => void
+    /** Whether a toast may show now; one that may not is dropped without using the budget. */
+    mayToast?: () => boolean
     onRevoked: (reason: AppUiRevocation) => void
 }
 export type AppUiRemoteEventDetail = Readonly<Record<string, unknown>>
@@ -281,7 +283,8 @@ export function bindAppUiFrame(
                     revoke('disconnected')
                 break
             case 'toast':
-                if (uiKitBridge && toasts.take()) callbacks.onToast(message)
+                if (uiKitBridge && (callbacks.mayToast?.() ?? true) && toasts.take())
+                    callbacks.onToast(message)
                 break
             case 'connected':
                 break

@@ -70,6 +70,11 @@ const extensionApp: AppUiSummary = {
 let inventory: AppUiSummary[] = slotApps
 await mock.module('@/features/AppUi/middleware.ts', () => ({
     listAppUisHandler: async () => inventory,
+    // The provider's frame pool opens frames only when a view asks; the shell opens none.
+    openAppUiHandler: async () => ({
+        ok: false as const,
+        problem: { status: 404, code: 'notFound', title: 'No frames in this test' },
+    }),
 }))
 
 const { act } = await import('react')

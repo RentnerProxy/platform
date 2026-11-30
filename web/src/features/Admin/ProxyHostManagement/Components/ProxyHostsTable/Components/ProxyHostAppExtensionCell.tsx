@@ -2,6 +2,7 @@ import { useContext } from 'react'
 
 import AppHostTableCell from '@/features/AppUi/Components/AppHostTableCell.tsx'
 import { AppHostTableContext } from '@/features/AppUi/appHostTableContext.ts'
+import usePrewarmAppHostAction from '@/features/AppUi/Hooks/usePrewarmAppHostAction.ts'
 import type { AppHostTableColumn } from '@/features/AppUi/Types/app-host-table.types.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 
@@ -14,6 +15,7 @@ export default function ProxyHostAppExtensionCell({
     readonly column: AppHostTableColumn
 }) {
     const table = useContext(AppHostTableContext)
+    const prewarm = usePrewarmAppHostAction()
     const onAction = table?.onAction
     const action = table?.view
         .actionsFor(host.id)
@@ -23,6 +25,7 @@ export default function ProxyHostAppExtensionCell({
             view={table?.view.cell(column, host.id) ?? { state: 'loading' }}
             hostName={host.domains[0] ?? host.forwardHost}
             onOpen={action && onAction ? () => onAction(host, action) : undefined}
+            onIntent={action && onAction ? () => prewarm(host.id, action) : undefined}
         />
     )
 }

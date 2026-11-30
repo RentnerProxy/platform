@@ -12,6 +12,7 @@ import useRemoteUiEntry, {
 import { RemoteAppViewContext } from './remoteAppViewContext.ts'
 import { RemoteEmbeddedDialogContext } from './remoteElementContexts.ts'
 import type { RemoteAppViewProps } from './Types/remote-app-view.types.ts'
+import AppContentSkeleton from '../AppContentSkeleton.tsx'
 
 const noChildren: readonly { readonly id: string; readonly slot: string | undefined }[] = []
 
@@ -55,8 +56,7 @@ function RemoteRoot() {
             ? only.id
             : undefined
 
-    if (!drawn)
-        return <output className="block p-3 text-sm text-muted">{t('appUi.loading')}</output>
+    if (!drawn) return <AppContentSkeleton label={t('appUi.loading')} />
     return (
         <RemoteEmbeddedDialogContext value={embedded}>
             {children.map((child) => (

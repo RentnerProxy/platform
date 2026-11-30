@@ -1,7 +1,6 @@
-import { toast } from '@rentnerkev/toasts'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
-import type { AppUiRendering, AppUiToast } from '@/lib/AppUi/bridge.ts'
+import type { AppUiRendering } from '@/lib/AppUi/bridge.ts'
 import { createRemoteUiStore, type RemoteUiEvent } from '@/lib/AppUi/remote-tree.ts'
 import {
     bindAppUiFrame,
@@ -12,11 +11,8 @@ import {
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import type { AppFrameViewProps } from '../Types/app-frame-view.types.ts'
 import RemoteAppView from './RemoteAppView/index.tsx'
-
-/** A toast an app asked for, always titled with the app's name so it never looks like the platform's. */
-function showAppToast(appName: string, { tone, heading, text }: AppUiToast) {
-    toast[tone](text, { title: heading ? `${appName} · ${heading}` : appName })
-}
+import { showAppToast } from '../appUiToast.ts'
+import AppContentSkeleton from './AppContentSkeleton.tsx'
 
 /**
  * An opened app frame and its bridge session. An app that renders remotely keeps running in the
@@ -115,9 +111,7 @@ export default function AppFrameView({
                         : undefined
                 }
             />
-            {rendering === 'pending' ? (
-                <output className="block p-3 text-sm text-muted">{t('appUi.loading')}</output>
-            ) : null}
+            {rendering === 'pending' ? <AppContentSkeleton label={t('appUi.loading')} /> : null}
             {rendering === 'remote' ? (
                 <RemoteAppView store={remoteTree} onEvent={onRemoteEvent} fill={fill} />
             ) : null}

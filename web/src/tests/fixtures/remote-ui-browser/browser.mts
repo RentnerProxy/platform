@@ -216,6 +216,48 @@ try {
         await expect(page.getByText('Checks 0')).toBeVisible()
         assert.deepEqual(errors, [])
 
+        // The frame pool: a frame opened ahead connects hidden and is drawn at once when shown.
+        const pooled = await context.newPage()
+        pooled.on('pageerror', (error) => errors.push(error.message))
+        await pooled.goto(origin + '/#pool')
+        await pooled.getByRole('button', { name: 'Prepare app' }).click()
+        await expect(pooled.locator('iframe')).toHaveCount(1)
+        await expect(pooled.locator('iframe')).toBeHidden()
+        await expect(pooled.getByRole('heading', { name: 'Remote fixture' })).toBeHidden()
+        await expect
+            .poll(() =>
+                pooled.evaluate(() => {
+                    const [pooledFrame] = window.fixturePool?.frames() ?? []
+                    return pooledFrame?.state().phase === 'open' && pooledFrame.store.revision() > 0
+                }),
+            )
+            .toBe(true)
+        await pooled.evaluate(() => {
+            const seen = { skeleton: false }
+            Object.assign(window, { fixtureSkeleton: seen })
+            new MutationObserver(() => {
+                if (document.querySelector('output[aria-busy="true"]')) seen.skeleton = true
+            }).observe(document.body, { childList: true, subtree: true })
+        })
+        await pooled.getByRole('button', { name: 'Show app' }).click()
+        await expect(pooled.getByRole('heading', { name: 'Remote fixture' })).toBeVisible()
+        assert.equal(
+            await pooled.evaluate(() => Reflect.get(window, 'fixtureSkeleton').skeleton),
+            false,
+        )
+        await expect(pooled.locator('iframe')).toHaveCount(1)
+        await pooled.getByRole('button', { name: 'Check now' }).click()
+        await expect(pooled.getByText('Checks 1')).toBeVisible()
+        await expect(pooled.getByText('Checked')).toBeVisible()
+
+        // Hiding the view closes its frame; showing again without one ahead starts the app fresh.
+        await pooled.getByRole('button', { name: 'Hide app' }).click()
+        await expect(pooled.locator('iframe')).toHaveCount(0)
+        await pooled.getByRole('button', { name: 'Show app' }).click()
+        await expect(pooled.getByRole('heading', { name: 'Remote fixture' })).toBeVisible()
+        await expect(pooled.getByText('Checks 0')).toBeVisible()
+        assert.deepEqual(errors, [])
+
         await Bun.write(
             report,
             JSON.stringify(
@@ -229,6 +271,9 @@ try {
                         'focus-stays-out-of-frame',
                         'rejected-batch-retires-frame',
                         'new-frame-new-session',
+                        'pooled-frame-connects-hidden',
+                        'pooled-frame-drawn-without-skeleton',
+                        'pooled-frame-closes-with-view',
                     ],
                 },
                 null,
