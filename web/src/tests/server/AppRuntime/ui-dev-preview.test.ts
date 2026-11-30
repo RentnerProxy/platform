@@ -45,7 +45,8 @@ const devHost = Bun.serve({
                 problem: { status: 409, code: 'conflict', title: 'The entry changed.' },
             })
         // A redirect to a route that would answer well: refusing it is the only way to fail.
-        if (body.operationId === 'moved') return Response.redirect(new URL('/target', request.url), 302)
+        if (body.operationId === 'moved')
+            return Response.redirect(new URL('/target', request.url), 302)
         if (body.operationId === 'flood')
             return new Response(`{"ok":true,"payload":{"text":"${'x'.repeat(1_200_000)}"}}`, {
                 headers: { 'Content-Type': 'application/json' },
