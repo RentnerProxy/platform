@@ -65,10 +65,11 @@ FROM controller-dependencies AS controller-build
 ARG TARGETOS
 ARG TARGETARCH
 COPY core/src ./src
-ARG RENTNERPROXY_BUILD_VERSION
 # Only the binary leaves this step. The dependency target lives solely in the manifest-keyed stage
 # above, which CI caches in the registry instead of the size-limited Actions cache. Keep both
 # stages identical in docker/proxy-runtime/Dockerfile so one builder compiles the controller once.
+# The build version is not an input here: the controller reads it from the image identity the
+# runtime stage writes, so a new version reuses a cached controller when core/ is unchanged.
 RUN --mount=type=cache,id=rentnerproxy-cargo-registry,target=/usr/local/cargo/registry \
     set -eu; \
     case "$TARGETOS/$TARGETARCH" in \
@@ -77,7 +78,7 @@ RUN --mount=type=cache,id=rentnerproxy-cargo-registry,target=/usr/local/cargo/re
         *) echo 'Unsupported controller platform' >&2; exit 1 ;; \
     esac; \
     test "$(rustc -vV | sed -n 's/^host: //p')" = "$rust_host"; \
-    RENTNERPROXY_BUILD_VERSION="${RENTNERPROXY_BUILD_VERSION:-}" cargo build --locked --release; \
+    cargo build --locked --release; \
     linkage=$(readelf --wide --program-headers --dynamic target/release/rentnerproxy-controller); \
     if printf '%s\n' "$linkage" | grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)'; then \
         echo 'Expected a static musl controller' >&2; exit 1; \

@@ -13,7 +13,7 @@ interface DevImageWorkflow {
         readonly build: {
             readonly uses: string
             readonly permissions: Record<string, string>
-            readonly with: Record<string, string>
+            readonly with: Record<string, string | boolean>
         }
         readonly prepare: {
             readonly permissions: { readonly contents: string; readonly packages?: string }
@@ -64,6 +64,13 @@ describe('dev image workflow', () => {
         expect(build?.with?.outputs).toContain('type=oci,dest=')
         expect(config.jobs['publish-image'].with.image_tags).toBe('dev')
         expect(build?.with?.['build-args']).toContain('RENTNERPROXY_BUILD_VERSION=')
+        // A dev image reads the registry cache of main and writes none; other builds keep their
+        // Actions cache scope.
+        expect(config.jobs.build.with).toMatchObject({ cache_scope: 'dev', registry_cache: true })
+        expect(build?.with?.['cache-from']).toContain(
+            "inputs.registry_cache && format('type=registry,ref=ghcr.io/rentnerproxy/platform-build-cache:production-{0}', inputs.architecture)",
+        )
+        expect(build?.with?.['cache-to']).toStartWith('${{ !inputs.registry_cache && ')
         expect(source?.run).toContain("printf 'version=dev-%.12s\\n'")
         expect(config.jobs.prepare.steps.some((step) => step.run?.includes('release create'))).toBe(
             false,

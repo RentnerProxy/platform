@@ -174,6 +174,7 @@ test('only the main-only Build Cache workflow writes the registry build cache', 
         '.github/workflows/ci.yml',
         '.github/workflows/beta2-integration.yml',
         '.github/workflows/app-runtime-reference.yml',
+        '.github/workflows/build-assessed-platform.yml',
         '.github/actions/runtime-images/action.yml',
         '.github/scripts/deploy/build-preview-image.sh',
     ]) {

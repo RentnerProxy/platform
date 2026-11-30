@@ -24,6 +24,11 @@ on:
             cache_scope:
                 required: true
                 type: string
+            registry_cache:
+                description: Read the layer cache main pushes keep in the registry instead of the Actions cache scope, and write no cache.
+                required: false
+                type: boolean
+                default: false
             published_at:
                 required: false
                 type: string
@@ -126,8 +131,11 @@ jobs:
               id: build
               uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
-                  cache-from: type=gha,version=2,scope=${{ inputs.cache_scope }}-${{ inputs.architecture }},timeout=2m
-                  cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,version=2,mode=max,scope={0}-{1},timeout=2m,ignore-error=true', inputs.cache_scope, inputs.architecture) || '' }}
+                  # A dev image reads the registry cache that Build Cache refreshes on every main
+                  # push, anonymously, and writes none: the Actions cache evicts the large layers,
+                  # and exporting them cost minutes per build. Releases keep their own scopes.
+                  cache-from: ${{ inputs.registry_cache && format('type=registry,ref=ghcr.io/rentnerproxy/platform-build-cache:production-{0}', inputs.architecture) || format('type=gha,version=2,scope={0}-{1},timeout=2m', inputs.cache_scope, inputs.architecture) }}
+                  cache-to: ${{ !inputs.registry_cache && github.event_name != 'pull_request' && format('type=gha,version=2,mode=max,scope={0}-{1},timeout=2m,ignore-error=true', inputs.cache_scope, inputs.architecture) || '' }}
                   build-args: |
                       RENTNERPROXY_BUILD_VERSION=${{ inputs.version }}
                       RENTNERPROXY_BUILD_REVISION=${{ inputs.revision }}

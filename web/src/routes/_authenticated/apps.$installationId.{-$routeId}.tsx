@@ -5,7 +5,7 @@ import AppUiFrame from '@/features/AppUi/AppUiFrame.tsx'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import NativeAppUi from '@/features/AppUi/NativeAppUi.tsx'
 import { requirePermissionRoute } from '@/features/Auth/route-guards.ts'
-import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
+import { appPageRoute } from '@/lib/AppUi/page-access.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 
 export const Route = createFileRoute('/_authenticated/apps/$installationId/{-$routeId}')({
@@ -27,18 +27,9 @@ function ApplicationRoute() {
         return <output>{t('appUi.loading')}</output>
     if (!app) return <output>{t('appUi.unavailable')}</output>
 
-    const activeRoute = routeId ?? appUiDefaultRoute(app)
-
-    // An app that declares extensions has a page only through `app.page`; slots no longer apply.
-    const extended = app.extensionCatalog !== undefined
-    if (
-        !app.routes.includes(activeRoute) ||
-        (extended && (app.pages.length === 0 || search.slot !== undefined)) ||
-        (search.slot === 'search' && !app.slots.includes('search'))
-    ) {
-        return <output>{t('appUi.unavailable')}</output>
-    }
-    const slot = search.slot ?? (app.pages.length > 0 ? 'navigation' : undefined)
+    const page = appPageRoute(app, routeId, search.slot)
+    if (!page) return <output>{t('appUi.unavailable')}</output>
+    const { route: activeRoute, slot } = page
     function openRoute(route: string) {
         if (route === activeRoute) return
         void navigate({
