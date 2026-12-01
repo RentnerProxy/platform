@@ -1,3 +1,4 @@
+use crate::cgroup_v2;
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -157,7 +158,7 @@ fn scan_tasks(
                 {
                     match hidden_group_has_writer(
                         directory,
-                        Path::new("/sys/fs/cgroup"),
+                        cgroup_v2::open_root,
                         pid,
                         deadline,
                         is_writer,
@@ -200,7 +201,7 @@ fn status_number(status: &[u8], prefix: &[u8]) -> io::Result<u32> {
 
 fn hidden_group_has_writer(
     proc: &Path,
-    cgroup: &Path,
+    open_cgroup: impl FnOnce() -> io::Result<File>,
     pid: u32,
     deadline: Instant,
     is_writer: &impl Fn(u32) -> bool,
@@ -218,18 +219,18 @@ fn hidden_group_has_writer(
         check_deadline(deadline)?;
         return Ok(false);
     }
-    // In the appliance's private cgroup-v2 domain all siblings share one authoritative TID list.
-    if read_bounded(&leader.join("cgroup"))? != b"0::/\n"
-        || read_bounded(&cgroup.join("cgroup.type"))? != b"domain\n"
-    {
+    // Domain cgroups keep a thread group together. Reject threaded or ambiguous
+    // memberships before treating this domain's TID list as authoritative.
+    let membership = read_bounded(&leader.join("cgroup"))?;
+    let path =
+        cgroup_v2::unified_path(std::str::from_utf8(&membership).map_err(|_| invalid_status())?)?;
+    let cgroup = cgroup_v2::open_directory(&open_cgroup()?, path)?;
+    if cgroup_v2::read_control(&cgroup, "cgroup.type", 128)? != "domain\n" {
         return Err(invalid_status());
     }
-    let list = read_bounded(&cgroup.join("cgroup.threads"))?;
+    let list = cgroup_v2::read_control(&cgroup, "cgroup.threads", MAXIMUM_STATUS)?;
     let mut group = HashSet::from([pid]);
-    for field in std::str::from_utf8(&list)
-        .map_err(|_| invalid_status())?
-        .split_ascii_whitespace()
-    {
+    for field in list.split_ascii_whitespace() {
         check_deadline(deadline)?;
         let tid = field.parse::<u32>().map_err(|_| invalid_status())?;
         if tid == 0 || group.contains(&tid) {
@@ -241,13 +242,19 @@ fn hidden_group_has_writer(
             result => result?,
         };
         if status_number(&status, b"Tgid:")? == pid {
+            if read_bounded(&task.join("cgroup"))? != membership {
+                return Err(invalid_status());
+            }
             if parse_status(&status)?.is_some_and(|uids| uids.into_iter().any(is_writer)) {
                 return Ok(true);
             }
             group.insert(tid);
         }
     }
-    if group.len() != expected as usize || thread_count()? != expected {
+    if group.len() != expected as usize
+        || thread_count()? != expected
+        || read_bounded(&leader.join("cgroup"))? != membership
+    {
         return Err(invalid_status());
     }
     check_deadline(deadline)?;

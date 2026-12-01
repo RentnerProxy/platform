@@ -249,6 +249,7 @@ pub(super) async fn serve(listener: UnixListener, generation: Arc<Generation>) -
     let admission = ConnectionAdmission::new();
     loop {
         tokio::select! {
+            biased;
             _ = connections.join_next(), if !connections.is_empty() => {},
             accepted = listener.accept() => {
                 let (stream, _) = accepted?;

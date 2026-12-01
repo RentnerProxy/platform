@@ -371,6 +371,9 @@ impl Running {
             // These are broker diagnostics. The app writes to the separate buffered pipe.
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
+        if let Some(delegation) = std::env::var_os(crate::cgroup_v2::DELEGATION_ENV) {
+            command.env(crate::cgroup_v2::DELEGATION_ENV, delegation);
+        }
         inherit_descriptors(&mut command, [guard.as_raw_fd(), sender.as_raw_fd()]);
         let mut child = command.spawn()?;
         drop(sender);

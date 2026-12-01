@@ -354,6 +354,9 @@ async fn supervise_app_group() -> io::Result<()> {
     let mut resources = Resources::prepare(&launch.config)
         .map_err(|error| io::Error::other(format!("App resource admission failed: {error}")))?;
     launch.deadline.require_live()?;
+    if manager.revocation_pending()? {
+        return Ok(());
+    }
     let mut child = match start_child(&launch.config, launch.deadline, stderr.as_ref(), &resources)
     {
         Err(error) if resources.fall_back_from_attach(&error) => {

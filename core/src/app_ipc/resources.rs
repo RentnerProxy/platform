@@ -1,17 +1,19 @@
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::fs::OpenOptionsExt,
     },
-    path::{Component, Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use crate::cgroup_v2;
 use cap_fs_ext::DirExt;
-use cap_std::fs::{Dir, MetadataExt};
+use cap_std::fs::{Dir, Metadata, MetadataExt};
 
 const MIB: u64 = 1024 * 1024;
 // JavaScriptCore can reserve a 64 GiB cage with a 64 GiB alignment window,
@@ -26,7 +28,9 @@ const DATA_ENTRIES: usize = 16_384;
 const DATA_DEPTH: usize = 64;
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const SCAN_BUDGET: Duration = Duration::from_secs(2);
-const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+const CGROUP_CONTROL_BYTES: u64 = 4096;
+const CGROUP_MEMBERSHIP_BYTES: u64 = 1_048_576;
+const MANAGER_CGROUP: &str = "rentnerproxy-manager";
 // Distinguish a fork-time attach refusal from errors starting the executable.
 const CGROUP_ATTACH_FAILED: i32 = libc::EXDEV;
 
@@ -133,32 +137,48 @@ impl ChildResources {
 }
 
 struct MemoryCgroup {
-    directory: PathBuf,
+    parent: Dir,
+    name: String,
     procs: File,
 }
 
 impl MemoryCgroup {
     fn create(uid: u32, generation: u64, memory: u64) -> io::Result<Self> {
         let identity = fs::read_to_string("/proc/self/cgroup")?;
-        let parent = delegated_parent(Path::new(CGROUP_ROOT), &identity)
-            .ok_or_else(|| io::Error::other("No delegated app memory controller"))?;
-        let directory = parent.join(format!("rentnerproxy-app-{uid}-{generation}"));
-        fs::create_dir(&directory)?;
+        let current = cgroup_v2::unified_path(&identity)?;
+        let root = cgroup_v2::open_root()?;
+        let delegation = std::env::var_os(cgroup_v2::DELEGATION_ENV);
+        let parent = delegated_parent(
+            &root,
+            current,
+            delegation.as_deref().map(Path::new),
+            std::process::id(),
+        )
+        .ok_or_else(|| io::Error::other("No delegated app memory controller"))?;
+        let parent_dir = Dir::from_std_file(parent.try_clone()?);
+        let name = format!("rentnerproxy-app-{uid}-{generation}");
+        parent_dir.create_dir(&name)?;
         let configure = || {
-            fs::write(directory.join("memory.max"), memory.to_string())?;
-            let swap = directory.join("memory.swap.max");
-            if swap.is_file() {
-                fs::write(swap, b"0")?;
+            let directory = cgroup_v2::open_directory(&parent, &Path::new("/").join(&name))?;
+            cgroup_v2::open_control(&directory, "memory.max", libc::O_WRONLY)?
+                .write_all(memory.to_string().as_bytes())?;
+            match cgroup_v2::open_control(&directory, "memory.swap.max", libc::O_WRONLY) {
+                Ok(mut swap) => swap.write_all(b"0")?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
             }
-            fs::write(directory.join("memory.oom.group"), b"1")?;
-            OpenOptions::new()
-                .write(true)
-                .open(directory.join("cgroup.procs"))
+            cgroup_v2::open_control(&directory, "memory.oom.group", libc::O_WRONLY)?
+                .write_all(b"1")?;
+            cgroup_v2::open_control(&directory, "cgroup.procs", libc::O_WRONLY)
         };
         match configure() {
-            Ok(procs) => Ok(Self { directory, procs }),
+            Ok(procs) => Ok(Self {
+                parent: parent_dir,
+                name,
+                procs,
+            }),
             Err(error) => {
-                let _ = fs::remove_dir(directory);
+                let _ = parent_dir.remove_dir(&name);
                 Err(error)
             }
         }
@@ -167,27 +187,72 @@ impl MemoryCgroup {
 
 impl Drop for MemoryCgroup {
     fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.directory);
+        let _ = self.parent.remove_dir(&self.name);
     }
 }
 
-fn delegated_parent(root: &Path, identity: &str) -> Option<PathBuf> {
-    let path = Path::new(identity.lines().find_map(|line| line.strip_prefix("0::"))?)
-        .strip_prefix("/")
-        .ok()?;
-    if path
-        .components()
-        .any(|entry| !matches!(entry, Component::Normal(_)))
+fn delegated_parent(
+    root: &File,
+    current: &Path,
+    delegation: Option<&Path>,
+    pid: u32,
+) -> Option<File> {
+    let leaf = cgroup_v2::open_directory(root, current).ok()?;
+    let members = cgroup_v2::read_control(&leaf, "cgroup.procs", CGROUP_MEMBERSHIP_BYTES).ok()?;
+    if !control_equals(&leaf, "cgroup.type", "domain", false)
+        || !members
+            .split_ascii_whitespace()
+            .any(|member| member.parse::<u32>() == Ok(pid))
     {
         return None;
     }
-    let current = root.join(path);
-    // Stay below the management cgroup and all of its inherited limits.
-    let controllers = fs::read_to_string(current.join("cgroup.subtree_control")).ok()?;
+    // The launcher opts in only for a dedicated parent with all app-wide
+    // policies. Verify the manager leaf has no independent controller limits.
+    if let Some(delegation) = delegation
+        && current
+            .file_name()
+            .is_some_and(|name| name == MANAGER_CGROUP)
+        && current
+            .parent()
+            .is_some_and(|parent| parent.as_os_str() == delegation.as_os_str())
+        && let Ok(parent) = cgroup_v2::open_directory(root, delegation)
+        && control_equals(&parent, "cgroup.type", "domain", false)
+        && control_equals(&parent, "cgroup.procs", "", false)
+        && control_equals(&parent, "cgroup.subtree_control", "memory", false)
+        && neutral_manager_leaf(&leaf)
+    {
+        return Some(parent);
+    }
+    // Otherwise remain below the current cgroup and all of its limits.
+    let controllers =
+        cgroup_v2::read_control(&leaf, "cgroup.subtree_control", CGROUP_CONTROL_BYTES).ok()?;
     controllers
         .split_ascii_whitespace()
         .any(|name| name == "memory")
-        .then_some(current)
+        .then_some(leaf)
+}
+
+fn neutral_manager_leaf(leaf: &File) -> bool {
+    [
+        ("cgroup.subtree_control", "", false),
+        ("cgroup.freeze", "0", false),
+        ("memory.max", "max", false),
+        ("memory.high", "max", false),
+        ("memory.oom.group", "0", false),
+        ("memory.swap.max", "max", true),
+        ("memory.swap.high", "max", true),
+        ("memory.zswap.max", "max", true),
+        ("memory.zswap.writeback", "1", true),
+    ]
+    .into_iter()
+    .all(|(name, expected, optional)| control_equals(leaf, name, expected, optional))
+}
+
+fn control_equals(directory: &File, name: &str, expected: &str, optional: bool) -> bool {
+    match cgroup_v2::read_control(directory, name, CGROUP_CONTROL_BYTES) {
+        Ok(value) => value.trim() == expected,
+        Err(error) => optional && error.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 pub(super) fn app_rlimits() -> io::Result<()> {
@@ -347,6 +412,7 @@ struct DiskBudget {
     entries: usize,
     bytes: u64,
     deadline: Instant,
+    seen: HashSet<(u64, u64)>,
 }
 
 impl DiskBudget {
@@ -355,27 +421,29 @@ impl DiskBudget {
             entries: DATA_ENTRIES,
             bytes: DISK_LIMIT,
             deadline,
+            seen: HashSet::new(),
         }
     }
 
     fn scan(&mut self, directory: &Dir, depth: usize) -> io::Result<()> {
-        let exceeded = || io::Error::other("App data directory budget exceeded");
         if depth > DATA_DEPTH {
-            return Err(exceeded());
+            return Err(data_budget_exceeded());
+        }
+        if !self.charge(&directory.dir_metadata()?)? {
+            return Ok(());
         }
         for entry in directory.entries()? {
             scan_time(self.deadline)?;
-            self.entries = self.entries.checked_sub(1).ok_or_else(exceeded)?;
+            self.entries = self
+                .entries
+                .checked_sub(1)
+                .ok_or_else(data_budget_exceeded)?;
             let name = entry?.file_name();
             let metadata = match directory.symlink_metadata(&name) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
-            self.bytes = self
-                .bytes
-                .checked_sub(metadata.blocks().saturating_mul(512))
-                .ok_or_else(exceeded)?;
             if metadata.is_dir() {
                 match directory.open_dir_nofollow(name) {
                     Ok(child) => self.scan(&child, depth + 1)?,
@@ -386,10 +454,27 @@ impl DiskBudget {
                         ) => {}
                     Err(error) => return Err(error),
                 }
+            } else {
+                self.charge(&metadata)?;
             }
         }
         Ok(())
     }
+
+    fn charge(&mut self, metadata: &Metadata) -> io::Result<bool> {
+        if !self.seen.insert((metadata.dev(), metadata.ino())) {
+            return Ok(false);
+        }
+        self.bytes = self
+            .bytes
+            .checked_sub(metadata.blocks().saturating_mul(512))
+            .ok_or_else(data_budget_exceeded)?;
+        Ok(true)
+    }
+}
+
+fn data_budget_exceeded() -> io::Error {
+    io::Error::other("App data directory budget exceeded")
 }
 
 #[cfg(test)]
@@ -418,17 +503,76 @@ mod tests {
     }
 
     #[test]
-    fn uses_only_the_current_management_cgroup() {
+    fn uses_only_verified_current_or_explicit_parent_domains() {
+        use std::os::unix::fs::MetadataExt as _;
+
         let fixture = tempfile::tempdir().unwrap();
+        let root = File::open(fixture.path()).unwrap();
         let parent = fixture.path().join("delegated");
-        fs::create_dir_all(parent.join("manager")).unwrap();
+        let manager = parent.join(MANAGER_CGROUP);
+        fs::create_dir_all(&manager).unwrap();
+        for directory in [&parent, &manager] {
+            fs::write(directory.join("cgroup.type"), "domain\n").unwrap();
+            fs::write(directory.join("cgroup.procs"), "42\n").unwrap();
+        }
         fs::write(parent.join("cgroup.subtree_control"), "cpu memory\n").unwrap();
-        assert!(delegated_parent(fixture.path(), "0::/delegated/manager\n").is_none());
+        for (name, value) in [
+            ("cgroup.subtree_control", ""),
+            ("cgroup.freeze", "0"),
+            ("memory.max", "max"),
+            ("memory.high", "max"),
+            ("memory.oom.group", "0"),
+        ] {
+            fs::write(manager.join(name), value).unwrap();
+        }
+        let current = Path::new("/delegated/rentnerproxy-manager");
+        let configured = Path::new("/delegated");
+        assert!(delegated_parent(&root, current, None, 42).is_none());
+        assert!(delegated_parent(&root, current, Some(configured), 42).is_none());
         assert_eq!(
-            delegated_parent(fixture.path(), "0::/delegated\n"),
-            Some(parent)
+            delegated_parent(&root, configured, None, 42)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .ino(),
+            fs::metadata(&parent).unwrap().ino()
         );
-        assert!(delegated_parent(fixture.path(), "0::/missing\n").is_none());
+        fs::write(parent.join("cgroup.subtree_control"), "memory\n").unwrap();
+        assert!(delegated_parent(&root, current, Some(configured), 42).is_none());
+        fs::write(parent.join("cgroup.procs"), "").unwrap();
+        assert_eq!(
+            delegated_parent(&root, current, Some(configured), 42)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .ino(),
+            fs::metadata(&parent).unwrap().ino()
+        );
+        assert!(delegated_parent(&root, current, Some(configured), 43).is_none());
+        for path in [
+            "/",
+            "/missing",
+            "delegated",
+            "/delegated/.",
+            "/delegated/..",
+            "//delegated",
+        ] {
+            assert!(delegated_parent(&root, current, Some(Path::new(path)), 42).is_none());
+        }
+        for control in [
+            "memory.max",
+            "memory.high",
+            "memory.swap.max",
+            "memory.zswap.max",
+        ] {
+            fs::write(manager.join(control), "4096\n").unwrap();
+            assert!(delegated_parent(&root, current, Some(configured), 42).is_none());
+            fs::write(manager.join(control), "max\n").unwrap();
+        }
+        let moved = parent.join("real-manager");
+        fs::rename(&manager, &moved).unwrap();
+        symlink(moved, manager).unwrap();
+        assert!(delegated_parent(&root, current, Some(configured), 42).is_none());
     }
 
     #[test]
@@ -439,18 +583,54 @@ mod tests {
         symlink(other.path(), data.path().join("reference")).unwrap();
         let directory = Dir::open_ambient_dir(data.path(), cap_std::ambient_authority()).unwrap();
         let deadline = Instant::now() + SCAN_BUDGET;
+        let empty_tree = (directory.dir_metadata().unwrap().blocks()
+            + directory.symlink_metadata("reference").unwrap().blocks())
+            * 512;
         let budget = |bytes| DiskBudget {
             entries: 2,
             bytes,
-            deadline,
+            ..DiskBudget::new(deadline)
         };
-        assert!(budget(4096).scan(&directory, 0).is_ok());
+        assert!(budget(empty_tree).scan(&directory, 0).is_ok());
 
         fs::write(data.path().join("app-data"), [2; 8192]).unwrap();
-        assert!(budget(4096).scan(&directory, 0).is_err());
+        assert!(budget(empty_tree).scan(&directory, 0).is_err());
         assert!(budget(DISK_LIMIT).scan(&directory, 0).is_ok());
         fs::write(data.path().join("extra"), []).unwrap();
         assert!(budget(DISK_LIMIT).scan(&directory, 0).is_err());
+    }
+
+    #[test]
+    fn data_budget_charges_hard_links_and_moved_directories_once() {
+        let data = tempfile::tempdir().unwrap();
+        let original = data.path().join("original");
+        let moved = data.path().join("moved");
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("storage"), [7; 8192]).unwrap();
+        fs::hard_link(original.join("storage"), original.join("snapshot")).unwrap();
+        let root = Dir::open_ambient_dir(data.path(), cap_std::ambient_authority()).unwrap();
+        let original_directory = root.open_dir("original").unwrap();
+        let allocated = (original_directory.dir_metadata().unwrap().blocks()
+            + original_directory
+                .symlink_metadata("storage")
+                .unwrap()
+                .blocks())
+            * 512;
+        let mut budget = DiskBudget {
+            bytes: allocated,
+            ..DiskBudget::new(Instant::now() + SCAN_BUDGET)
+        };
+        budget.scan(&original_directory, 0).unwrap();
+        assert_eq!(budget.bytes, 0);
+        assert_eq!(budget.entries, DATA_ENTRIES - 2);
+
+        fs::rename(original, &moved).unwrap();
+        budget.scan(&root.open_dir("moved").unwrap(), 0).unwrap();
+        assert_eq!(budget.entries, DATA_ENTRIES - 2);
+
+        root.create_dir("distinct").unwrap();
+        fs::write(data.path().join("distinct/storage"), [8; 8192]).unwrap();
+        assert!(budget.scan(&root.open_dir("distinct").unwrap(), 0).is_err());
     }
 
     #[test]
