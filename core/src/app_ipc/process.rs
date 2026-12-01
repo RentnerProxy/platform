@@ -245,7 +245,7 @@ impl Watchdog {
             .env_remove(crate::config::CONTROLLER_TOKEN_FILE_ENV)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .process_group(0);
         // SAFETY: The broker holds the borrowed files across spawn; only this
         // forked child's descriptor flags change, using nonallocating syscalls.
@@ -351,7 +351,8 @@ async fn supervise_app_group() -> io::Result<()> {
     if manager.revocation_pending()? {
         return Ok(());
     }
-    let mut resources = Resources::prepare(&launch.config)?;
+    let mut resources = Resources::prepare(&launch.config)
+        .map_err(|error| io::Error::other(format!("App resource admission failed: {error}")))?;
     launch.deadline.require_live()?;
     let mut child = match start_child(&launch.config, launch.deadline, stderr.as_ref(), &resources)
     {

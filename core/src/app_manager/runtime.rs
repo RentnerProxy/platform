@@ -359,7 +359,8 @@ impl Running {
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            // These are broker diagnostics. The app writes to the separate buffered pipe.
+            .stderr(Stdio::inherit())
             .kill_on_drop(true);
         inherit_descriptors(&mut command, [guard.as_raw_fd(), sender.as_raw_fd()]);
         let mut child = command.spawn()?;

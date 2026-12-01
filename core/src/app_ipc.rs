@@ -380,7 +380,7 @@ async fn announce_when_ready(
         gateway::app_ready(bootstrap, state, config.uid, &config.providers),
     )
     .await??;
-    // The supervisor consumes this line. App stdout and stderr are discarded.
+    // The supervisor consumes this line. App stdout is discarded and stderr is buffered separately.
     use std::io::Write as _;
     writeln!(io::stdout().lock(), "ready")?;
     *ready = true;
