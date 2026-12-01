@@ -207,6 +207,41 @@ fn inconclusive_census_stops_at_the_deadline() {
 }
 
 #[test]
+fn task_exit_requires_a_complete_identity_census() {
+    use std::{io, time::Instant};
+
+    let start = Instant::now();
+    let mut attempts = 0;
+    let present = super::retry_scan(
+        || start,
+        |deadline| {
+            assert_eq!(deadline, start + super::SCAN_BUDGET);
+            attempts += 1;
+            if attempts == 1 {
+                Err(io::Error::from_raw_os_error(libc::ESRCH))
+            } else {
+                Ok(true)
+            }
+        },
+    )
+    .unwrap();
+    assert!(present);
+    assert_eq!(attempts, 2);
+
+    let mut attempts = 0;
+    let error = super::retry_scan(
+        || start,
+        |_| {
+            attempts += 1;
+            Err(io::Error::from_raw_os_error(libc::ESRCH))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(attempts, 3);
+}
+
+#[test]
 fn hidden_group_requires_a_complete_cgroup_thread_census() {
     let fixture = tempfile::tempdir().unwrap();
     let proc = fixture.path();
