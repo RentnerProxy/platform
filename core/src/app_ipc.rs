@@ -273,7 +273,7 @@ async fn run() -> io::Result<()> {
         gateway_uid: WEB_UID,
         controller: &controller,
     };
-    run_generation(config, paths, token, stop).await
+    run_generation(config, paths, token, stop, manager.revoked()).await
 }
 
 struct RuntimePaths<'a> {
@@ -288,6 +288,7 @@ async fn run_generation(
     paths: RuntimePaths<'_>,
     token: HeaderValue,
     stop: impl Future<Output = StopMode>,
+    revoked: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let stderr = process::take_stderr(config.stderr_fd)?;
     let core_credential = credential()?;
@@ -353,7 +354,7 @@ async fn run_generation(
         result = gateway::serve(listener, Arc::clone(&state)) => (StopMode::Immediate, result.map(|()| false)),
         result = announce_when_ready(&bootstrap, &state, &config, startup_timeout, &mut ready) => (StopMode::Immediate, result.map(|()| false)),
     };
-    let stopped = watchdog.stop(mode, config.drain_timeout()).await;
+    let stopped = watchdog.stop(mode, config.drain_timeout(), revoked).await;
     if child_exited? && !ready {
         return Err(io::Error::other("Native app exited before readiness"));
     }

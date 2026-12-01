@@ -1,5 +1,5 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io,
     os::{
         fd::{AsFd, AsRawFd, FromRawFd, RawFd},
@@ -176,6 +176,10 @@ impl ManagerPipe {
         }
     }
 
+    pub(super) async fn revoked(&self) {
+        while !matches!(self.stop_request().await, StopMode::Immediate) {}
+    }
+
     pub(super) fn revocation_pending(&self) -> io::Result<bool> {
         let fd = match self {
             Self::Pipe(pipe) => pipe.as_raw_fd(),
@@ -267,18 +271,32 @@ impl Watchdog {
         self.child.wait().await
     }
 
-    pub(super) async fn stop(self, mode: StopMode, drain: Duration) -> io::Result<()> {
-        let Self { mut child, pipe } = self;
-        let mut pipe = Some(pipe);
-        if let Some(signal) = mode.signal() {
-            // The watchdog may have already finished observing an app exit.
-            let _ = pipe.as_mut().expect("watchdog pipe").write_u8(signal).await;
-        } else {
-            pipe.take();
-        }
-        // The independent process must finish its cleanup even if this broker dies.
-        let status = timeout(mode.drain_time(drain) + DRAIN_CLEANUP_BUDGET, child.wait()).await??;
-        drop(pipe);
+    pub(super) async fn stop(
+        self,
+        mode: StopMode,
+        drain: Duration,
+        revoked: impl Future<Output = ()>,
+    ) -> io::Result<()> {
+        let Self {
+            mut child,
+            mut pipe,
+        } = self;
+        let control = async move {
+            if let Some(signal) = mode.signal()
+                && pipe.write_u8(signal).await.is_ok()
+            {
+                revoked.await;
+            }
+            // EOF forces cleanup if the manager dies during a requested grace period.
+            drop(pipe);
+        };
+        let status = timeout(mode.drain_time(drain) + DRAIN_CLEANUP_BUDGET, async {
+            tokio::select! {
+                status = child.wait() => status,
+                _ = control => timeout(DRAIN_CLEANUP_BUDGET, child.wait()).await?,
+            }
+        })
+        .await??;
         app_exit(status)
     }
 }
@@ -344,11 +362,11 @@ async fn supervise_app_group() -> io::Result<()> {
         result = bootstrap => (StopMode::Immediate, result.map(|()| true)),
     };
     let grace = mode.drain_time(launch.config.drain_timeout());
-    if !grace.is_zero() && !has_exited(pid)? {
+    if !grace.is_zero() {
         signal_group(pid, libc::SIGTERM)?;
         tokio::select! {
             _ = manager.stop_request() => {},
-            _ = timeout(grace, observe_exit(pid)) => {},
+            _ = timeout(grace, observe_group_exit(pid)) => {},
         }
     }
     let status = stop_child(pid, &mut child).await?;
@@ -425,6 +443,34 @@ async fn observe_exit(pid: u32) -> io::Result<()> {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     Ok(())
+}
+
+async fn observe_group_exit(leader: u32) {
+    while !has_exited(leader).is_ok_and(|exited| exited) || !descendants_retired(leader) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn descendants_retired(leader: u32) -> bool {
+    // This current-thread subreaper adopts the remaining process trees once the
+    // leader exits. No other thread reaps them. Keep the leader unreaped to
+    // reserve the process-group ID for the final signal.
+    let Ok(children) = fs::read_to_string("/proc/thread-self/children") else {
+        return false;
+    };
+    let mut empty = true;
+    for pid in children.split_ascii_whitespace() {
+        let Ok(pid) = pid.parse::<i32>() else {
+            return false;
+        };
+        if pid > 0 && pid as u32 != leader {
+            empty = false;
+            // SAFETY: Reap only an exited child of this thread. A live child
+            // keeps its chance to finish until the grace deadline.
+            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        }
+    }
+    empty
 }
 
 pub(crate) fn has_exited(pid: u32) -> io::Result<bool> {

@@ -318,8 +318,10 @@ impl Running {
         let requirements = &m["requires"];
         let negotiated = crate::app_install::negotiate_manifest_versions(m)?;
         let negotiated = json!({"appProtocol":negotiated.app_protocol,"platformApi":negotiated.platform_api,"uiBridge":negotiated.ui_bridge});
-        let startup_ms = time_limit(m, "startupTimeoutMs")?;
-        let drain_ms = time_limit(m, "drainTimeoutMs")?;
+        let startup_ms = time_limit(&m["resources"], "startupTimeoutMs")?
+            .ok_or_else(|| bad("Missing startup limit"))?;
+        // A legacy manifest without a drain timeout keeps its immediate stop.
+        let drain_ms = time_limit(&m["resources"], "drainTimeoutMs")?;
         let (stderr, sender) = logs.capture(id, slot.generation)?;
         let mut frame = serde_json::to_vec(&json!({
             "appId":slot.app_id,"installationId":id,"generation":slot.generation,"uid":slot.uid,"gid":slot.uid,
@@ -363,7 +365,7 @@ impl Running {
             pipe: Some(pipe),
             renewal: Some(renewal),
             stderr: Some(stderr),
-            drain_timeout: Duration::from_millis(drain_ms),
+            drain_timeout: drain_ms.map_or(Duration::ZERO, Duration::from_millis),
             crashed: false,
             name: m["display"]["name"].as_str().map(str::to_owned),
             ui: None,
@@ -465,12 +467,17 @@ impl Drop for Running {
     }
 }
 
-fn time_limit(manifest: &Value, name: &str) -> io::Result<u64> {
-    manifest["resources"][name]
-        .as_f64()
-        .filter(|v| v.fract() == 0.0 && (100.0..=120_000.0).contains(v))
-        .map(|v| v as u64)
-        .ok_or_else(|| bad("Invalid app lifecycle timeout"))
+fn time_limit(resources: &Value, name: &str) -> io::Result<Option<u64>> {
+    resources
+        .get(name)
+        .map(|value| {
+            value
+                .as_f64()
+                .filter(|v| v.fract() == 0.0 && (100.0..=120_000.0).contains(v))
+                .map(|v| v as u64)
+                .ok_or_else(|| bad("Invalid app lifecycle timeout"))
+        })
+        .transpose()
 }
 
 async fn shortened_deadline(deadline: Option<(watch::Receiver<Instant>, Instant)>) {
