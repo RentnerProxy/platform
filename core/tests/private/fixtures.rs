@@ -60,7 +60,6 @@ pub(super) fn host(
         access_policy: None,
         upstream_pool: None,
         app_owned: false,
-        app_upstream_pins: Default::default(),
     }
 }
 

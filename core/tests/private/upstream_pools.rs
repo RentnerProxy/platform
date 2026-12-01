@@ -94,23 +94,16 @@ fn pool_revision_matches_web_and_preserves_order() {
 }
 
 #[test]
-fn app_owned_pool_renders_only_with_pins_for_every_member() {
+fn app_owned_pool_renders_the_dial_policy_for_every_member() {
     let mut target = pooled_host();
     target.app_owned = true;
-    let mut configuration = validate_proxy_config(request(vec![target])).unwrap();
+    let configuration = validate_proxy_config(request(vec![target])).unwrap();
     assert_eq!(
         configuration.revision,
         "sha256:79f8c66c96a5dba66ecd573c58bf91c7510914d46cbf766248dcfd0871dc521a"
     );
     let primary = "backend.internal:4000";
     let secondary = "secondary.internal:4001";
-    configuration.proxy_hosts[0]
-        .app_upstream_pins
-        .insert(primary.into(), vec!["10.1.1.10".parse().unwrap()]);
-    assert!(render_config(Some(&configuration), &settings()).is_err());
-    configuration.proxy_hosts[0]
-        .app_upstream_pins
-        .insert(secondary.into(), vec!["10.1.1.11".parse().unwrap()]);
     let json: Value =
         serde_json::from_str(&render_config(Some(&configuration), &settings()).unwrap()).unwrap();
     let proxies = pool_proxies(&json);
@@ -118,8 +111,12 @@ fn app_owned_pool_renders_only_with_pins_for_every_member() {
     for proxy in proxies {
         assert_eq!(proxy["transport"]["protocol"], "rentnerproxy_pinned_http");
         assert_eq!(
-            proxy["transport"]["approved_addresses"],
-            json!({ (primary): ["10.1.1.10"], (secondary): ["10.1.1.11"] })
+            proxy["transport"]["allowed_upstreams"],
+            json!([primary, secondary])
+        );
+        assert_eq!(
+            proxy["transport"]["denied_networks"],
+            json!(crate::proxy::app_upstream_denied_networks())
         );
         assert_eq!(
             proxy["upstreams"],

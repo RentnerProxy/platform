@@ -98,7 +98,6 @@ fn valid_payload() -> Vec<u8> {
         access_policy: None,
         upstream_pool: None,
         app_owned: false,
-        app_upstream_pins: Default::default(),
     }];
     serde_json::to_vec(&ProxyConfigRequest {
         version: 7,
@@ -163,7 +162,6 @@ fn custom_payload() -> Vec<u8> {
         access_policy: None,
         upstream_pool: None,
         app_owned: false,
-        app_upstream_pins: Default::default(),
     }];
     let http_settings = ProxyHttpSettings {
         browser_cache: None,

@@ -121,7 +121,6 @@ impl Fixture {
             access_policy: None,
             upstream_pool: None,
             app_owned: false,
-            app_upstream_pins: Default::default(),
         };
         *runtime.active_configuration.lock().await = Some(ValidatedProxyConfig {
             default_site: DefaultSite::default(),
@@ -617,7 +616,10 @@ async fn dns_owner_provenance_rebinding_and_pinned_backend_are_bounded() {
         "::ffff:192.0.0.1",
         "::ffff:192.0.2.1",
     ] {
-        assert!(!upstream::allowed(ip.parse().unwrap()), "unsafe {ip}");
+        assert!(
+            !crate::proxy::diagnostic_upstream_address_allowed(ip.parse().unwrap()),
+            "unsafe {ip}"
+        );
     }
     for ip in [
         "127.0.0.1",
@@ -634,7 +636,7 @@ async fn dns_owner_provenance_rebinding_and_pinned_backend_are_bounded() {
         "::1",
     ] {
         assert!(
-            upstream::allowed(ip.parse().unwrap()),
+            crate::proxy::diagnostic_upstream_address_allowed(ip.parse().unwrap()),
             "configured unicast {ip}"
         );
     }

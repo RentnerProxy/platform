@@ -1,4 +1,4 @@
-// Package pinnedhttp dials only the numeric addresses admitted by the controller.
+// Package pinnedhttp validates and pins each new connection to a numeric address.
 package pinnedhttp
 
 import (
@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/caddyserver/caddy/v2"
@@ -15,9 +17,21 @@ import (
 
 func init() { caddy.RegisterModule(&Transport{}) }
 
+const (
+	maxAddresses   = 16
+	resolveTimeout = 3 * time.Second
+)
+
+// AddressResolver resolves configured hostnames under the dial deadline.
+type AddressResolver interface {
+	LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
+}
+
 type Transport struct {
 	reverseproxy.HTTPTransport
-	ApprovedAddresses map[string][]netip.Addr `json:"approved_addresses"`
+	AllowedUpstreams []string        `json:"allowed_upstreams"`
+	DeniedNetworks   []netip.Prefix  `json:"denied_networks"`
+	AddressResolver  AddressResolver `json:"-"`
 }
 
 func (*Transport) CaddyModule() caddy.ModuleInfo {
@@ -34,8 +48,30 @@ type socketContext struct{ context.Context }
 func (socketContext) Value(any) any { return nil }
 
 func (t *Transport) Provision(ctx caddy.Context) error {
-	if len(t.ApprovedAddresses) == 0 || slices.Contains(t.Versions, "3") || t.ProxyProtocol != "" {
+	if len(t.AllowedUpstreams) == 0 || len(t.DeniedNetworks) == 0 ||
+		slices.Contains(t.Versions, "3") || t.ProxyProtocol != "" {
 		return errors.New("invalid pinned HTTP transport")
+	}
+	members := make(map[string]struct{}, len(t.AllowedUpstreams))
+	for _, address := range t.AllowedUpstreams {
+		host, port, err := net.SplitHostPort(address)
+		number, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || portErr != nil || number == 0 || !allowedName(host) {
+			return errors.New("invalid pinned HTTP upstream")
+		}
+		members[address] = struct{}{}
+	}
+	denied := slices.Clone(t.DeniedNetworks)
+	for _, network := range denied {
+		if !network.IsValid() || network.Addr().Is4In6() {
+			return errors.New("invalid pinned HTTP address policy")
+		}
+	}
+	resolver := t.AddressResolver
+	if resolver == nil {
+		// Native Go DNS uses the system resolver policy without an uncancellable
+		// libc lookup. A temporary error in either IP family fails the lookup.
+		resolver = &net.Resolver{PreferGo: true, StrictErrors: true}
 	}
 	if err := t.HTTPTransport.Provision(ctx); err != nil {
 		return err
@@ -47,29 +83,34 @@ func (t *Transport) Provision(ctx caddy.Context) error {
 	dial := rt.DialContext
 	rt.Proxy = nil
 	rt.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		// The TLS handshake and connection pool retain the requested hostname.
-		// Only the socket dial sees the approved numeric endpoint.
-		_, port, err := net.SplitHostPort(address)
-		approved := t.ApprovedAddresses[address]
-		if err != nil || network != "tcp" || len(approved) == 0 {
+		if _, ok := members[address]; !ok || network != "tcp" {
 			return nil, reverseproxy.NewDialError(errors.New("unapproved HTTP upstream"))
+		}
+		host, port, _ := net.SplitHostPort(address)
+		deadline, cancel := context.WithTimeout(ctx, time.Duration(t.DialTimeout))
+		defer cancel()
+		lookup, finishLookup := context.WithTimeout(deadline, resolveTimeout)
+		approved, err := resolveAddresses(lookup, resolver, host)
+		finishLookup()
+		if err != nil {
+			return nil, reverseproxy.NewDialError(err)
 		}
 		local, err := net.InterfaceAddrs()
 		if err != nil {
 			return nil, reverseproxy.NewDialError(err)
 		}
-		deadline, cancel := context.WithTimeout(ctx, time.Duration(t.DialTimeout))
-		defer cancel()
 		for _, ip := range approved {
-			if !ip.IsValid() || ip.Zone() != "" || isLocal(ip, local) {
+			if !allowedAddress(ip, denied) || isLocal(ip, local) {
 				return nil, reverseproxy.NewDialError(errors.New("unavailable HTTP upstream"))
 			}
 		}
+		// The TLS handshake and pool retain the selected hostname. Only the
+		// socket dial sees an approved numeric endpoint.
 		end, _ := deadline.Deadline()
 		for i, ip := range approved {
 			var conn net.Conn
 			attempt, finish := context.WithTimeout(deadline, time.Until(end)/time.Duration(len(approved)-i))
-			conn, err = dial(socketContext{attempt}, network, net.JoinHostPort(ip.String(), port))
+			conn, err = dial(socketContext{attempt}, network, net.JoinHostPort(ip.Unmap().String(), port))
 			finish()
 			if err == nil {
 				return conn, nil
@@ -83,14 +124,47 @@ func (t *Transport) Provision(ctx caddy.Context) error {
 	return nil
 }
 
-// An address approved at apply time may have since been assigned to the appliance.
+func allowedName(host string) bool {
+	name := strings.ToLower(strings.TrimSuffix(host, "."))
+	return name != "" && name != "localhost" && !strings.HasSuffix(name, ".localhost")
+}
+
+func resolveAddresses(ctx context.Context, resolver AddressResolver, host string) ([]netip.Addr, error) {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{ip}, nil
+	}
+	addresses, err := resolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addresses) == 0 || len(addresses) > maxAddresses {
+		return nil, errors.New("unavailable HTTP upstream")
+	}
+	return addresses, nil
+}
+
+func allowedAddress(ip netip.Addr, denied []netip.Prefix) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return false
+	}
+	ip = ip.Unmap()
+	return !slices.ContainsFunc(denied, func(network netip.Prefix) bool {
+		return network.Contains(ip)
+	})
+}
+
 func isLocal(ip netip.Addr, local []net.Addr) bool {
 	ip = ip.Unmap()
 	for _, address := range local {
-		if network, ok := address.(*net.IPNet); ok {
-			if assigned, ok := netip.AddrFromSlice(network.IP); ok && assigned.Unmap() == ip {
-				return true
-			}
+		var raw net.IP
+		switch address := address.(type) {
+		case *net.IPNet:
+			raw = address.IP
+		case *net.IPAddr:
+			raw = address.IP
+		}
+		if assigned, ok := netip.AddrFromSlice(raw); ok && assigned.Unmap() == ip {
+			return true
 		}
 	}
 	return false

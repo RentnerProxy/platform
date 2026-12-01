@@ -120,13 +120,10 @@ pub(in crate::server) async fn preview_proxy_host_config(
     if !is_canonical_uuid(&host_id) {
         return Err(ApiError::not_found());
     }
-    let mut configuration = validated_proxy_config(body)?;
+    let configuration = validated_proxy_config(body)?;
     if configuration.proxy_hosts.len() != 1 || configuration.proxy_hosts[0].id != host_id {
         return Err(ApiError::validation_failed());
     }
-    crate::runtime::domain_diagnostics::pin_app_upstreams(&mut configuration)
-        .await
-        .map_err(runtime_error)?;
     let revision = configuration.revision.clone();
     let config = state
         .runtime
@@ -143,10 +140,7 @@ pub(in crate::server) async fn preview_proxy_config(
     state: AppState,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ApiError> {
-    let mut configuration = validated_proxy_config(body)?;
-    crate::runtime::domain_diagnostics::pin_app_upstreams(&mut configuration)
-        .await
-        .map_err(runtime_error)?;
+    let configuration = validated_proxy_config(body)?;
     let revision = configuration.revision.clone();
     let config = state
         .runtime

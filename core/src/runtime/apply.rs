@@ -94,7 +94,7 @@ impl ProxyRuntime {
     /// Applies or rolls back a staged configuration while charging replacement attempts to recovery health.
     async fn apply_locked(
         self: &Arc<Self>,
-        mut configuration: ValidatedProxyConfig,
+        configuration: ValidatedProxyConfig,
         staged: Option<&StagedCertificate>,
         sequence: Option<u64>,
     ) -> Result<ApplyOutcome, RuntimeError> {
@@ -109,7 +109,6 @@ impl ProxyRuntime {
         let Some(engine) = &self.engine else {
             return Err(RuntimeError::Unavailable);
         };
-        super::domain_diagnostics::pin_app_upstreams(&mut configuration).await?;
         let json = self
             .render_proxy_config_for_apply(&configuration, staged, RenderPurpose::Activation)
             .await?;

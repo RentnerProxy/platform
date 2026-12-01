@@ -7,7 +7,7 @@ mod upstream;
 use super::ProxyRuntime;
 use crate::models::{ProxyHost, TrustedCa};
 pub(super) use app_admission::AppAdmission;
-pub(crate) use app_upstream::{pin_app_upstreams, validate_app_upstream};
+pub(crate) use app_upstream::validate_app_upstream;
 use models::{Code, HostType, Stage, Stages, Status};
 pub(crate) use models::{Request, Result};
 use std::{sync::atomic::Ordering, time::Duration};

@@ -47,7 +47,8 @@ pub(super) fn reverse_proxy(
     );
     let mut transport = HttpTransport {
         protocol: "http".to_owned(),
-        approved_addresses: BTreeMap::new(),
+        allowed_upstreams: Vec::new(),
+        denied_networks: Vec::new(),
         keep_alive: None,
         dial_timeout: None,
         read_timeout: None,
@@ -137,16 +138,13 @@ pub(super) fn reverse_proxy(
                 .collect()
         },
     );
-    if let Some(host) = host.filter(|host| host.app_owned) {
-        if upstreams.iter().any(|upstream| {
-            host.app_upstream_pins
-                .get(&upstream.dial)
-                .is_none_or(Vec::is_empty)
-        }) {
-            return Err(RenderError::MissingAppUpstream);
-        }
+    if host.is_some_and(|host| host.app_owned) {
         transport.protocol = "rentnerproxy_pinned_http".to_owned();
-        transport.approved_addresses = host.app_upstream_pins.clone();
+        transport.allowed_upstreams = upstreams
+            .iter()
+            .map(|upstream| upstream.dial.clone())
+            .collect();
+        transport.denied_networks = crate::proxy::app_upstream_denied_networks();
     }
     Ok(ReverseProxy {
         upstreams,
