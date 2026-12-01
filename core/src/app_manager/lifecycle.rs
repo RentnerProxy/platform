@@ -119,7 +119,7 @@ impl Request {
     }
 }
 
-fn valid_release(version: &str, digest: &str) -> bool {
+pub(super) fn valid_release(version: &str, digest: &str) -> bool {
     version.len() <= 64
         && version.parse::<Version>().is_ok_and(|version| {
             version.build.is_empty()
@@ -235,10 +235,7 @@ impl Installation {
         }
         let state = match slot.removal {
             Removal::Installed | Removal::Removed
-                if slot.active.is_none()
-                    && slot.removed_release.is_none()
-                    && slot.authority_recorded == Some(true)
-                    && !running =>
+                if !running && slot.interrupted_candidate().is_some() =>
             {
                 State::Interrupted
             }

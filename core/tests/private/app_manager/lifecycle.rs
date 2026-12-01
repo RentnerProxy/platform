@@ -1632,35 +1632,22 @@ pub(super) async fn exercise() {
     assert_eq!(states[ID]["running"], true);
     assert_eq!(states[ID]["generation"], before + 2);
     halt(&mut manager).await;
-    let capture = || {
+    let backup_command = |action| {
         let mut command = Process::new(&controller);
         command
-            .args(["--app-backup", "capture"])
+            .args(["--app-backup", action])
             .env("RENTNERPROXY_APP_INSTALLER_CONFIG", &config);
         command
     };
+    let before_withdrawal = backup_command("capture").output().await.unwrap();
+    assert!(before_withdrawal.status.success());
+    let original_backup = temp.path().join("before-withdrawal.json");
+    fs::write(&original_backup, before_withdrawal.stdout).unwrap();
     crate::app_install::tests::revoke_lifecycle_release(&config, "1.1.0");
-    assert!(!capture().output().await.unwrap().status.success());
-    let mut manager = mount_manager(&controller, &config, &token, BootState::Running).await;
-    let before = invoke(&controller, &["status"]).await.unwrap()[ID].clone();
-    assert_eq!(before["previous"], "1.1.0");
-    assert!(
-        invoke(&controller, &["discard", ID, "active"])
-            .await
-            .is_err()
-    );
-    invoke(&controller, &["discard", ID, "previous"])
-        .await
-        .unwrap();
-    invoke(&controller, &["discard", ID, "candidate"])
-        .await
-        .unwrap();
-    let status = invoke(&controller, &["status"]).await.unwrap();
-    assert_eq!(status[ID]["generation"], before["generation"]);
-    assert_eq!(status[ID]["active"], before["active"]);
-    assert_eq!(status[ID]["running"], true);
-    halt(&mut manager).await;
-    let backup = capture().output().await.unwrap();
+    crate::app_install::tests::revoke_lifecycle_release(&config, "1.1.0-rc.1");
+
+    // Backup and recovery can use the accepted catalog without a network or a manager refresh.
+    let backup = backup_command("capture").output().await.unwrap();
     assert!(
         backup.status.success(),
         "{}",
@@ -1669,8 +1656,94 @@ pub(super) async fn exercise() {
     let snapshot: Value = serde_json::from_slice(&backup.stdout).unwrap();
     assert!(snapshot["installations"][ID]["previous"].is_null());
     assert!(snapshot["installations"][ID]["candidate"].is_null());
+    assert_eq!(snapshot["installations"][ID]["active"]["version"], "1.0.0");
+    fs::write(&note, b"changed after capture").unwrap();
+    for action in ["verify", "restore"] {
+        let result = backup_command(action)
+            .arg(&original_backup)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{action}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    assert_eq!(fs::read(&note).unwrap(), b"data before update");
+
+    {
+        let mut interrupted = stored();
+        let mut first_activation = interrupted.clone();
+        first_activation.active = None;
+        let mut invalid = interrupted.clone();
+        invalid.previous.as_mut().unwrap().catalog_revision = 0;
+        interrupted.migrating = interrupted.candidate.as_ref().map(Into::into);
+        let (_lock, listing) = Installer::open(&config)
+            .unwrap()
+            .retained_release_listing()
+            .unwrap();
+        let listings = [listing];
+        assert!(interrupted.prune_unlisted(&listings));
+        assert!(interrupted.previous.is_none());
+        assert!(interrupted.migrated_candidate().is_some());
+        assert!(first_activation.prune_unlisted(&listings));
+        assert!(first_activation.interrupted_candidate().is_some());
+        assert!(invalid.prune_unlisted(&listings));
+        assert!(invalid.previous.is_some());
+    }
+
+    let mut manager = mount_manager(&controller, &config, &token, BootState::Running).await;
+    let before = installation(&controller).await;
+    assert_eq!(before["previous"], "1.1.0");
+    assert_eq!(before["candidate"], "1.1.0-rc.1");
+    manager_catalog(None, 200).await;
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let current = installation(&controller).await;
+            if current["previous"].is_null() && current["candidate"].is_null() {
+                assert_eq!(current["active"], before["active"]);
+                assert_eq!(current["generation"], before["generation"]);
+                assert_eq!(current["running"], true);
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        invoke(&controller, &["discard", ID, "active"])
+            .await
+            .is_err()
+    );
+    halt(&mut manager).await;
+    assert!(
+        backup_command("verify")
+            .arg(&original_backup)
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
     crate::app_install::tests::revoke_lifecycle_release(&config, "1.0.0");
-    assert!(!capture().output().await.unwrap().status.success());
+    assert!(
+        !backup_command("capture")
+            .output()
+            .await
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !backup_command("verify")
+            .arg(&original_backup)
+            .output()
+            .await
+            .unwrap()
+            .status
+            .success()
+    );
     let mut journal = Journal::open(Path::new(ROOT)).unwrap();
     // A removal and a purge that stopped after they reserved their installations finish at the
     // next boot. The removal keeps the installation's data and the purge erases it.

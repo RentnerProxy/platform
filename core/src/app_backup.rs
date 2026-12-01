@@ -277,9 +277,7 @@ fn process(args: &[String]) -> io::Result<()> {
         }
         _ => {}
     }
-    let config = Installer::appliance_override();
-    let (_guard, inventory) = app_manager::backup_inventory(config.as_deref())?;
-    let snapshot_input = match args {
+    let mut snapshot_input = match args {
         [action, path] if matches!(action.as_str(), "verify" | "restore") => {
             let bytes = read_file(Path::new(path), MAX_ARCHIVE as u64)?;
             let stage = format!(".app-restore-{}", digest(&bytes));
@@ -289,6 +287,13 @@ fn process(args: &[String]) -> io::Result<()> {
         }
         _ => None,
     };
+    let config = Installer::appliance_override();
+    let (_guard, inventory) = app_manager::backup_inventory(
+        config.as_deref(),
+        snapshot_input
+            .as_mut()
+            .map(|(_, snapshot)| &mut snapshot.installations),
+    )?;
     let roots = app_roots(
         Path::new(APPS),
         &inventory,

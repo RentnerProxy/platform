@@ -1,4 +1,5 @@
 use super::{bad, valid_id};
+use crate::app_install::ReleaseListing;
 use crate::app_install::grants::{self, Decision, MAX_GRANTS, RequestedGrant};
 pub(super) use crate::app_install::grants::{Capability, Grant};
 use crate::app_ipc::filesystem::{lock_file, require_safe_parents};
@@ -59,6 +60,12 @@ impl Release {
         self.version == other.version
             && self.archive_sha256 == other.archive_sha256
             && self.manifest_sha256 == other.manifest_sha256
+    }
+
+    pub(super) fn valid_identity(&self) -> bool {
+        (1..=super::MAX_GENERATION).contains(&self.catalog_revision)
+            && super::lifecycle::valid_release(&self.version, &self.archive_sha256)
+            && crate::app_backup::valid_portable_digest(&self.manifest_sha256)
     }
 }
 
@@ -300,6 +307,42 @@ impl Slot {
             .retain(|archive_sha256, _| referenced.contains(archive_sha256));
     }
 
+    pub(super) fn interrupted_candidate(&self) -> Option<&Release> {
+        self.candidate.as_ref().filter(|_| {
+            matches!(self.removal, Removal::Installed | Removal::Removed)
+                && self.active.is_none()
+                && self.removed_release.is_none()
+                && self.authority_recorded == Some(true)
+        })
+    }
+
+    pub(super) fn prune_unlisted(&mut self, listings: &[ReleaseListing]) -> bool {
+        let omitted = |release: &Release| {
+            release.valid_identity()
+                && listings.iter().any(|listing| {
+                    listing.omits(&self.app_id, &release.version, release.catalog_revision)
+                })
+        };
+        let drop_previous = self.previous.as_ref().is_some_and(omitted);
+        // Keep the candidate identity needed for handoff recovery or a migration
+        // that might already have committed. Starting it still requires verification.
+        let drop_candidate = self.interrupted_candidate().is_none()
+            && self.candidate.as_ref().is_some_and(|candidate| {
+                self.migrating.as_ref() != Some(&ReleaseSelection::from(candidate))
+                    && omitted(candidate)
+            });
+        if drop_previous {
+            self.previous = None;
+        }
+        if drop_candidate {
+            self.candidate = None;
+        }
+        if drop_previous || drop_candidate {
+            self.prune_approvals();
+        }
+        drop_previous || drop_candidate
+    }
+
     pub fn uncertain_grants(&self) -> bool {
         // Older interrupted journals did not distinguish missing files from ambiguous activation.
         self.grants_uncertain.unwrap_or(self.recovery_required)
@@ -536,6 +579,22 @@ impl Journal {
         persist_state(&self.directory, &bytes, || Ok(()))?;
         self.state = Arc::new(next);
         self.poisoned = false;
+        Ok(())
+    }
+
+    pub(super) fn prune_unlisted(&mut self, listings: &[ReleaseListing]) -> io::Result<()> {
+        self.writable()?;
+        if listings.is_empty() {
+            return Ok(());
+        }
+        let mut installations = self.slots().clone();
+        let mut changed = false;
+        for slot in installations.values_mut() {
+            changed |= slot.prune_unlisted(listings);
+        }
+        if changed {
+            self.replace_installations(installations)?;
+        }
         Ok(())
     }
 

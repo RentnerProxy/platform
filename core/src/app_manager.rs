@@ -218,7 +218,10 @@ impl Manager {
         {
             return Err(bad("Installation belongs to another app"));
         }
-        let package = self.during(Operation::Stage(id), download).await?;
+        let package = self.during(Operation::Stage(id), download).await;
+        // Stage may have accepted a newer catalog before a download failed.
+        self.prune_unlisted_releases().await?;
+        let package = package?;
         let decision = gate.map(|gate| gate(&package.manifest)).transpose()?;
         let mut slot = match self.journal.slots().get(id) {
             Some(s) => s.clone(),
@@ -591,7 +594,8 @@ impl Manager {
     ) -> io::Result<()> {
         let before = self.journal.slot(id)?.clone();
         match self.launch(id, target, approved, policy, None).await {
-            Ok(()) => Ok(()),
+            // The release that was active during staging can now be pruned.
+            Ok(()) => self.prune_unlisted_releases().await,
             Err(error) => {
                 let after = self.journal.slot(id)?;
                 if self.running.contains_key(id)
@@ -883,6 +887,7 @@ impl Manager {
             self.publish_catalog(catalog)?;
             tokio::select! {
                 _ = tick.tick() => self.check_exits(None)?,
+                _ = catalog.refreshed() => self.prune_unlisted_releases().await?,
                 Some(job) = self.drains.join_next_with_id(), if !self.drains.is_empty() => {
                     self.report_exit(job).await?;
                 }
@@ -1269,10 +1274,12 @@ fn verify_recovered_release(
     Ok(())
 }
 
-pub(crate) fn backup_inventory(config: Option<&Path>) -> io::Result<(impl Sized, Value)> {
+pub(crate) fn backup_inventory(
+    config: Option<&Path>,
+    mut recorded: Option<&mut Value>,
+) -> io::Result<(impl Sized + use<>, Value)> {
     let journal = Journal::open(Path::new("/var/lib/rentnerproxy/app-manager"))?;
     portable_backup::require_ready_to_start()?;
-    let mut installer = None;
     let mut writers = Vec::new();
     for slot in journal.slots().values() {
         writers.push(journal.writer(slot.uid)?);
@@ -1285,19 +1292,109 @@ pub(crate) fn backup_inventory(config: Option<&Path>) -> io::Result<(impl Sized,
                 "App installation requires repair or unsupported backup handling",
             ));
         }
-        for release in [&slot.active, &slot.candidate, &slot.previous]
-            .into_iter()
-            .flatten()
-        {
-            let installer = match &mut installer {
-                Some(existing) => existing,
-                empty => empty.insert(Installer::open_appliance(config)?),
-            };
-            recover(installer, &slot.app_id, release)?;
+    }
+
+    let mut slots = journal.slots().clone();
+    let needs_source = slots.iter().any(|(id, slot)| {
+        slot.active.is_some()
+            || slot.candidate.is_some()
+            || slot.previous.is_some()
+            || recorded
+                .as_deref()
+                .and_then(|inventory| inventory.get(id))
+                .is_some_and(|saved| !saved["candidate"].is_null() || !saved["previous"].is_null())
+    });
+    if needs_source {
+        let installer = Installer::open_appliance(config)?;
+        let source = installer.recovery_source()?;
+        let listings = [source.listing()?];
+        for (id, slot) in &mut slots {
+            if let Some(saved) = recorded
+                .as_deref_mut()
+                .and_then(|inventory| inventory.get_mut(id))
+            {
+                prune_backup_snapshot(saved, &slot.app_id, &listings)?;
+            }
+            slot.prune_unlisted(&listings);
+            for release in [&slot.active, &slot.candidate, &slot.previous]
+                .into_iter()
+                .flatten()
+            {
+                let package =
+                    source.recover(&slot.app_id, &release.version, &release.archive_sha256)?;
+                verify_recovered_release(&package, &slot.app_id, release)?;
+            }
         }
     }
-    let snapshot = serde_json::to_value(journal.slots())?;
+    let snapshot = serde_json::to_value(&slots)?;
     Ok(((journal, writers), snapshot))
+}
+
+fn prune_backup_snapshot(
+    saved: &mut Value,
+    app_id: &str,
+    listings: &[crate::app_install::ReleaseListing],
+) -> io::Result<()> {
+    if saved["appId"] != app_id || (saved["candidate"].is_null() && saved["previous"].is_null()) {
+        return Ok(());
+    }
+    let read_release = |field: &str| -> io::Result<Option<Release>> {
+        let release: Option<Release> = serde_json::from_value(saved[field].clone())?;
+        if release
+            .as_ref()
+            .is_some_and(|release| !release.valid_identity())
+        {
+            return Err(bad("Invalid release in app snapshot"));
+        }
+        Ok(release)
+    };
+    // Keep the original JSON for the inventory comparison and its legacy field defaults.
+    let mut inactive = Slot {
+        app_id: app_id.to_owned(),
+        active: read_release("active")?,
+        candidate: read_release("candidate")?,
+        previous: read_release("previous")?,
+        authority_recorded: saved["authorityRecorded"].as_bool().or_else(|| {
+            saved["generation"]
+                .as_u64()
+                .map(|generation| generation > 0)
+        }),
+        removal: serde_json::from_value(saved["removal"].clone())?,
+        removed_release: serde_json::from_value(saved["removedRelease"].clone())?,
+        migrating: serde_json::from_value(saved["migrating"].clone())?,
+        ..Slot::default()
+    };
+    let candidate = inactive.candidate.clone();
+    let previous = inactive.previous.clone();
+    if !inactive.prune_unlisted(listings) {
+        return Ok(());
+    }
+    let mut dropped = Vec::new();
+    for (field, original, remaining) in [
+        ("candidate", candidate, inactive.candidate),
+        ("previous", previous, inactive.previous),
+    ] {
+        if let (Some(release), None) = (original, remaining) {
+            saved[field] = Value::Null;
+            dropped.push(release.archive_sha256);
+        }
+    }
+    for digest in dropped {
+        if ["active", "candidate", "previous", "removedRelease"]
+            .into_iter()
+            .any(|field| saved[field]["archiveSha256"] == digest)
+        {
+            continue;
+        }
+        if let Some(fields) = saved.as_object_mut()
+            && let Some(approvals) = fields.get_mut("approvals").and_then(Value::as_object_mut)
+            && approvals.remove(&digest).is_some()
+            && approvals.is_empty()
+        {
+            fields.remove("approvals");
+        }
+    }
+    Ok(())
 }
 
 fn read_data(value: &Value) -> io::Result<Data> {

@@ -1545,3 +1545,84 @@ fn installer_respects_root_path_admission_and_retains_its_catalog_when_refresh_f
     fs::write(&checkpoint, serde_json::to_vec(&inconsistent).unwrap()).unwrap();
     assert!(installer.checkpoint().is_err());
 }
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn recovery_lists_withdrawals_at_their_verified_revision_and_stages_selected_archives() {
+    use super::catalog::CHECKPOINT;
+
+    let source_store = tempfile::tempdir().unwrap();
+    let destination_store = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let source = manager(source_store.path());
+    let destination = manager(destination_store.path());
+    let mut files = bootstrap_catalog(PIN, &keys(), now()).unwrap();
+
+    let previous_fixture = tempfile::tempdir().unwrap();
+    let (previous, previous_archive) = package(previous_fixture.path());
+    let mut manifest = manifest();
+    manifest["version"] = json!("1.1.0");
+    // The catalog must recognize the release even when its package is for another target.
+    manifest["target"] = json!("linux-arm64");
+    let (other_target, archive) = archive_fixture(scratch.path(), manifest, fixture_elf());
+    let other_target_digest = digest(&archive);
+    files.extend(update(
+        &files,
+        json!({"formatVersion":1,"revision":2,"releases":[previous, other_target.clone()],"revocations":[]}),
+        &Files::new(),
+    ));
+    refresh(&source, &files, now()).unwrap();
+    let archived_checkpoint = scratch.path().join(CHECKPOINT);
+    let archived = source.recovery_source().unwrap();
+    let listing = archived.listing().unwrap();
+    assert!(!listing.omits(ID, "1.1.0", 2));
+    assert!(!listing.omits(ID, VERSION, 2));
+    assert!(listing.omits(ID, "1.0.1", 2));
+    assert!(!listing.omits(ID, "1.0.1", 3));
+    fs::copy(archived.checkpoint_path(), &archived_checkpoint).unwrap();
+    drop(archived);
+
+    files.extend(update(
+        &files,
+        json!({"formatVersion":1,"revision":3,"releases":[other_target],"revocations":[
+            {"appId": ID, "version": VERSION, "revokedAt":"2026-11-01T12:00:00.000Z",
+             "reason":"withdrawn"}
+        ]}),
+        &Files::new(),
+    ));
+    refresh(&destination, &files, now()).unwrap();
+    let mut target = destination.prepare_recovery(&archived_checkpoint).unwrap();
+    let listings = target.listings().unwrap();
+    assert_eq!(listings.len(), 2);
+    assert!(!listings[0].omits(ID, VERSION, 3));
+    assert!(listings[1].omits(ID, VERSION, 3));
+    assert!(!listings[1].omits(ID, "1.1.0", 3));
+
+    let selected = scratch.path().join("selected.tar.zst");
+    fs::write(&selected, archive).unwrap();
+    let withdrawn = scratch.path().join("withdrawn.tar.zst");
+    let withdrawn_digest = digest(&previous_archive);
+    fs::write(&withdrawn, previous_archive).unwrap();
+    target
+        .stage_archives(
+            [other_target_digest.as_str()].into(),
+            &BTreeMap::from([
+                (other_target_digest.clone(), selected.clone()),
+                (withdrawn_digest, withdrawn.clone()),
+            ]),
+        )
+        .unwrap();
+    assert!(!selected.exists());
+    assert!(withdrawn.exists());
+    // Listed releases without a package for this target still fail strict recovery.
+    let error = target
+        .recover(ID, "1.1.0", &other_target_digest)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "App release is revoked, missing, or unavailable for this target"
+    );
+}

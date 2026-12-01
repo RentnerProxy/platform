@@ -10,7 +10,7 @@ use rentnerproxy_app_contracts::Contracts;
 use rentnerproxy_artifacts::{copy_file, file_identity, invalid, parse_json};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -20,6 +20,48 @@ use time::OffsetDateTime;
 pub(crate) const MAX_CHECKPOINT_BYTES: u64 = CHECKPOINT_LIMIT;
 pub(crate) const MAX_PACKAGE_BYTES: u64 = COMPRESSED_LIMIT;
 const WORKSPACE: &str = ".app-recovery-";
+
+pub(crate) struct ReleaseListing {
+    revision: u64,
+    releases: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl ReleaseListing {
+    // Both checkpoint readers authenticate and validate the catalog contract.
+    // The contract keeps released and revoked identities disjoint.
+    fn from_verified_document(document: &Value) -> io::Result<Self> {
+        let revision = catalog_revision(document)?;
+        let entries = document["releases"]
+            .as_array()
+            .ok_or_else(|| invalid("Missing verified catalog releases"))?;
+        let mut releases = BTreeMap::<_, BTreeSet<_>>::new();
+        for entry in entries {
+            let app_id = entry["appId"]
+                .as_str()
+                .ok_or_else(|| invalid("Missing verified catalog release app ID"))?;
+            let version = entry["version"]
+                .as_str()
+                .ok_or_else(|| invalid("Missing verified catalog release version"))?;
+            releases
+                .entry(app_id.to_owned())
+                .or_default()
+                .insert(version.to_owned());
+        }
+        Ok(Self { revision, releases })
+    }
+
+    fn from_catalog(catalog: &TrustedPackageCatalog) -> io::Result<Self> {
+        Self::from_verified_document(&parse_json(catalog.catalog_bytes())?)
+    }
+
+    pub(crate) fn omits(&self, app_id: &str, version: &str, recorded_revision: u64) -> bool {
+        self.revision >= recorded_revision
+            && self
+                .releases
+                .get(app_id)
+                .is_none_or(|versions| !versions.contains(version))
+    }
+}
 
 pub(crate) struct RecoverySource<'a> {
     installer: &'a Installer,
@@ -120,6 +162,17 @@ fn recover_recorded(
 }
 
 impl Installer {
+    pub(crate) fn retained_release_listing(&self) -> io::Result<(File, ReleaseListing)> {
+        let lock = self.lock()?;
+        let catalog = checked_checkpoint(self)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Missing verified catalog checkpoint",
+            )
+        })?;
+        Ok((lock, ReleaseListing::from_catalog(&catalog)?))
+    }
+
     pub(crate) fn recovery_source(&self) -> io::Result<RecoverySource<'_>> {
         let lock = self.lock()?;
         let catalog = checked_checkpoint(self)?
@@ -131,11 +184,7 @@ impl Installer {
         })
     }
 
-    pub(crate) fn prepare_recovery(
-        &self,
-        checkpoint: &Path,
-        archives: &BTreeMap<String, PathBuf>,
-    ) -> io::Result<RecoveryTarget<'_>> {
+    pub(crate) fn prepare_recovery(&self, checkpoint: &Path) -> io::Result<RecoveryTarget<'_>> {
         let lock = self.lock()?;
         filesystem::clean_workspaces(&self.config.store_directory, WORKSPACE)?;
         let directory = filesystem::private_workspace(&self.config.store_directory, WORKSPACE)?;
@@ -157,38 +206,6 @@ impl Installer {
             .ok_or_else(|| invalid("Missing archived catalog checkpoint"))?;
         let (catalog, retained_catalog) =
             select_recovery_catalog(&staged, archived, checked_checkpoint(self)?)?;
-        let cache = self.config.store_directory.join("archives");
-        match fs::symlink_metadata(&cache) {
-            Ok(_) => filesystem::directory(&cache, 0o700)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        let mut uncached = Vec::new();
-        for (digest, archive) in archives {
-            if !valid_portable_digest(digest) {
-                return Err(invalid("Invalid recovery package identity"));
-            }
-            let target = store.join("archives").join(digest);
-            materialize(archive, &target, COMPRESSED_LIMIT)?;
-            let cached = cache.join(digest);
-            match fs::symlink_metadata(&cached) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    uncached.push(digest.clone())
-                }
-                Ok(info) if info.is_file() => {
-                    let identity = file_identity(&cached, COMPRESSED_LIMIT)?;
-                    if identity.sha256 != *digest
-                        || identity.size_bytes != fs::metadata(&target)?.len()
-                    {
-                        return Err(invalid(
-                            "A conflicting cached archive prevents portable recovery",
-                        ));
-                    }
-                }
-                Ok(_) => return Err(invalid("Unsafe cached archive on recovery target")),
-                Err(error) => return Err(error),
-            }
-        }
         Ok(RecoveryTarget {
             installer: self,
             _lock: lock,
@@ -196,7 +213,7 @@ impl Installer {
             staged,
             catalog,
             retained_catalog,
-            archives: uncached,
+            archives: Vec::new(),
         })
     }
 }
@@ -219,6 +236,10 @@ fn materialize(path: &Path, destination: &Path, limit: u64) -> io::Result<()> {
 }
 
 impl RecoverySource<'_> {
+    pub(crate) fn listing(&self) -> io::Result<ReleaseListing> {
+        ReleaseListing::from_catalog(&self.catalog)
+    }
+
     pub fn recover(&self, id: &str, version: &str, digest: &str) -> io::Result<StagedPackage> {
         recover_recorded(self.installer, &self.catalog, id, version, digest)
     }
@@ -241,6 +262,60 @@ impl RecoverySource<'_> {
 }
 
 impl RecoveryTarget<'_> {
+    pub(crate) fn listings(&self) -> io::Result<Vec<ReleaseListing>> {
+        let mut listings = vec![ReleaseListing::from_catalog(&self.catalog)?];
+        if let Some(document) = &self.retained_catalog {
+            listings.push(ReleaseListing::from_verified_document(document)?);
+        }
+        Ok(listings)
+    }
+
+    pub(crate) fn stage_archives(
+        &mut self,
+        digests: BTreeSet<&str>,
+        archives: &BTreeMap<String, PathBuf>,
+    ) -> io::Result<()> {
+        if digests.is_empty() {
+            return Ok(());
+        }
+        let cache = self.installer.config.store_directory.join("archives");
+        match fs::symlink_metadata(&cache) {
+            Ok(_) => filesystem::directory(&cache, 0o700)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let store = self.staged.config.store_directory.join("archives");
+        for digest in digests {
+            if !valid_portable_digest(digest) {
+                return Err(invalid("Invalid recovery package identity"));
+            }
+            let archive = archives
+                .get(digest)
+                .ok_or_else(|| invalid("Missing recovery package archive"))?;
+            let target = store.join(digest);
+            materialize(archive, &target, COMPRESSED_LIMIT)?;
+            let cached = cache.join(digest);
+            match fs::symlink_metadata(&cached) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    self.archives.push(digest.to_owned());
+                }
+                Ok(info) if info.is_file() => {
+                    let identity = file_identity(&cached, COMPRESSED_LIMIT)?;
+                    if identity.sha256 != digest
+                        || identity.size_bytes != fs::metadata(&target)?.len()
+                    {
+                        return Err(invalid(
+                            "A conflicting cached archive prevents portable recovery",
+                        ));
+                    }
+                }
+                Ok(_) => return Err(invalid("Unsafe cached archive on recovery target")),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     pub fn recover(&self, id: &str, version: &str, digest: &str) -> io::Result<StagedPackage> {
         let mut package = recover_recorded(&self.staged, &self.catalog, id, version, digest)?;
         // Preserve any independently observed rollback floor or revocation.
@@ -263,18 +338,13 @@ impl RecoveryTarget<'_> {
         Ok(package)
     }
 
-    pub fn publish(self) -> io::Result<()> {
+    pub fn publish(&self) -> io::Result<()> {
         let store = &self.installer.config.store_directory;
         let archives = store.join("archives");
         filesystem::directory(&archives, 0o700)?;
+        let staged = self.staged.config.store_directory.join("archives");
         for digest in &self.archives {
-            let from = self
-                .staged
-                .config
-                .store_directory
-                .join("archives")
-                .join(digest);
-            fs::rename(from, archives.join(digest))?;
+            fs::rename(staged.join(digest), archives.join(digest))?;
         }
         filesystem::sync_directory(&archives)?;
         if self.retained_catalog.is_none() {

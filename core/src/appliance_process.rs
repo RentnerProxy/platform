@@ -29,7 +29,16 @@ fn retry_scan(
     let deadline = now() + SCAN_BUDGET;
     let mut retries = 2;
     loop {
-        match scan(deadline) {
+        let census = scan(deadline).map_err(|error| {
+            // Procfs can report ESRCH after a task exits during a read. Only a
+            // complete census can establish that no writer remains.
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                io::Error::new(io::ErrorKind::InvalidData, error)
+            } else {
+                error
+            }
+        });
+        match census {
             Err(error)
                 if error.kind() == io::ErrorKind::InvalidData
                     && retries > 0

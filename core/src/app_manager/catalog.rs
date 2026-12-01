@@ -8,7 +8,7 @@ use std::{
 
 use rentnerproxy_artifacts::digest;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use super::{
     Command, Manager, PackageRequest, gate,
@@ -231,6 +231,7 @@ pub(super) struct Endpoint {
     config: Option<PathBuf>,
     state: Arc<Mutex<State>>,
     requests: mpsc::Sender<Request>,
+    refreshed: Arc<Notify>,
 }
 
 impl Endpoint {
@@ -250,6 +251,7 @@ impl Endpoint {
                 config,
                 state: Arc::new(Mutex::new(state)),
                 requests,
+                refreshed: Arc::new(Notify::new()),
             },
             receiver,
         )
@@ -352,6 +354,7 @@ impl Endpoint {
         let installer = Installer::open_appliance(self.config.as_deref())?;
         if load_checkpoint && let Some(entries) = installer.browse_cached()? {
             self.state()?.entries = Some(entries.into());
+            self.refreshed.notify_one();
         }
         installer.browse_latest()
     }
@@ -362,6 +365,7 @@ impl Endpoint {
         state.status = match entries {
             Ok(entries) => {
                 state.entries = Some(entries.into());
+                self.refreshed.notify_one();
                 CatalogStatus::Ready
             }
             Err(error) => {
@@ -374,6 +378,10 @@ impl Endpoint {
             }
         };
         Ok(())
+    }
+
+    pub(super) async fn refreshed(&self) {
+        self.refreshed.notified().await;
     }
 
     pub(super) fn submit(&self, selection: Selection) -> Result<Install, Failure> {
@@ -555,6 +563,31 @@ impl Manager {
     pub(super) fn publish_catalog(&self, catalog: &Endpoint) -> io::Result<()> {
         catalog.publish(self.local_installations())?;
         catalog.publish_installation_ids(reused_installation_ids(self.journal.slots()))
+    }
+
+    pub(super) async fn prune_unlisted_releases(&mut self) -> io::Result<()> {
+        if !self
+            .journal
+            .slots()
+            .values()
+            .any(|slot| slot.previous.is_some() || slot.candidate.is_some())
+        {
+            return Ok(());
+        }
+        let config = self.config.clone();
+        // A stage or another refresh may have advanced the checkpoint after the UI
+        // listing was published. Keep the current authenticated checkpoint locked.
+        let checkpoint = tokio::task::spawn_blocking(move || {
+            Installer::open_appliance(config.as_deref())?.retained_release_listing()
+        })
+        .await?;
+        match checkpoint {
+            Ok((_lock, listing)) => self.journal.prune_unlisted(&[listing]),
+            Err(error) => {
+                eprintln!("Could not retire withdrawn application releases: {error}");
+                self.journal.writable()
+            }
+        }
     }
 
     pub(super) async fn install_catalog(&mut self, selection: &Selection) -> io::Result<String> {
