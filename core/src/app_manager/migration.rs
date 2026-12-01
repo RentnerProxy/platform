@@ -160,10 +160,20 @@ fn plain_sql(sql: &[u8]) -> bool {
     while i < sql.len() {
         let byte = sql[i];
         let next = sql.get(i + 1).copied();
+        let preceded_by_begin = scanner.pending_begin;
+        // Only SQL whitespace and comments can separate BEGIN from ATOMIC.
+        if !matches!(
+            (byte, next),
+            (b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c', _)
+                | (b'-', Some(b'-'))
+                | (b'/', Some(b'*'))
+        ) {
+            scanner.pending_begin = false;
+        }
         i = match (byte, next) {
             (b'-', Some(b'-')) => sql[i..]
                 .iter()
-                .position(|byte| *byte == b'\n')
+                .position(|byte| matches!(byte, b'\n' | b'\r'))
                 .map_or(sql.len(), |end| i + end + 1),
             (b'/', Some(b'*')) => match block_comment(sql, i) {
                 Some(end) => end,
@@ -188,7 +198,10 @@ fn plain_sql(sql: &[u8]) -> bool {
                 i + 1
             }
             (b')', _) => {
-                scanner.parentheses = scanner.parentheses.saturating_sub(1);
+                let Some(depth) = scanner.parentheses.checked_sub(1) else {
+                    return false;
+                };
+                scanner.parentheses = depth;
                 i + 1
             }
             (b';', _) => {
@@ -209,27 +222,28 @@ fn plain_sql(sql: &[u8]) -> bool {
                         None => return false,
                     }
                 } else {
-                    scanner.word(word);
+                    scanner.word(word, preceded_by_begin);
                     end
                 }
             }
             _ => i + 1,
         };
     }
-    scanner.finish()
+    scanner.parentheses == 0 && scanner.routine == 0 && scanner.finish()
 }
 
-/// psql's statement state: the leading words, open parentheses and `BEGIN` routine bodies.
+/// Statement boundaries track leading words, open parentheses, and `BEGIN ATOMIC` bodies.
 #[derive(Default)]
 struct Statements {
     words: Vec<String>,
     parentheses: u32,
     routine: u32,
+    pending_begin: bool,
 }
 
 impl Statements {
-    fn word(&mut self, word: String) {
-        // Like psql, only CREATE [OR REPLACE] FUNCTION|PROCEDURE opens BEGIN ... END bodies.
+    fn word(&mut self, word: String, preceded_by_begin: bool) {
+        // Only CREATE [OR REPLACE] FUNCTION|PROCEDURE can open a SQL routine body.
         let leading = |index: usize| self.words.get(index).map(String::as_str);
         let routine = leading(0) == Some("create")
             && (matches!(leading(1), Some("function" | "procedure"))
@@ -238,7 +252,8 @@ impl Statements {
                     && matches!(leading(3), Some("function" | "procedure"))));
         if routine && self.parentheses == 0 {
             match word.as_str() {
-                "begin" => self.routine += 1,
+                "begin" => self.pending_begin = true,
+                "atomic" if preceded_by_begin => self.routine += 1,
                 "case" if self.routine > 0 => self.routine += 1,
                 "end" if self.routine > 0 => self.routine -= 1,
                 _ => (),

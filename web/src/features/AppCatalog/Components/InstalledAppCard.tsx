@@ -61,6 +61,11 @@ export default function InstalledAppCard({
                             ? t('appCatalog.release', { publisher, version: installation.version })
                             : t('appCatalog.management.version', { version: installation.version })}
                     </p>
+                    {canManage && installation.recoveryError ? (
+                        <p className="mt-1 text-sm wrap-anywhere text-warning-text">
+                            {t(`appCatalog.management.errors.${installation.recoveryError}`)}
+                        </p>
+                    ) : null}
                     {blockedRelease ? (
                         <p className="mt-1 text-sm wrap-anywhere text-warning-text">
                             {t(`appCatalog.management.blocked.${blockedRelease.availability}`, {

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Sourced by the root supervisor. Only a completely stopped web identity can
-# recover independently; controller/Caddy ownership stays with the appliance.
+# Sourced by the root supervisor. Controller/Caddy ownership stays with the appliance.
 appliance_supervision() {
     /usr/local/bin/rentnerproxy-controller --appliance-supervisor "$@"
 }
@@ -13,6 +12,9 @@ appliance_drain() {
 }
 
 supervisor_phase=starting
+app_manager_started_at=0
+app_manager_restart_at=-1
+app_manager_restart_delay=0
 web_process_start=''
 web_health_failures=0
 controller_health_failures=0
@@ -69,6 +71,36 @@ supervisor_process_live() {
     [[ $state != Z && $state != X ]] && kill -0 "$1" 2>/dev/null
 }
 
+# Schedule a restart without holding up maintenance requests or other health checks.
+reap_app_manager() {
+    local index=$1 status=0 outcome='stopped'
+    wait "${child_pids[$index]}" 2>/dev/null || status=$?
+    unset "child_pids[$index]" "child_names[$index]"
+    if ((app_manager_restart_delay == 0 || SECONDS - app_manager_started_at >= 60)); then
+        app_manager_restart_delay=1
+    else
+        outcome='stopped repeatedly'
+        app_manager_restart_delay=$((app_manager_restart_delay * 2))
+        ((app_manager_restart_delay <= 30)) || app_manager_restart_delay=30
+    fi
+    app_manager_restart_at=$((SECONDS + app_manager_restart_delay))
+    log "app manager $outcome (exit $status). Installed app operations are unavailable. Restart backoff ${app_manager_restart_delay}s."
+}
+
+restart_app_manager_if_due() {
+    ((app_manager_restart_at >= 0 && SECONDS >= app_manager_restart_at)) || return 0
+    [[ $supervisor_phase == running && -z ${backup_recovery_job:-} && -z ${backup_maintenance_id:-} ]] || return 0
+    backup_restart_markers_clear || return 0
+    if ! backup_restart_journal_safe >/dev/null 2>&1; then
+        # A queued or incomplete backup can outlive its transient markers.
+        app_manager_restart_at=$((SECONDS + 5))
+        return 0
+    fi
+    backup_restart_markers_clear || return 0
+    log 'restarting app manager'
+    start_app_manager
+}
+
 # Loss of any owned non-web service requires appliance teardown, including during web drain.
 assert_critical_children_running() {
     local index
@@ -79,19 +111,25 @@ assert_critical_children_running() {
     done
 }
 
+backup_restart_markers_clear() {
+    local name
+    for name in request.json active.json; do
+        [[ ! -e $backup_control_directory/$name && ! -L $backup_control_directory/$name ]] || return 1
+    done
+}
+
+backup_restart_journal_safe() {
+    timeout --signal=TERM --kill-after=1s 4s \
+        bun --no-env-file "$backup_exporter" --assert-web-restart-safe
+}
+
 # Require steady-state ownership and both transient and persisted maintenance fences
-# before admitting replacement web writers; the private journal probe is bounded to four seconds.
+# before admitting replacement web writers.
 assert_web_restart_allowed() {
     [[ $supervisor_phase == running && -z ${backup_recovery_job:-} && -z ${backup_maintenance_id:-} ]] \
         || fatal 'independent web recovery is unavailable during lifecycle transitions'
-    local name
-    for name in request.json active.json; do
-        [[ ! -e $backup_control_directory/$name && ! -L $backup_control_directory/$name ]] \
-            || fatal 'independent web recovery is unavailable during maintenance'
-    done
-    timeout --signal=TERM --kill-after=1s 4s \
-        bun --no-env-file "$backup_exporter" --assert-web-restart-safe \
-        || fatal 'web recovery cannot prove the persisted maintenance fence safe'
+    backup_restart_markers_clear || fatal 'independent web recovery is unavailable during maintenance'
+    backup_restart_journal_safe || fatal 'web recovery cannot prove the persisted maintenance fence safe'
 }
 
 assert_web_writers_stopped() {

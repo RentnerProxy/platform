@@ -311,6 +311,7 @@
                 "packageSourceUnavailable": "Não foi possível aceder à fonte de pacotes, por isso não foi possível transferir a versão. A aplicação não foi alterada.",
                 "networkUnavailable": "Não foi possível aceder ao catálogo de aplicações nem à fonte de pacotes. Verifique a ligação à internet deste dispositivo. A aplicação não foi alterada.",
                 "incompatibleData": "A versão selecionada é incompatível com os dados guardados.",
+                "uiPackageUnavailable": "Não foi possível iniciar a versão selecionada porque o respetivo pacote de interface não pôde ser carregado.",
                 "operationFailed": "Verifique o estado atual da aplicação antes de voltar a tentar.",
                 "approvalRequired": "A versão selecionada pede permissões que não foram aprovadas. A aplicação não foi alterada.",
                 "revokedAppStopped": "A permissão foi revogada, mas a aplicação em execução não conseguiu aplicar a alteração, por isso foi parada. Tente novamente a ativação para a iniciar com as permissões restantes."
@@ -337,6 +338,7 @@
             "packageSourceUnavailable": "Não foi possível aceder à fonte de pacotes, por isso não foi possível transferir a versão. Tente novamente quando a fonte estiver disponível.",
             "networkUnavailable": "Não foi possível aceder ao catálogo de aplicações nem à fonte de pacotes. Verifique a ligação à internet deste dispositivo e tente novamente.",
             "installFailed": "A instalação falhou. Pode tentar novamente.",
+            "uiPackageUnavailable": "Não foi possível iniciar a versão selecionada porque o respetivo pacote de interface não pôde ser carregado.",
             "approvalRequired": "Esta versão pede permissões que não foram aprovadas, por isso não foi instalada."
         },
         "grants": {

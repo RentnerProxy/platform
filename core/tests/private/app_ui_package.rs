@@ -196,6 +196,12 @@ fn package_load_defaults_without_ui_declarations() {
     let (temp, mut staged) = staged_ui();
     let original = staged.manifest.clone();
     staged.manifest.as_object_mut().unwrap().remove("ui");
+    staged.manifest["api"] = json!("api.json");
+    fs::write(
+        temp.path().join("api.json"),
+        r#"{"openapi":"3.1.0","x-rentnerproxy-ui":{"dialogs":["settings","settings"]}}"#,
+    )
+    .unwrap();
     assert!(
         Package::load(&staged, "demo".into(), 1, 20_000)
             .unwrap()

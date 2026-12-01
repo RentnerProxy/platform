@@ -103,6 +103,7 @@ export const catalogInstallSchema = z.discriminatedUnion('status', [
                 'approvalRequired',
                 'unavailable',
                 ...sourceOutages,
+                'uiPackageUnavailable',
                 'installFailed',
             ])
             .optional(),
@@ -125,6 +126,7 @@ const installationSchema = installedReleaseSchema.extend({
         'removed',
         'purging',
     ]),
+    recoveryError: z.literal('uiPackageUnavailable').optional(),
     /** Display name from the verified manifest of the installed release, when known. */
     name: displayText(80).nullable(),
     providers: appProviderProfilesSchema.nullable(),
@@ -217,6 +219,7 @@ export const catalogLifecycleSchema = z
                 'unavailable',
                 ...sourceOutages,
                 'incompatibleData',
+                'uiPackageUnavailable',
                 'revokedAppStopped',
                 'operationFailed',
             ]),

@@ -290,6 +290,7 @@
                 "packageSourceUnavailable": "De pakketbron is niet bereikbaar, waardoor de versie niet kon worden gedownload. De app is niet gewijzigd.",
                 "networkUnavailable": "De appcatalogus en de pakketbron zijn allebei niet bereikbaar. Controleer de internetverbinding van dit apparaat. De app is niet gewijzigd.",
                 "incompatibleData": "De geselecteerde versie is incompatibel met de opgeslagen appgegevens.",
+                "uiPackageUnavailable": "De geselecteerde versie kon niet starten omdat het interfacepakket niet kon worden geladen.",
                 "operationFailed": "Controleer de huidige status van de app voordat je het opnieuw probeert.",
                 "approvalRequired": "De geselecteerde versie vraagt machtigingen aan die niet zijn goedgekeurd. De app is niet gewijzigd.",
                 "revokedAppStopped": "De machtiging is ingetrokken, maar de actieve app kon de wijziging niet toepassen en is daarom gestopt. Probeer de activering opnieuw om de app met de resterende machtigingen te starten."
@@ -316,6 +317,7 @@
             "packageSourceUnavailable": "De pakketbron is niet bereikbaar, waardoor de versie niet kon worden gedownload. Probeer het opnieuw zodra de bron beschikbaar is.",
             "networkUnavailable": "De appcatalogus en de pakketbron zijn allebei niet bereikbaar. Controleer de internetverbinding van dit apparaat en probeer het daarna opnieuw.",
             "installFailed": "De installatie is mislukt. Je kunt het opnieuw proberen.",
+            "uiPackageUnavailable": "De geselecteerde versie kon niet starten omdat het interfacepakket niet kon worden geladen.",
             "approvalRequired": "Deze versie vraagt machtigingen aan die niet zijn goedgekeurd en is daarom niet geïnstalleerd."
         },
         "grants": {

@@ -380,6 +380,94 @@ test_monitor_lifecycle() (
     printf 'PASS: runtime health supervision is suppressed during startup, maintenance, shutdown and active recovery\n'
 )
 
+test_app_manager_restart() (
+    setup
+    source <(sed -n -e '/^assert_children_running() {$/,/^}$/p' \
+        -e '/^start_app_manager() {$/,/^}$/p' -e '/^monitor_children() {$/,/^}$/p' \
+        "$production_directory/entrypoint.sh")
+    RENTNERPROXY_APP_INSTALLER_CONFIG=fixture
+    controller_token_file=fixture
+    start_child() {
+        command sleep 120 &
+        cleanup_pids+=("$!")
+        child_pids+=("$!")
+        child_names+=("$1")
+    }
+    log() { printf '%s\n' "$*" >> "$scratch/events"; }
+    local old_pid controller_pid delay attempt marker checks=0
+    start_child controller
+    controller_pid=${child_pids[0]}
+    start_app_manager
+    for delay in 1 2 4 8 16 30 30 1; do
+        old_pid=${child_pids[-1]}
+        kill -KILL "$old_pid"
+        for ((attempt=0; attempt<100; attempt++)); do
+            supervisor_process_live "$old_pid" || break
+            command sleep 0.01
+        done
+        supervisor_process_live "$old_pid" && fail 'killed manager remained live'
+        if [[ $delay == 1 && $app_manager_restart_delay == 30 ]]; then
+            SECONDS=$((app_manager_started_at + 60))
+            assert_children_running
+            [[ $app_manager_restart_delay == 1 ]] || fail 'stable uptime did not reset the backoff'
+            break
+        fi
+        assert_children_running
+        [[ ! -e /proc/$old_pid && ${child_names[*]} == controller ]] || fail 'app manager was not reaped'
+        [[ $app_manager_restart_delay == "$delay" ]] || fail 'app manager restart delay changed'
+        SECONDS=$app_manager_restart_at
+        if [[ $delay == 1 ]]; then
+            for marker in request.json active.json; do
+                ln -s "$scratch/missing" "$scratch/$marker"
+                restart_app_manager_if_due
+                [[ ${child_names[*]} == controller ]] || fail "app manager launched during $marker"
+                rm -- "$scratch/$marker"
+            done
+            supervisor_phase=maintenance
+            restart_app_manager_if_due
+            [[ ${child_names[*]} == controller ]] || fail 'app manager launched during maintenance'
+            supervisor_phase=running
+            backup_recovery_job=42
+            restart_app_manager_if_due
+            [[ ${child_names[*]} == controller ]] || fail 'app manager launched during backup recovery'
+            backup_recovery_job=''
+            backup_maintenance_id=fixture
+            restart_app_manager_if_due
+            [[ ${child_names[*]} == controller ]] || fail 'app manager launched during retained controller maintenance'
+            backup_maintenance_id=''
+            fixture_fence=1
+            restart_app_manager_if_due
+            [[ ${child_names[*]} == controller && $(< "$scratch/events") == *fence* ]] \
+                || fail 'app manager ignored the persisted maintenance fence'
+            ((app_manager_restart_at > SECONDS)) || fail 'app manager did not defer the next journal probe'
+            fixture_fence=0
+            SECONDS=$app_manager_restart_at
+        fi
+        restart_app_manager_if_due
+        [[ ${child_pids[0]} == "$controller_pid" && ${child_pids[-1]} != "$old_pid" \
+            && ${child_names[*]} == 'controller app-manager' ]] || fail 'replacement child ownership changed'
+        supervisor_process_live "${child_pids[-1]}" || fail 'replacement app manager did not start'
+    done
+    [[ $(< "$scratch/events") == *'app manager stopped repeatedly (exit 137)'* ]] \
+        || fail 'repeated app manager crashes were not logged'
+
+    monitor_runtime_health() { checks=$((checks + 1)); }
+    sleep() {
+        [[ $1 == 0.2 ]] || fail 'app manager backoff blocked steady-state polling'
+        if ((checks == 1)); then
+            [[ ${child_names[*]} == controller ]] || fail 'app manager launched during backoff'
+            SECONDS=$app_manager_restart_at
+            return
+        fi
+        [[ $checks == 2 && ${child_names[*]} == 'controller app-manager' ]] \
+            || fail 'steady-state poll did not replace the killed manager'
+        printf 'PASS: killed app manager is reaped and replaced with bounded backoff outside maintenance\n'
+        exit 0
+    }
+    SECONDS=$((app_manager_restart_at - 1))
+    monitor_children
+)
+
 # Verify the full process scan blocks admission for a real untracked UID 10002 writer without signaling it.
 test_orphan_writer() (
     setup
@@ -414,4 +502,5 @@ test_critical_child_failure
 test_health
 test_dependency_health
 test_monitor_lifecycle
+test_app_manager_restart
 test_orphan_writer

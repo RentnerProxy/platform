@@ -483,6 +483,7 @@ export async function probeAppProxyUpstream(
     try {
         const result = await inspectControllerDomain(request, probeSignal, {
             upstreamOnly: true,
+            installationId: credentials.identity.installationId,
             timeoutMs,
         })
         signal?.throwIfAborted()

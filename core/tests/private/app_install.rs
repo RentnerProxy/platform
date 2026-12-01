@@ -158,6 +158,22 @@ fn archive_with_documents<'a>(
     openapi: &str,
     additional: impl IntoIterator<Item = (&'a str, usize, Vec<u8>)>,
 ) -> (Value, Vec<u8>) {
+    archive_with_openapi(
+        directory,
+        manifest,
+        backend,
+        json!({"openapi":openapi,"info":{"title":"Probe","version":"1"},"paths":{}}),
+        additional,
+    )
+}
+
+fn archive_with_openapi<'a>(
+    directory: &Path,
+    manifest: Value,
+    backend: Vec<u8>,
+    openapi: Value,
+    additional: impl IntoIterator<Item = (&'a str, usize, Vec<u8>)>,
+) -> (Value, Vec<u8>) {
     let raw = serde_json::to_vec(&manifest).unwrap();
     let files = [
         ("app.json", 0o644, raw.clone()),
@@ -166,10 +182,7 @@ fn archive_with_documents<'a>(
         (
             "api/openapi.json",
             0o644,
-            serde_json::to_vec(
-                &json!({"openapi":openapi,"info":{"title":"Probe","version":"1"},"paths":{}}),
-            )
-            .unwrap(),
+            serde_json::to_vec(&openapi).unwrap(),
         ),
     ];
     let archive = pack_fixture(directory, files.into_iter().chain(additional));
@@ -270,7 +283,8 @@ pub(crate) fn lifecycle_packages(
     refresh(&installer, &files, signed_at).unwrap();
     let mut releases = Vec::new();
     let mut archives = Vec::new();
-    let versions = ["1.0.0", "1.1.0", "1.1.0-rc.1", "1.1.0-rc.2"];
+    let broken_ui = "0.9.0";
+    let versions = ["1.0.0", "1.1.0", "1.1.0-rc.1", "1.1.0-rc.2", broken_ui];
     for version in versions {
         let mut m = manifest();
         m["version"] = version.into();
@@ -290,7 +304,22 @@ pub(crate) fn lifecycle_packages(
         } else {
             fs::read(backend).unwrap()
         };
-        let (release, archive) = archive_fixture(&work, m, binary);
+        let (release, archive) = if version == broken_ui {
+            m["ui"] = json!({"entrypoint":"ui/index.html", "slots":["navigation"]});
+            m["requires"]["uiBridge"] = json!(">=1.0.0 <2.0.0");
+            archive_with_openapi(
+                &work,
+                m,
+                binary,
+                json!({
+                    "openapi":"3.1.0", "info":{"title":"Probe","version":"1"}, "paths":{},
+                    "x-rentnerproxy-ui":{"dialogs":["settings", "settings"]},
+                }),
+                [("ui/index.html", 0o644, b"<h1>Fixture</h1>".to_vec())],
+            )
+        } else {
+            archive_fixture(&work, m, binary)
+        };
         releases.push(release);
         archives.push(archive);
     }
@@ -891,7 +920,7 @@ fn startup_refresh_allows_local_readers_and_cannot_replace_a_newer_catalog() {
                 let _lock = installer.lock()?;
                 Ok(initial.get(name).cloned())
             },
-            now(),
+            now,
         )
         .unwrap();
 
@@ -911,13 +940,45 @@ fn startup_refresh_allows_local_readers_and_cannot_replace_a_newer_catalog() {
             }
             Ok(initial.get(name).cloned())
         },
-        now(),
+        now,
     );
     assert!(result.is_err());
     assert!(changed);
     let (_, persisted) = installer.checkpoint().unwrap().unwrap();
     let document: Value = serde_json::from_slice(persisted.catalog_bytes()).unwrap();
     assert_eq!(document["revision"], 2);
+}
+
+#[test]
+fn background_refresh_accepts_a_checkpoint_rewritten_by_staging() {
+    use std::cell::Cell;
+
+    let store = tempfile::tempdir().unwrap();
+    let installer = manager(store.path());
+    let start = now();
+    let staged_at = start + Duration::seconds(1);
+    let accepted_at = staged_at + Duration::seconds(1);
+    let clock = Cell::new(start);
+    let files = bootstrap_catalog(PIN, &keys(), start).unwrap();
+    refresh(&installer, &files, start).unwrap();
+
+    let catalog = installer
+        .refresh_in_background(
+            |name, _| {
+                if clock.get() == start {
+                    // Staging refreshed the same signed metadata under the installer lock.
+                    let _lock = installer.lock()?;
+                    refresh(&installer, &files, staged_at)?;
+                    clock.set(accepted_at);
+                }
+                Ok(files.get(name).cloned())
+            },
+            || clock.get(),
+        )
+        .unwrap();
+    let (timestamp, persisted) = installer.checkpoint().unwrap().unwrap();
+    assert_eq!(timestamp, accepted_at.unix_timestamp());
+    assert_eq!(catalog.catalog_bytes(), persisted.catalog_bytes());
 }
 
 #[cfg(all(

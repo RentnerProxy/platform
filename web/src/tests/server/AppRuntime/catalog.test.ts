@@ -667,6 +667,18 @@ describe('native signed catalog wire contract', () => {
         ).toBe(false)
     })
 
+    test('carries a UI package failure in install, lifecycle and boot recovery states', () => {
+        const error = 'uiPackageUnavailable'
+        const snapshot = {
+            state: 'ready',
+            entries: [entry],
+            install: { ...release, status: 'failed', error },
+            installations: [{ ...installation, state: 'recoveryRequired', recoveryError: error }],
+            lifecycle: { ...operation, status: 'failed', error },
+        }
+        expect(catalogSnapshotSchema.parse(snapshot).installations[0]?.recoveryError).toBe(error)
+    })
+
     test('checks installations against a verified target environment over the app UI socket', async () => {
         const signal = AbortSignal.timeout(1_000)
         const environment = {

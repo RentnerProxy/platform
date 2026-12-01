@@ -95,7 +95,7 @@ impl Installer {
         fetch: impl FnMut(&str, usize) -> io::Result<Option<Vec<u8>>>,
         now: OffsetDateTime,
     ) -> io::Result<TrustedPackageCatalog> {
-        let (next, catalog) = self.fetch_checkpoint(fetch, now)?;
+        let (next, catalog) = self.fetch_checkpoint(fetch, || now)?;
         write_checkpoint(&self.config.store_directory, &next)?;
         Ok(catalog)
     }
@@ -110,31 +110,38 @@ impl Installer {
     pub(super) fn refresh_in_background(
         &self,
         fetch: impl FnMut(&str, usize) -> io::Result<Option<Vec<u8>>>,
-        now: OffsetDateTime,
+        clock: impl Fn() -> OffsetDateTime,
     ) -> io::Result<TrustedPackageCatalog> {
-        let (next, _) = self.fetch_checkpoint(fetch, now)?;
+        let (mut next, _) = self.fetch_checkpoint(fetch, &clock)?;
         let _lock = self.lock()?;
         // Stage may have committed newer metadata while this refresh was fetching.
-        let catalog = next.verify(&self.pinned_root, now, self.previous(now)?.as_ref())?;
+        let (now, previous) = self.previous(clock)?;
+        let catalog = next.verify(&self.pinned_root, now, previous.as_ref())?;
+        next.accepted_at = now.unix_timestamp();
         write_checkpoint(&self.config.store_directory, &next)?;
         Ok(catalog)
     }
 
-    fn previous(&self, now: OffsetDateTime) -> io::Result<Option<TrustedPackageCatalog>> {
-        match self.checkpoint()? {
+    fn previous(
+        &self,
+        clock: impl FnOnce() -> OffsetDateTime,
+    ) -> io::Result<(OffsetDateTime, Option<TrustedPackageCatalog>)> {
+        let previous = self.checkpoint()?;
+        let now = clock();
+        match previous {
             Some((accepted_at, _)) if accepted_at > now.unix_timestamp() => {
                 Err(invalid("Local time is earlier than the accepted catalog"))
             }
-            previous => Ok(previous.map(|(_, catalog)| catalog)),
+            previous => Ok((now, previous.map(|(_, catalog)| catalog))),
         }
     }
 
     fn fetch_checkpoint(
         &self,
         mut fetch: impl FnMut(&str, usize) -> io::Result<Option<Vec<u8>>>,
-        now: OffsetDateTime,
+        clock: impl FnOnce() -> OffsetDateTime,
     ) -> io::Result<(Checkpoint, TrustedPackageCatalog)> {
-        let previous = self.previous(now)?;
+        let (now, previous) = self.previous(clock)?;
         let mut next = Checkpoint {
             accepted_at: now.unix_timestamp(),
             pin_sha256: digest(&self.pinned_root),

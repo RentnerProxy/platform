@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test } from 'bun:test'
+import { expect, mock, spyOn, test } from 'bun:test'
 import { and, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import {
     appRuntimeEvents,
@@ -37,12 +37,16 @@ import type {
 import type { AppOperation } from '@/server/AppRuntime/Types/operations.types.ts'
 import type { ProxyRuntimeMutationStatus } from '@/lib/ProxyRuntime/Types/proxy-runtime.types.ts'
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
+import * as diagnosticsController from '@/server/Controller/domain-diagnostics.server.ts'
+import type { controllerRequest } from '@/server/Controller/transport.server.ts'
 import { getDatabaseUrl } from '@/server/env.server.ts'
 import {
     lockProxyRuntimeSettings,
     PROXY_RUNTIME_SETTINGS_KEY,
 } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import { getProxyRuntimeSnapshotService } from '@/server/ProxyRuntime/proxy-runtime.service.ts'
+import * as limiter from '@/server/Valkey/rate-limiter.service.ts'
+import { domainDiagnosticsFixture } from '@/tests/lib/RuntimeDiagnostics/domain-diagnostics.fixture.ts'
 
 const integrationTest =
     process.env.RENTNERPROXY_DATABASE_INTEGRATION === '1' && getDatabaseUrl() !== null
@@ -364,6 +368,47 @@ integrationTest(
             expect(
                 await probeAppProxyUpstream(owner, { hostId: change.hostId, timeoutMs: 1 }),
             ).toEqual({ outcome: 'timedOut' })
+            const sendDiagnostics = mock<typeof controllerRequest>(async (_path, options) => {
+                const { expectedRevision } = JSON.parse(options.body!)
+                return {
+                    ...domainDiagnosticsFixture(),
+                    hostId: platformHostId,
+                    domain: change.hostname,
+                    expectedRevision,
+                    activeRevision: expectedRevision,
+                }
+            })
+            const inspect = spyOn(
+                diagnosticsController,
+                'inspectControllerDomain',
+            ).mockImplementation(
+                diagnosticsController.createDomainDiagnosticsController(sendDiagnostics),
+            )
+            const rateLimit = spyOn(limiter, 'consumeRateLimit').mockResolvedValue({
+                count: 1,
+                limit: 10,
+                remaining: 9,
+                ttlMs: 60_000,
+            })
+            try {
+                expect(
+                    await probeAppProxyUpstream(owner, { hostId: change.hostId, timeoutMs: 3000 }),
+                ).toEqual({ outcome: 'reachable', durationMs: 1 })
+                expect(sendDiagnostics).toHaveBeenCalledTimes(1)
+                const [path, request] = sendDiagnostics.mock.calls[0]!
+                expect(path).toBe('/internal/v1/diagnostics/domain')
+                expect(JSON.parse(request.body!)).toMatchObject({
+                    hostType: 'proxy',
+                    hostId: platformHostId,
+                    domain: change.hostname,
+                    upstreamOnly: true,
+                    installationId: owner.identity.installationId,
+                    timeoutMs: 3000,
+                })
+            } finally {
+                rateLimit.mockRestore()
+                inspect.mockRestore()
+            }
             await db.transaction((transaction) =>
                 replaceAppRuntimeGrantsInTransaction(transaction, foreign.identity, [
                     acceptedGrant,

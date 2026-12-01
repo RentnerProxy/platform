@@ -309,6 +309,7 @@
                 "packageSourceUnavailable": "The package source could not be reached, so the version could not be downloaded. The app was not changed.",
                 "networkUnavailable": "Neither the app catalog nor the package source could be reached. Check this appliance’s internet connection. The app was not changed.",
                 "incompatibleData": "The selected version is incompatible with the app’s stored data.",
+                "uiPackageUnavailable": "The selected release could not start because its UI package could not be loaded.",
                 "operationFailed": "Check the app’s current state before trying again.",
                 "approvalRequired": "The selected version requests grants that have not been approved. The app was not changed.",
                 "revokedAppStopped": "The access was revoked, but the running app could not apply the change, so it was stopped. Retry activation to start it with its remaining access."
@@ -335,6 +336,7 @@
             "packageSourceUnavailable": "The package source could not be reached, so the release could not be downloaded. Try again when the source is available.",
             "networkUnavailable": "Neither the app catalog nor the package source could be reached. Check this appliance’s internet connection, then try again.",
             "installFailed": "Installation failed. You can try again.",
+            "uiPackageUnavailable": "The selected release could not start because its UI package could not be loaded.",
             "approvalRequired": "This release requests grants that have not been approved, so it was not installed."
         },
         "grants": {

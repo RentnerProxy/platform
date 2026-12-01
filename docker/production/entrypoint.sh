@@ -124,17 +124,15 @@ start_child() {
     child_names+=("$name")
 }
 
-# Recover an exited web child only in steady state; other owned-child exits fail the appliance boundary.
+# App manager recovery is scheduled independently of web recovery and appliance teardown.
 assert_children_running() {
     local index
     for index in "${!child_pids[@]}"; do
+        if [[ ${child_names[$index]} == app-manager ]]; then
+            supervisor_process_live "${child_pids[$index]}" || reap_app_manager "$index"
+            continue
+        fi
         if ! kill -0 "${child_pids[$index]}" 2>/dev/null; then
-            if [[ ${child_names[$index]} == app-manager ]]; then
-                wait "${child_pids[$index]}" 2>/dev/null || true
-                unset "child_pids[$index]" "child_names[$index]"
-                log 'app manager stopped; installed app operations are unavailable'
-                continue
-            fi
             if [[ ${child_names[$index]} == web && ${supervisor_phase:-starting} == running && ${web_recovery_active:-false} == false ]]; then
                 recover_web "$index" exit
                 continue
@@ -525,9 +523,11 @@ start_web() {
 }
 
 start_app_manager() {
+    app_manager_restart_at=-1
     [[ -n ${RENTNERPROXY_APP_INSTALLER_CONFIG:-} || -f /usr/share/rentnerproxy/app-catalog/root.json ]] || return 0
     start_child app-manager env RENTNERPROXY_CONTROLLER_TOKEN_FILE="$controller_token_file" \
         /usr/local/bin/rentnerproxy-controller --app-manager
+    app_manager_started_at=$SECONDS
 }
 
 # Allow at most 60 seconds for dependency-aware readiness, with each probe bounded to the remaining budget.
@@ -563,6 +563,7 @@ monitor_children() {
             esac
             supervisor_phase=running
         else
+            restart_app_manager_if_due
             monitor_runtime_health
         fi
         sleep 0.2

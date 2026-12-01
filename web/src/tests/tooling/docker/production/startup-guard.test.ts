@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { DATABASE_NEWER_THAN_IMAGE_EXIT_CODE } from '@/db/migrate.ts'
 
 const entrypoint = new URL('../../../../../../docker/production/entrypoint.sh', import.meta.url)
+const faultSupervisor = new URL('fault-supervisor.sh', entrypoint)
 
 /** Copy the startup guard out of the entrypoint so it runs against fixture children only. */
 async function startupGuard(): Promise<string> {
@@ -65,14 +66,19 @@ test.skipIf(Bun.which('bash') === null)(
 
 /** Run the entrypoint's child supervision with one exited and one running fixture child. */
 async function supervise(exited: string, running: string) {
-    const source = await readFile(entrypoint, 'utf8')
+    const [source, faults] = await Promise.all([
+        readFile(entrypoint, 'utf8'),
+        readFile(faultSupervisor, 'utf8'),
+    ])
     const supervision = /^assert_children_running\(\) \{[\s\S]*?^\}$/mu.exec(source)
     if (!supervision) throw new Error('entrypoint child supervision changed shape')
     const script = [
         'set -Eeuo pipefail',
+        faults,
         'log() { printf \'LOG %s\\n\' "$*"; }',
         'fatal() { printf \'FATAL %s\\n\' "$*"; exit 1; }',
         "recover_web() { printf 'RECOVER\\n'; }",
+        'supervisor_process_live() { kill -0 "$1" 2>/dev/null; }',
         'child_pids=()',
         'child_names=()',
         'trap \'kill "${child_pids[@]}" 2>/dev/null || true\' EXIT',
@@ -88,17 +94,19 @@ async function supervise(exited: string, running: string) {
         'assert_children_running',
         'printf \'RUNNING %s\\n\' "${child_names[*]}"',
     ].join('\n')
-    const child = Bun.spawn(['bash', '-c', script], { stdout: 'pipe', stderr: 'pipe' })
+    const child = Bun.spawn(['bash', '-s'], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+    await child.stdin.write(script)
+    await child.stdin.end()
     const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited])
     return { stdout, exitCode }
 }
 
 test.skipIf(Bun.which('bash') === null)(
-    'a stopped app manager leaves the proxy and administration running, another owned child does not',
+    'a stopped app manager schedules recovery while an exited controller stops the appliance',
     async () => {
         // An older image whose app manager refuses newer app state takes this path.
         expect(await supervise('app-manager', 'controller')).toEqual({
-            stdout: 'LOG app manager stopped; installed app operations are unavailable\nRUNNING controller\n',
+            stdout: 'LOG app manager stopped (exit 0). Installed app operations are unavailable. Restart backoff 1s.\nRUNNING controller\n',
             exitCode: 0,
         })
         expect(await supervise('controller', 'app-manager')).toEqual({

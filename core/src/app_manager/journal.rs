@@ -6,6 +6,7 @@ use crate::app_ipc::filesystem::{lock_file, require_safe_parents};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Read},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -191,6 +192,8 @@ pub(super) struct Slot {
     pub database_provisioned: bool,
     pub recovery_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_error: Option<RecoveryError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants_uncertain: Option<bool>,
     #[serde(default, rename = "providerDependenciesUnknown", skip_serializing)]
     pub(super) legacy_provider_dependencies_unknown: Option<bool>,
@@ -210,6 +213,30 @@ pub(super) struct Slot {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub approvals: BTreeMap<String, Approval>,
 }
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum RecoveryError {
+    UiPackageUnavailable,
+}
+
+impl RecoveryError {
+    pub fn from_io(error: &io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref::<Self>().copied()
+    }
+}
+
+impl fmt::Display for RecoveryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UiPackageUnavailable => {
+                formatter.write_str("Declared UI package could not be loaded")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RecoveryError {}
 
 impl Slot {
     /// The grants approved for exactly `release`, or `None` for a release approved before
@@ -351,6 +378,7 @@ impl Slot {
     pub fn require_recovery(&mut self) {
         self.grants_uncertain = Some(self.uncertain_grants());
         self.recovery_required = true;
+        self.recovery_error = None;
     }
 
     pub fn acknowledge_fence(&mut self) {
@@ -695,6 +723,7 @@ fn validate_installations(installations: &BTreeMap<String, Slot>) -> io::Result<
                 || !uids.insert(slot.uid)
                 || slot.generation > super::MAX_GENERATION
                 || slot.pending_fence && slot.generation == 0
+                || slot.recovery_error.is_some() && !slot.recovery_required
                 || !super::removal::valid_domains(&slot.confirmed_provider_dependencies)
                 || slot.removal != Removal::Removing
                     && !slot.confirmed_provider_dependencies.is_empty()

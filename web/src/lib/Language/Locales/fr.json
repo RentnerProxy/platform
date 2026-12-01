@@ -311,6 +311,7 @@
                 "packageSourceUnavailable": "La source de paquets est injoignable, la version n’a donc pas pu être téléchargée. L’application n’a pas été modifiée.",
                 "networkUnavailable": "Ni le catalogue d’applications ni la source de paquets ne sont joignables. Vérifiez la connexion Internet de cet appareil. L’application n’a pas été modifiée.",
                 "incompatibleData": "La version sélectionnée est incompatible avec les données enregistrées.",
+                "uiPackageUnavailable": "La version sélectionnée n’a pas pu démarrer, car son paquet d’interface n’a pas pu être chargé.",
                 "operationFailed": "Vérifiez l’état actuel de l’application avant de réessayer.",
                 "approvalRequired": "La version sélectionnée demande des autorisations qui n’ont pas été approuvées. L’application n’a pas été modifiée.",
                 "revokedAppStopped": "L’autorisation a été révoquée, mais l’application en cours n’a pas pu appliquer la modification ; elle a donc été arrêtée. Relancez l’activation pour la démarrer avec les autorisations restantes."
@@ -337,6 +338,7 @@
             "packageSourceUnavailable": "La source de paquets est injoignable, la version n’a donc pas pu être téléchargée. Réessayez lorsque la source sera disponible.",
             "networkUnavailable": "Ni le catalogue d’applications ni la source de paquets ne sont joignables. Vérifiez la connexion Internet de cet appareil, puis réessayez.",
             "installFailed": "L’installation a échoué. Vous pouvez réessayer.",
+            "uiPackageUnavailable": "La version sélectionnée n’a pas pu démarrer, car son paquet d’interface n’a pas pu être chargé.",
             "approvalRequired": "Cette version demande des autorisations qui n’ont pas été approuvées ; elle n’a donc pas été installée."
         },
         "grants": {

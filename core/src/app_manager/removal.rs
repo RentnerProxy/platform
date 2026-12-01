@@ -110,6 +110,7 @@ impl Manager {
         slot.candidate = None;
         slot.previous = None;
         slot.recovery_required = false;
+        slot.recovery_error = None;
         slot.grants_uncertain = None;
         slot.confirmed_provider_dependencies.clear();
         slot.removal = Removal::Removed;
@@ -166,6 +167,7 @@ impl Manager {
         slot.database_provisioned = false;
         slot.storage_claimed = Some(false);
         slot.recovery_required = false;
+        slot.recovery_error = None;
         slot.removal = Removal::Purged;
         self.journal.save(id, slot)
     }
