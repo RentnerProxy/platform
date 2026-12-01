@@ -87,6 +87,23 @@ fn launch(uid: u32, executable: PathBuf, data_directory: PathBuf) -> LaunchConfi
     }
 }
 
+#[test]
+fn decodes_the_manager_memory_budget_and_older_launch_frames() {
+    let launch = launch(TEST_UID, "/package/bin/app".into(), "/app/data".into());
+    let mut frame = serde_json::to_value(launch).unwrap();
+    let fields = frame.as_object_mut().unwrap();
+    assert_eq!(
+        fields.insert("memoryMiB".into(), json!(256)),
+        Some(Value::Null)
+    );
+    let configured: LaunchConfig = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(configured.memory_mib, Some(256));
+
+    frame.as_object_mut().unwrap().remove("memoryMiB");
+    let legacy: LaunchConfig = serde_json::from_value(frame).unwrap();
+    assert_eq!(legacy.memory_mib, None);
+}
+
 fn lease_expiry(remaining: Duration) -> Value {
     let expires = std::time::SystemTime::now() + remaining;
     json!({ "expiresAt": u64::try_from(expires.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap() })

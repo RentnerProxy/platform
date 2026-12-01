@@ -73,6 +73,7 @@ struct LaunchConfig {
     startup_timeout_ms: Option<u64>,
     drain_timeout_ms: Option<u64>,
     stderr_fd: Option<std::os::fd::RawFd>,
+    #[serde(rename = "memoryMiB")]
     memory_mib: Option<u32>,
     process_limit: Option<u8>,
     /// The versions the manager negotiated for this app, which must lie inside its ranges.
