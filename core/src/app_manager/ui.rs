@@ -52,6 +52,7 @@ const SOCKET: &str = "/run/rentnerproxy/app-ui/web.sock";
 const MAX_CONNECTIONS: usize = 16;
 const MAX_LIST_REQUESTS: usize = 2;
 const MAX_LIST_PROBES: usize = 16;
+const LIST_RECHECK_TIMEOUT: Duration = Duration::from_millis(250);
 // Accommodates 256 entries, including the descriptors and route/permission metadata.
 const MAX_LIST_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CATALOG_RESPONSE_BYTES: usize = 12 * 1024 * 1024;
@@ -508,16 +509,10 @@ async fn list(registry: &Registry) -> Result<Response<Body>, StatusCode> {
         for entry in batch {
             let entry = Arc::clone(entry);
             tasks.spawn(async move {
-                protected(&entry, async {
-                    if let Some(deadline) = entry.cached_lease()? {
-                        return Ok(deadline);
-                    }
-                    let _operation = entry.operation_permit()?;
-                    entry.check_live().await
-                })
-                .await
-                .ok()
-                .map(|deadline| (entry, deadline))
+                listing_lease(&entry)
+                    .await
+                    .ok()
+                    .map(|deadline| (entry, deadline))
             });
         }
         while let Some(result) = tasks.join_next().await {
@@ -526,6 +521,25 @@ async fn list(registry: &Registry) -> Result<Response<Body>, StatusCode> {
             }
         }
     }
+    // A slow broker in another batch can outlast an earlier confirmation. Give
+    // expired confirmations one quick retry under a shared listing deadline.
+    let _ = timeout(LIST_RECHECK_TIMEOUT, async {
+        for batch in live.chunks_mut(MAX_LIST_PROBES) {
+            let mut tasks = JoinSet::new();
+            for (index, (entry, deadline)) in batch.iter().enumerate() {
+                if Instant::now() >= *deadline && !entry.cancelled.is_cancelled() {
+                    let entry = Arc::clone(entry);
+                    tasks.spawn(async move { (index, listing_lease(&entry).await) });
+                }
+            }
+            while let Some(result) = tasks.join_next().await {
+                if let Ok((index, Ok(deadline))) = result {
+                    batch[index].1 = deadline;
+                }
+            }
+        }
+    })
+    .await;
     live.sort_unstable_by(|(first, _), (second, _)| {
         first
             .package
@@ -539,6 +553,17 @@ async fn list(registry: &Registry) -> Result<Response<Body>, StatusCode> {
         .map(|(entry, _)| &entry.package.metadata)
         .collect();
     json(&metadata, MAX_LIST_RESPONSE_BYTES)
+}
+
+async fn listing_lease(entry: &Entry) -> Result<Instant, StatusCode> {
+    protected(entry, async {
+        if let Some(deadline) = entry.cached_lease()? {
+            return Ok(deadline);
+        }
+        let _operation = entry.operation_permit()?;
+        entry.check_live().await
+    })
+    .await
 }
 
 impl Entry {

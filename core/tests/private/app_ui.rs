@@ -618,6 +618,12 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     *broker.lease.lock().unwrap() = StatusCode::NO_CONTENT;
 
     assert_stalled_lease_is_bounded(&client, publish("stalled", 1, 20_005)).await;
+    assert_listing_rechecks_expired_confirmation(
+        &client,
+        publish("listing-healthy", 1, 20_006),
+        publish("listing-delayed", 1, 20_007),
+    )
+    .await;
 
     broker.hold_calls.store(true, Ordering::Release);
     let inflight = tokio::spawn({
@@ -777,6 +783,43 @@ async fn assert_stalled_lease_is_bounded(client: &Client, stalled: Publication) 
     }
     assert_eq!(entry.cached_lease(), Err(StatusCode::PRECONDITION_FAILED));
     assert!(entry.lease_cache.lock().unwrap().is_none());
+}
+
+async fn assert_listing_rechecks_expired_confirmation(
+    client: &Client,
+    healthy: Publication,
+    delayed: Publication,
+) {
+    let (healthy_broker, _healthy_server) = Broker::bind(&healthy);
+    let (delayed_broker, _delayed_server) = Broker::bind(&delayed);
+    healthy_broker.lease_ms.store(600, Ordering::Release);
+    let deadline = healthy.entry.check_live().await.unwrap();
+    healthy_broker.lease_ms.store(5_000, Ordering::Release);
+    delayed_broker.hold_lease.store(true, Ordering::Release);
+
+    let listing = client.get("/v1/apps");
+    let release = async {
+        timeout(
+            Duration::from_secs(2),
+            delayed_broker.lease_entered.notified(),
+        )
+        .await
+        .unwrap();
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep_until(deadline).await;
+        delayed_broker.lease_release.notify_one();
+    };
+    let (reply, ()) = tokio::join!(listing, release);
+    reply.assert(200);
+    assert!(
+        reply
+            .json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["installationId"] == "listing-healthy")
+    );
+    assert_eq!(healthy_broker.lease_calls.load(Ordering::Acquire), 2);
 }
 
 async fn assert_catalog_requests(
