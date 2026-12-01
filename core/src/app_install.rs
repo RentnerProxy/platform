@@ -162,7 +162,7 @@ impl Installer {
         filesystem::check_root_path(&config.store_directory, true)?;
         filesystem::check_root_path(&config.pinned_root, false)?;
         transport::repository_url(&config.repository_url)?;
-        let pinned_root = read_file(&config.pinned_root, 512 * 1024)?;
+        let pinned_root = read_file(&config.pinned_root, catalog::ROOT_LIMIT as u64)?;
         for name in &config.engine_capabilities {
             if !matches!(
                 name.as_str(),

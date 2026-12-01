@@ -1,4 +1,4 @@
-use super::preserve_revocations;
+use crate::app_install::catalog::preserve_revocations;
 use serde_json::json;
 
 #[test]
