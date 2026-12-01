@@ -3,7 +3,10 @@ use super::{
     journal::{self, Journal, Removal, Slot},
     read_data, runtime, storage, verify_recovered_release,
 };
-use crate::{app_install::StagedPackage, appliance_process::verify_uid_stopped};
+use crate::{
+    app_install::{ReleaseListing, StagedPackage},
+    appliance_process::verify_uid_stopped,
+};
 use rentnerproxy_artifacts::read_file;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -69,6 +72,12 @@ impl Inventory {
             .flatten()
             .map(|release| release.archive_sha256.as_str())
             .collect()
+    }
+
+    pub fn prune_unlisted(&mut self, listings: &[ReleaseListing]) {
+        for slot in self.0.values_mut() {
+            slot.prune_unlisted(listings);
+        }
     }
 
     pub fn verify_packages(
@@ -268,13 +277,19 @@ impl BackupJournal {
         Ok(inventory)
     }
 
-    pub fn destination(&self, digest: &str, inventory: &Inventory) -> io::Result<Destination> {
-        let slots = self.0.slots();
-        let published = serde_json::to_value(slots)? == inventory.metadata()?;
+    pub fn destination(
+        &self,
+        digest: &str,
+        inventory: &Inventory,
+        listings: &[ReleaseListing],
+    ) -> io::Result<Destination> {
+        let mut current = Inventory(self.0.slots().clone());
+        current.prune_unlisted(listings);
+        let published = current.metadata()? == inventory.metadata()?;
         destination(
             read_marker()?.as_ref(),
             digest,
-            !slots.is_empty(),
+            !current.is_empty(),
             published,
         )
     }
@@ -308,9 +323,16 @@ impl BackupJournal {
         write_marker(digest, false, false)
     }
 
-    pub fn finish(&mut self, digest: &str, inventory: Inventory) -> io::Result<()> {
+    pub fn finish(
+        &mut self,
+        digest: &str,
+        inventory: Inventory,
+        listings: &[ReleaseListing],
+    ) -> io::Result<()> {
         if self.0.slots().is_empty() {
             self.0.restore_installations(inventory.0)?;
+        } else {
+            self.0.prune_unlisted(listings)?;
         }
         write_marker(digest, true, false)
     }

@@ -560,7 +560,7 @@ async fn privileged_published_greeting_lifecycle() {
             &controller,
             &installer,
             &mut manager,
-            &fixture.snapshots,
+            &fixture,
             u32::try_from(uid).unwrap(),
             Path::new(&directory),
         )

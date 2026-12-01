@@ -23,11 +23,22 @@ const APPLIANCE: &str = "/var/lib/rentnerproxy";
 
 pub(super) fn capture() -> io::Result<()> {
     let journal = BackupJournal::open()?;
-    let inventory = journal.capture()?;
+    let mut inventory = journal.capture()?;
     let _writers = inventory.lock_writers(&journal, &BTreeSet::new(), false)?;
     let roots = checked_app_roots(Path::new(APPS), &inventory.metadata()?, None, true)?;
     if inventory.is_empty() {
         return Ok(());
+    }
+    let installer = (!inventory.package_digests().is_empty())
+        .then(installer)
+        .transpose()?;
+    // Keep the accepted catalog and archives pinned until capture finishes.
+    let source = installer
+        .as_ref()
+        .map(Installer::recovery_source)
+        .transpose()?;
+    if let Some(source) = &source {
+        inventory.prune_unlisted(&[source.listing()?]);
     }
     let databases = inventory.databases();
     database::verify_inventory(&databases)?;
@@ -55,14 +66,9 @@ pub(super) fn capture() -> io::Result<()> {
     )];
 
     let packages = inventory.package_digests();
-    let installer = (!packages.is_empty()).then(installer).transpose()?;
-    // The installer lock protects the catalog and compressed archives until the
-    // last byte leaves stdout. The manager and per-app writer locks pin file data.
-    let source = installer
-        .as_ref()
-        .map(Installer::recovery_source)
-        .transpose()?;
-    if let Some(source) = &source {
+    if let Some(source) = &source
+        && !packages.is_empty()
+    {
         inventory.verify_packages(|id, version, digest| source.recover(id, version, digest))?;
         let path = source.checkpoint_path();
         let identity = file_identity(&path, Member::limit(Kind::Checkpoint))?;
@@ -98,14 +104,31 @@ pub(super) fn recover(input: &Path, apply: bool) -> io::Result<()> {
     let mut journal = BackupJournal::open()?;
     let scratch = scratch()?;
     let backup = envelope::read(input, Some(scratch.path()))?;
-    let destination = journal.destination(&backup.digest, &backup.inventory)?;
+    let installer = backup
+        .checkpoint
+        .as_ref()
+        .map(|_| installer())
+        .transpose()?;
+    let mut packages = installer
+        .as_ref()
+        .zip(backup.checkpoint.as_deref())
+        .map(|(installer, checkpoint)| installer.prepare_recovery(checkpoint))
+        .transpose()?;
+    let listings = packages
+        .as_ref()
+        .map(|packages| packages.listings())
+        .transpose()?
+        .unwrap_or_default();
+    let mut inventory = backup.inventory.clone();
+    inventory.prune_unlisted(&listings);
+    let destination = journal.destination(&backup.digest, &inventory, &listings)?;
     let replacing = destination == Destination::Replacing;
     let retiring = if replacing {
         journal.installed_uids()
     } else {
         BTreeSet::new()
     };
-    let writers = backup.inventory.lock_writers(
+    let writers = inventory.lock_writers(
         &journal,
         &retiring,
         matches!(destination, Destination::Fresh | Destination::Replacing),
@@ -121,7 +144,7 @@ pub(super) fn recover(input: &Path, apply: bool) -> io::Result<()> {
         let metadata = if destination == Destination::Fresh {
             Value::Object(Default::default())
         } else {
-            backup.inventory.metadata()?
+            inventory.metadata()?
         };
         let resume_stage = (destination == Destination::Resuming).then_some(stage.as_str());
         checked_app_roots(Path::new(APPS), &metadata, resume_stage, true)?
@@ -132,20 +155,9 @@ pub(super) fn recover(input: &Path, apply: bool) -> io::Result<()> {
         ));
     }
     files::inspect_targets(&roots, &backup.data, &mut 0)?;
-    let installer = backup
-        .checkpoint
-        .as_ref()
-        .map(|_| installer())
-        .transpose()?;
-    let packages = installer
-        .as_ref()
-        .zip(backup.checkpoint.as_deref())
-        .map(|(installer, checkpoint)| installer.prepare_recovery(checkpoint, &backup.packages))
-        .transpose()?;
-    if let Some(packages) = &packages {
-        backup
-            .inventory
-            .verify_packages(|id, version, digest| packages.recover(id, version, digest))?;
+    if let Some(packages) = &mut packages {
+        packages.stage_archives(inventory.package_digests(), &backup.packages)?;
+        inventory.verify_packages(|id, version, digest| packages.recover(id, version, digest))?;
     }
     for (&uid, path) in &backup.databases {
         database::verify_archive(uid, path)?;
@@ -157,7 +169,7 @@ pub(super) fn recover(input: &Path, apply: bool) -> io::Result<()> {
             Destination::Replacing => println!("replace"),
             Destination::Published => {
                 // Applying only completes the restore, so its databases must already match.
-                database::verify_inventory(&backup.inventory.databases())?;
+                database::verify_inventory(&inventory.databases())?;
                 println!("restored");
             }
             Destination::Fresh | Destination::Resuming => {}
@@ -191,13 +203,13 @@ pub(super) fn recover(input: &Path, apply: bool) -> io::Result<()> {
             database::verify_inventory(&[])?;
         }
         Destination::Published => {
-            database::verify_inventory(&backup.inventory.databases())?;
-            return journal.finish(&backup.digest, backup.inventory);
+            database::verify_inventory(&inventory.databases())?;
+            return journal.finish(&backup.digest, inventory, &listings);
         }
     }
     let mut outgoing_nodes = 0;
     for (&uid, data) in &backup.data {
-        let root = backup.inventory.claim_storage(uid)?;
+        let root = inventory.claim_storage(uid)?;
         let target = files::inspect_target(&root, uid, &mut outgoing_nodes)?;
         files::restore(&root, uid, data, &stage, target)?;
     }
@@ -210,11 +222,11 @@ pub(super) fn recover(input: &Path, apply: bool) -> io::Result<()> {
             database::restore(uid, dump)?;
         }
     }
-    database::verify_inventory(&backup.inventory.databases())?;
-    if let Some(packages) = packages {
+    database::verify_inventory(&inventory.databases())?;
+    if let Some(packages) = &packages {
         packages.publish()?;
     }
-    journal.finish(&backup.digest, backup.inventory)
+    journal.finish(&backup.digest, inventory, &listings)
 }
 
 pub(super) fn abandoned_credential(file: &DirEntry, uid: u32) -> io::Result<bool> {

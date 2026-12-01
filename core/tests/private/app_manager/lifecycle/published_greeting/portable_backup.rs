@@ -1,7 +1,8 @@
 use super::*;
-use crate::app_install::tests::published_greeting::PublishedSnapshot;
+use crate::app_install::tests::published_greeting::PublishedGreeting;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
+    collections::BTreeMap,
     fs::OpenOptions,
     io::{Seek, SeekFrom},
     os::unix::fs::OpenOptionsExt,
@@ -12,6 +13,7 @@ const BUNDLE: &str = "greeting-app-state.bin";
 const ROOT: &str = "test-root.json";
 const EXPECTED: &str = "expected.json";
 const EARLIER_CHECKPOINT: &str = "earlier-checkpoint.json";
+const WITHDRAWN_CHECKPOINT: &str = "withdrawn-checkpoint.json";
 const SENTINEL: &str = "original Greeting app database";
 
 pub(super) async fn postgres(uid: u32, sql: &str) -> String {
@@ -63,11 +65,33 @@ fn backup_command(controller: &Path, config: &Path, action: &str) -> Process {
     command
 }
 
+fn write_checkpoint(
+    path: &Path,
+    root: &[u8],
+    files: &BTreeMap<String, Vec<u8>>,
+    accepted_at: time::OffsetDateTime,
+) {
+    let files: BTreeMap<_, _> = files
+        .iter()
+        .map(|(path, bytes)| (path, STANDARD.encode(bytes)))
+        .collect();
+    fs::write(
+        path,
+        serde_json::to_vec(&json!({
+            "acceptedAt": accepted_at.unix_timestamp(),
+            "pinSha256": rentnerproxy_artifacts::digest(root),
+            "files": files,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
 pub(super) async fn capture(
     controller: &Path,
     fixture: &InstallerFixture,
     manager: &mut Child,
-    releases: &[PublishedSnapshot; 2],
+    published: &PublishedGreeting,
     uid: u32,
     directory: &Path,
 ) {
@@ -111,21 +135,45 @@ pub(super) async fn capture(
 
     // Supply the test's public pin as an independent installer input on the target.
     fs::copy(&fixture.root, directory.join(ROOT)).unwrap();
-    let earlier_files: std::collections::BTreeMap<_, _> = releases[0]
-        .files
-        .iter()
-        .map(|(path, bytes)| (path, STANDARD.encode(bytes)))
-        .collect();
-    fs::write(
-        directory.join(EARLIER_CHECKPOINT),
-        serde_json::to_vec(&json!({
-            "acceptedAt": time::OffsetDateTime::now_utc().unix_timestamp(),
-            "pinSha256": rentnerproxy_artifacts::digest(&fs::read(&fixture.root).unwrap()),
-            "files": earlier_files,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let releases = &published.snapshots;
+    let signed_at = time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .unwrap();
+    write_checkpoint(
+        &directory.join(EARLIER_CHECKPOINT),
+        &published.root,
+        &releases[0].files,
+        signed_at,
+    );
+    let mut withdrawn: Value =
+        serde_json::from_slice(published.repository.catalog_bytes()).unwrap();
+    withdrawn["revision"] = (releases[1].catalog_revision + 1).into();
+    withdrawn["releases"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|release| release["appId"] != APP_ID || release["version"] != releases[0].version);
+    let timestamp = signed_at
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let timestamp = timestamp.strip_suffix('Z').unwrap();
+    withdrawn["revocations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "appId": APP_ID,
+            "version": releases[0].version,
+            "revokedAt": format!("{timestamp}.000Z"),
+            "reason": "withdrawn",
+        }));
+    let files = published
+        .repository
+        .sign(&serde_json::to_vec(&withdrawn).unwrap(), signed_at);
+    write_checkpoint(
+        &directory.join(WITHDRAWN_CHECKPOINT),
+        &published.root,
+        &files,
+        signed_at,
+    );
     fs::write(
         directory.join(EXPECTED),
         serde_json::to_vec(&json!({
@@ -341,7 +389,7 @@ async fn privileged_restore_published_greeting() {
     // Like every offline restore, it starts without the app's runtime sockets.
     let runtime = Path::new("/run/rentnerproxy/apps").join(uid.to_string());
     if runtime.exists() {
-        fs::remove_dir_all(runtime).unwrap();
+        fs::remove_dir_all(&runtime).unwrap();
     }
     postgres(
         uid,
@@ -474,6 +522,62 @@ async fn privileged_restore_published_greeting() {
     assert_database(uid).await;
     halt(&mut manager).await;
     authority.kill().await.unwrap();
+
+    // The target independently learned of a withdrawal after these bytes were captured.
+    // Replace the app again using the original backup and retain the target's signed floor.
+    if runtime.exists() {
+        fs::remove_dir_all(&runtime).unwrap();
+    }
+    let withdrawn_checkpoint = fs::read(directory.join(WITHDRAWN_CHECKPOINT)).unwrap();
+    fs::write(&checkpoint, &withdrawn_checkpoint).unwrap();
+    let withdrawn_archive = installer
+        .store
+        .join("archives")
+        .join(first["archiveSha256"].as_str().unwrap());
+    fs::remove_file(&withdrawn_archive).unwrap();
+    let verified = backup_command(&controller, config, "verify-portable")
+        .arg(&bundle)
+        .output()
+        .await
+        .unwrap();
+    assert!(verified.status.success());
+    assert_eq!(verified.stdout, b"replace\n");
+    assert!(backup_status(&controller, config, "restore-portable", &bundle).await);
+    assert_eq!(fs::read(&checkpoint).unwrap(), withdrawn_checkpoint);
+    assert!(!withdrawn_archive.exists());
+    let journal: Value = serde_json::from_slice(
+        &fs::read("/var/lib/rentnerproxy/app-manager/journal.json").unwrap(),
+    )
+    .unwrap();
+    let restored = &journal["installations"][&installation_id];
+    assert_eq!(restored["active"]["version"], second["version"]);
+    assert_eq!(restored["active"]["archiveSha256"], second["archiveSha256"]);
+    assert!(restored["previous"].is_null());
+    assert_database(uid).await;
+
+    postgres(
+        uid,
+        &format!(
+            "SET ROLE rp_app_{uid}; INSERT INTO app.recovery_sentinel VALUES (4, 'withdrawal retry witness');"
+        ),
+    )
+    .await;
+    assert!(backup_status(&controller, config, "restore-portable", &bundle).await);
+    assert_eq!(
+        postgres(
+            uid,
+            &format!("SET ROLE rp_app_{uid}; SELECT note FROM app.recovery_sentinel WHERE id = 4;")
+        )
+        .await,
+        "withdrawal retry witness"
+    );
+    let completion: Value = serde_json::from_slice(
+        &fs::read("/var/lib/rentnerproxy/app-manager/portable-restore.json").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(completion["digest"], marker["digest"]);
+    assert_eq!(completion["complete"], true);
+    assert!(!withdrawn_archive.exists());
 
     let architecture = if cfg!(target_arch = "x86_64") {
         "linux-amd64"
