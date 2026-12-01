@@ -75,7 +75,11 @@ impl ProxyRuntime {
             render_config_with_crowdsec(None, &self.settings.render_settings(), crowdsec.as_ref())
                 .map_err(|_| RuntimeError::ApplyFailed)?;
         let restored = self.restore_active_configuration().await;
-        let restored = if let Some(configuration) = restored {
+        let restored = if let Some(mut configuration) = restored
+            && super::domain_diagnostics::pin_app_upstreams(&mut configuration)
+                .await
+                .is_ok()
+        {
             self.render_proxy_config_for_apply(&configuration, None, RenderPurpose::Recovery)
                 .await
                 .ok()

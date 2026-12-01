@@ -1,4 +1,5 @@
 mod app_admission;
+mod app_upstream;
 mod dns;
 mod models;
 mod resolver;
@@ -6,6 +7,7 @@ mod upstream;
 use super::ProxyRuntime;
 use crate::models::{ProxyHost, TrustedCa};
 pub(super) use app_admission::AppAdmission;
+pub(crate) use app_upstream::{pin_app_upstreams, validate_app_upstream};
 use models::{Code, HostType, Stage, Stages, Status};
 pub(crate) use models::{Request, Result};
 use std::{sync::atomic::Ordering, time::Duration};
@@ -305,6 +307,7 @@ impl ProxyRuntime {
                         host,
                         &request.domain,
                         &addresses,
+                        Class::of(&request),
                         &snapshot.cas,
                         &self.settings.system_ca_bundle,
                         shared_deadline.unwrap_or_else(|| {

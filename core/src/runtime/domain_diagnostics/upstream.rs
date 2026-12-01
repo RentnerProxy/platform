@@ -127,6 +127,7 @@ pub(super) async fn probe(
     host: &ProxyHost,
     domain: &str,
     addresses: &[IpAddr],
+    class: super::Class,
     cas: &[TrustedCa],
     system_ca: &Path,
     deadline: Instant,
@@ -149,7 +150,12 @@ pub(super) async fn probe(
     } else {
         Stage::new(Status::NotApplicable, Code::HttpUpstream)
     };
-    if addresses.is_empty() || addresses.iter().any(|ip| !allowed(*ip)) {
+    let permitted = if class == super::Class::App || host.app_owned {
+        super::app_upstream::allowed(&host.forward_host, addresses)
+    } else {
+        !addresses.is_empty() && addresses.iter().copied().all(allowed)
+    };
+    if !permitted {
         return (
             Stage::new(Status::Failed, Code::UpstreamUnreachable).elapsed(start),
             initial_tls,

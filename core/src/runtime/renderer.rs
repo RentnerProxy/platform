@@ -55,6 +55,7 @@ pub(crate) enum RenderError {
     MissingCertificate,
     MissingTrustedCa,
     MissingUpstreamTlsPolicy,
+    MissingAppUpstream,
     InvalidForwardAuthEndpoint,
     ConfigTooLarge,
 }

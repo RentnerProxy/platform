@@ -194,6 +194,10 @@ pub(crate) fn app_with_state(state: AppState) -> Router {
         ));
     let diagnostics = Router::new()
         .route(
+            "/internal/v1/proxy/app-upstream/validate",
+            post(handlers::domain_diagnostics::validate_app_upstream),
+        )
+        .route(
             "/internal/v1/diagnostics/domain",
             post({
                 let state = state.clone();

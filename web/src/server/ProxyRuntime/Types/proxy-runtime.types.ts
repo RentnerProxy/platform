@@ -18,6 +18,7 @@ type ProxyHostHttpSettings = Pick<
 >
 
 export interface ProxyRuntimeHost {
+    readonly appOwned?: true
     readonly upstreamPool?: ProxyUpstreamPool
 
     readonly responseCache?: ResponseCacheSettings
@@ -55,7 +56,7 @@ export interface RedirectRuntimeHost {
 }
 
 export interface ProxyRuntimeSnapshot {
-    readonly version: 7 | 8 | 9
+    readonly version: 7 | 8 | 9 | 10
     readonly revision: string
     readonly proxyHosts: ReadonlyArray<ProxyRuntimeHost>
     readonly redirectHosts: ReadonlyArray<RedirectRuntimeHost>

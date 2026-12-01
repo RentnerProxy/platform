@@ -378,7 +378,8 @@ impl ProxyRuntime {
             | RenderError::MissingCertificate
             | RenderError::MissingTrustedCa
             | RenderError::InvalidForwardAuthEndpoint
-            | RenderError::MissingUpstreamTlsPolicy => RuntimeError::ApplyFailed,
+            | RenderError::MissingUpstreamTlsPolicy
+            | RenderError::MissingAppUpstream => RuntimeError::ApplyFailed,
         })?;
         if revision_from_config(&rendered).as_deref() != Some(configuration.revision.as_str()) {
             return Err(RuntimeError::ApplyFailed);

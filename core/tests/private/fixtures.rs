@@ -59,6 +59,8 @@ pub(super) fn host(
         response_cache: None,
         access_policy: None,
         upstream_pool: None,
+        app_owned: false,
+        app_upstream_pins: Default::default(),
     }
 }
 

@@ -2,7 +2,8 @@
     "versions": {
         "base": 7,
         "upstreamPool": 8,
-        "failover": 9
+        "failover": 9,
+        "appOwned": 10
     },
     "fields": [
         "version",

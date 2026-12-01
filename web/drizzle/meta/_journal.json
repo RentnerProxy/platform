@@ -295,6 +295,20 @@
       "when": 1795893951662,
       "tag": "0041_early_sage",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796155733071,
+      "tag": "0042_operation_receipt_actor_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796155740038,
+      "tag": "0043_actor_scoped_operation_receipts",
+      "breakpoints": true
     }
   ]
 }

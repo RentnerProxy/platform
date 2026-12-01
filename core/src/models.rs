@@ -230,6 +230,11 @@ pub(crate) struct ProxyHost {
     pub(crate) access_policy: Option<AccessPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) upstream_pool: Option<UpstreamPool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) app_owned: bool,
+    /// Produced only by the controller in its own network namespace.
+    #[serde(skip)]
+    pub(crate) app_upstream_pins: std::collections::BTreeMap<String, Vec<std::net::IpAddr>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

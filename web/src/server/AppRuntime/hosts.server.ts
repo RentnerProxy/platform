@@ -22,6 +22,7 @@ import type { ProxyHostMutationActor } from '@/server/Admin/ProxyHostManagement/
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import { inspectControllerDomain } from '@/server/Controller/domain-diagnostics.server.ts'
+import { validateControllerAppUpstream } from '@/server/Controller/app-upstream.server.ts'
 import {
     readDomainDiagnosticsContextInTransaction,
     readHostMonitoringContextsInTransaction,
@@ -277,6 +278,21 @@ export async function checkAppOwnedProxyHostChange(
     requireAppRuntimeAuthorization(principal, manageOwnedHosts, input.hostId, [
         ownedHostPermission(input),
     ])
+    if (input.action === 'upsert') {
+        const allowed = await validateControllerAppUpstream(input.upstream.address)
+        if (allowed === null)
+            throw new AppRuntimeProblem(
+                503,
+                'proxyValidationUnavailable',
+                'Upstream validation unavailable',
+            )
+        if (!allowed)
+            throw new AppRuntimeProblem(
+                400,
+                'invalidHostConfiguration',
+                'Proxy upstream is unavailable for app-owned hosts',
+            )
+    }
     const proxyHostId = await readOwnedProxyHostId(
         transaction,
         principal.identity.installationId,

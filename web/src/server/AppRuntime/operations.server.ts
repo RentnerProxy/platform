@@ -1,7 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import { createHash, randomUUID } from 'node:crypto'
-import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { withBackgroundDatabaseContext } from '@/db/background-admission.ts'
 import {
@@ -103,27 +103,48 @@ function operationDocument(row: OperationRow): AppOperation {
         : { id, status }
 }
 
-/** Durable receipts share a key namespace across app proxy acceptance and cancellation. */
+/** Acceptance and cancellation share a durable key namespace for each installation and actor. */
 async function lockOperationRequest(
     transaction: AuthTransaction,
-    installationId: string,
+    principal: AppRuntimePrincipal,
     key: string,
 ) {
     if (!appRecordId.safeParse(key).success) throw new AppRuntimeAuthorityError('invalid_input')
+    const { installationId } = principal.identity
+    const actorUserId = principal.user?.id ?? null
+    const actorKey = actorUserId ?? 'service'
     const keyHash = digest(key)
-    await transaction.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${'app-runtime-operation:' + installationId + ':' + keyHash}, 0))`,
-    )
+    const lockKey = `app-runtime-operation:${installationId}:${actorKey}:${keyHash}`
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`)
     const [receipt] = await transaction
-        .select()
+        .select({
+            payloadHash: appRuntimeOperationRequests.payloadHash,
+            operationId: appRuntimeOperationRequests.operationId,
+        })
         .from(appRuntimeOperationRequests)
+        .innerJoin(
+            appRuntimeOperations,
+            and(
+                eq(appRuntimeOperations.id, appRuntimeOperationRequests.operationId),
+                eq(appRuntimeOperations.installationId, appRuntimeOperationRequests.installationId),
+            ),
+        )
         .where(
             and(
                 eq(appRuntimeOperationRequests.installationId, installationId),
                 eq(appRuntimeOperationRequests.keyHash, keyHash),
+                // Receipts written before actor scoping use the operation's original actor.
+                or(
+                    eq(appRuntimeOperationRequests.actorKey, actorKey),
+                    eq(appRuntimeOperationRequests.actorKey, 'legacy'),
+                ),
+                actorUserId === null
+                    ? isNull(appRuntimeOperations.actorUserId)
+                    : eq(appRuntimeOperations.actorUserId, actorUserId),
             ),
         )
-    return { keyHash, receipt }
+        .limit(1)
+    return { actorKey, keyHash, receipt }
 }
 
 function assertSameOperationRequest(receipt: { payloadHash: string }, payloadHash: string) {
@@ -234,9 +255,9 @@ export async function updateAppOwnedProxyHost(
             const { installationId, generation } = principal.identity
             const actorUserId = principal.user?.id ?? null
             const payloadHash = digest(JSON.stringify(['change', actorUserId, input]))
-            const { keyHash, receipt } = await lockOperationRequest(
+            const { actorKey, keyHash, receipt } = await lockOperationRequest(
                 transaction,
-                installationId,
+                principal,
                 idempotencyKey,
             )
             if (receipt) {
@@ -278,7 +299,7 @@ export async function updateAppOwnedProxyHost(
             })
             await transaction
                 .insert(appRuntimeOperationRequests)
-                .values({ installationId, keyHash, payloadHash, operationId: id })
+                .values({ installationId, actorKey, keyHash, payloadHash, operationId: id })
             return { id, status: 'accepted' }
         })
     } catch (error) {
@@ -323,9 +344,9 @@ export async function cancelAppOperation(
         const payloadHash = digest(
             JSON.stringify(['cancel', principal.user?.id ?? null, operationId]),
         )
-        const { keyHash, receipt } = await lockOperationRequest(
+        const { actorKey, keyHash, receipt } = await lockOperationRequest(
             transaction,
-            installationId,
+            principal,
             idempotencyKey,
         )
         const row = await readAuthorizedOperation(transaction, principal, operationId, true)
@@ -343,7 +364,7 @@ export async function cancelAppOperation(
                 .where(eq(appRuntimeOperations.id, operationId))
         await transaction
             .insert(appRuntimeOperationRequests)
-            .values({ installationId, keyHash, payloadHash, operationId })
+            .values({ installationId, actorKey, keyHash, payloadHash, operationId })
         return operationDocument(row.status === 'accepted' ? { ...row, status: 'cancelled' } : row)
     })
 }

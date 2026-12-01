@@ -388,6 +388,8 @@ pub(super) struct HeaderOps {
 #[derive(Serialize)]
 pub(super) struct HttpTransport {
     pub(super) protocol: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) approved_addresses: BTreeMap<String, Vec<std::net::IpAddr>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) keep_alive: Option<KeepAlive>,
     #[serde(skip_serializing_if = "Option::is_none")]

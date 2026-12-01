@@ -51,6 +51,7 @@ export async function controllerRequest(
         | '/internal/v1/backups/off-host'
         | '/internal/v1/backups/audit/ack'
         | '/internal/v1/diagnostics/domain'
+        | '/internal/v1/proxy/app-upstream/validate'
         | '/internal/v1/proxy/status'
         | '/internal/v1/proxy/status?stable=true'
         | '/internal/v1/proxy/version'

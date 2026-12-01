@@ -21,6 +21,31 @@ async fn restart(settings: &RuntimeSettings) -> (Arc<ProxyRuntime>, Arc<FakeCadd
 }
 
 #[tokio::test]
+async fn app_upstream_apply_and_recovery_keep_the_last_permitted_route() {
+    let (runtime, settings) = runtime(Some(FakeCaddy::new()));
+    runtime.initialize().await;
+    let configure = |address, app_owned| {
+        let mut target = host(HOST_ID, &["demo.test"], "http", address, 4000);
+        target.app_owned = app_owned;
+        validate_proxy_config(request(vec![target])).unwrap()
+    };
+    runtime.apply(configure("127.0.0.1", false)).await.unwrap();
+    runtime.apply(configure("10.77.88.99", true)).await.unwrap();
+    let permitted = runtime.active_config().await.unwrap();
+    assert!(permitted.0.contains("rentnerproxy_pinned_http"));
+    assert_eq!(
+        runtime.apply(configure("127.0.0.1", true)).await,
+        Err(RuntimeError::ApplyFailed)
+    );
+    assert_eq!(runtime.active_config().await.unwrap(), permitted);
+    runtime.shutdown().await;
+    let (recovered, _) = restart(&settings).await;
+    assert_eq!(recovered.active_config().await.unwrap(), permitted);
+    recovered.shutdown().await;
+    std::fs::remove_dir_all(&settings.state_dir).unwrap();
+}
+
+#[tokio::test]
 async fn snapshot_write_failure_never_loads_or_acknowledges_new_policy() {
     for fault in [
         RecoveryWriteFault::BeforeSnapshotWrite,

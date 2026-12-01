@@ -563,7 +563,7 @@ pub(crate) fn is_canonical_domain(value: &str) -> bool {
         && value.split('.').all(is_dns_label)
 }
 
-fn is_valid_forward_host(value: &str) -> bool {
+pub(crate) fn is_valid_forward_host(value: &str) -> bool {
     if value.is_empty() || value.len() > 253 || value != value.trim() {
         return false;
     }
