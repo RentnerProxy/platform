@@ -52,6 +52,11 @@ fn main() {
         unsafe { prctl(PR_GET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) },
         0 | 2
     ));
+    match std::fs::read_to_string("/proc/self/coredump_filter") {
+        Ok(filter) => assert_eq!(u32::from_str_radix(filter.trim(), 16).unwrap(), 0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("Could not inspect the app's core dump filter: {error}"),
+    }
     assert_eq!(
         unsafe { prctl(PR_SET_DUMPABLE, 1usize, 0usize, 0usize, 0usize) },
         -1

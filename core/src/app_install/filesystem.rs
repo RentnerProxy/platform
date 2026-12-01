@@ -226,13 +226,8 @@ pub(crate) fn prepare_execution(package: &Path) -> io::Result<std::path::PathBuf
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
     let host_policy = fs::read_to_string("/proc/sys/fs/suid_dumpable")?;
-    match host_policy.trim() {
-        "0" => {}
-        // A root-only file dump still observes RLIMIT_CORE. External handlers do not.
-        "2" if !fs::read_to_string("/proc/sys/kernel/core_pattern")?
-            .trim_start()
-            .starts_with(['|', '@']) => {}
-        _ => return Err(invalid("Unsafe host core dump policy for app execution")),
+    if !matches!(host_policy.trim(), "0" | "2") {
+        return Err(invalid("Unsafe host app dumpability policy"));
     }
     let path = package.join("bin/app");
     let file = OpenOptions::new()

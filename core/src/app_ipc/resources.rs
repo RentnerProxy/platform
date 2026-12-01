@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::fs::OpenOptionsExt,
@@ -40,6 +40,7 @@ pub(super) struct ChildResources {
 
 impl Resources {
     pub(super) fn prepare(config: &super::LaunchConfig) -> io::Result<Self> {
+        exclude_app_mappings_from_core_dumps()?;
         let memory = u64::from(config.memory_mib.unwrap_or(128)) * MIB;
         let directory = OpenOptions::new()
             .read(true)
@@ -79,6 +80,19 @@ impl Resources {
             tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), scan).await???;
             tokio::time::sleep(SAMPLE_INTERVAL).await;
         }
+    }
+}
+
+fn exclude_app_mappings_from_core_dumps() -> io::Result<()> {
+    // The generation watchdog owns this process setting. The app inherits it
+    // across fork and exec, including when a host uses root-only crash reporting.
+    match OpenOptions::new()
+        .write(true)
+        .open("/proc/self/coredump_filter")
+    {
+        Ok(mut filter) => filter.write_all(b"0\n"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -362,10 +376,7 @@ impl DiskBudget {
                         if matches!(
                             error.raw_os_error(),
                             Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP)
-                        ) =>
-                    {
-                        ()
-                    }
+                        ) => {}
                     Err(error) => return Err(error),
                 }
             }
