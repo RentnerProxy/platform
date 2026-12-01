@@ -1139,7 +1139,7 @@ impl Manager {
         let mut grace = Duration::ZERO;
         if let Some(live) = &mut live {
             live.exited()?;
-            live.quiesce();
+            live.close();
             if matches!(mode, StopMode::Graceful) {
                 grace = live.drain_time(mode);
             }

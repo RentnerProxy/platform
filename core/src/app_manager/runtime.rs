@@ -404,7 +404,7 @@ impl Running {
             .activate(gateway, identity)
             .await
     }
-    pub fn quiesce(&mut self) {
+    pub fn close(&mut self) {
         // Withdraw both publications first, so no caller reaches a stopping generation.
         self.ui.take();
         self.providers.take();
@@ -419,7 +419,7 @@ impl Running {
         mode: StopMode,
         deadline: Option<(watch::Receiver<Instant>, Instant)>,
     ) -> io::Result<()> {
-        self.quiesce();
+        self.close();
         let mode = if self.crashed {
             StopMode::Immediate
         } else {
@@ -460,7 +460,7 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.quiesce();
+        self.close();
         self.pipe.take();
     }
 }
