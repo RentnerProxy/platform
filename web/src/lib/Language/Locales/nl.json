@@ -283,7 +283,7 @@
                 "forbidden": "Alleen eigenaren van het apparaat kunnen apps beheren.",
                 "conflict": "De app is gewijzigd of er loopt een andere actie. Vernieuw en controleer de app.",
                 "dependencyBlocked": "Er hangt nog iets van deze app af, zoals een proxyhost die de app beheert, een lopende appbewerking of een andere app die de providers gebruikt. Los die afhankelijkheid op en probeer het daarna opnieuw.",
-                "confirmationRequired": "De functies die door het verwijderen worden getroffen, zijn gewijzigd. Vernieuw de catalogus en controleer de huidige functies voordat je opnieuw bevestigt.",
+                "confirmationRequired": "De functies die door het verwijderen worden getroffen, zijn gewijzigd. Vernieuw de catalogus en controleer de huidige functies voordat je opnieuw bevestigt. De app is mogelijk gestopt. Als je de app wilt behouden, kun je deze opnieuw activeren.",
                 "rateLimited": "Te veel verzoeken. Wacht even en probeer het opnieuw.",
                 "unavailable": "De appservice is niet beschikbaar. Vernieuw en probeer het opnieuw.",
                 "catalogUnavailable": "De ondertekende appcatalogus is niet bereikbaar, waardoor de versie niet kon worden gecontroleerd. De app is niet gewijzigd.",

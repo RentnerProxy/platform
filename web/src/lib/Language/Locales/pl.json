@@ -306,7 +306,7 @@
                 "forbidden": "Tylko właściciele urządzenia mogą zarządzać aplikacjami.",
                 "conflict": "Aplikacja się zmieniła lub trwa inna operacja. Odśwież i sprawdź aplikację.",
                 "dependencyBlocked": "Coś nadal zależy od tej aplikacji, na przykład zarządzany przez nią host proxy, trwająca operacja aplikacji lub inna aplikacja korzystająca z jej dostawców. Usuń tę zależność i spróbuj ponownie.",
-                "confirmationRequired": "Zmieniła się lista funkcji objętych odinstalowaniem. Odśwież katalog i sprawdź aktualną listę przed ponownym potwierdzeniem.",
+                "confirmationRequired": "Zmieniła się lista funkcji objętych odinstalowaniem. Odśwież katalog i sprawdź aktualną listę przed ponownym potwierdzeniem. Aplikacja mogła zostać zatrzymana. Jeśli chcesz ją zachować, możesz ją ponownie aktywować.",
                 "rateLimited": "Zbyt wiele żądań. Poczekaj chwilę i spróbuj ponownie.",
                 "unavailable": "Usługa aplikacji jest niedostępna. Odśwież i spróbuj ponownie.",
                 "catalogUnavailable": "Podpisany katalog aplikacji jest nieosiągalny, więc nie można było zweryfikować wersji. Aplikacja nie została zmieniona.",

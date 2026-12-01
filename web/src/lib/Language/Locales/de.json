@@ -302,7 +302,7 @@
                 "forbidden": "Nur Eigentümer der Appliance können Apps verwalten.",
                 "conflict": "Die App hat sich geändert oder eine andere Aktion läuft. Aktualisiere die Ansicht und überprüfe die App.",
                 "dependencyBlocked": "Etwas hängt noch von dieser App ab, etwa ein von ihr verwalteter Proxy-Host, ein laufender App-Vorgang oder eine andere App, die ihre Provider nutzt. Löse diese Abhängigkeit und versuche es dann erneut.",
-                "confirmationRequired": "Die von der Deinstallation betroffenen Funktionen haben sich geändert. Aktualisiere den Katalog und prüfe die aktuellen Funktionen, bevor du erneut bestätigst.",
+                "confirmationRequired": "Die von der Deinstallation betroffenen Funktionen haben sich geändert. Aktualisiere den Katalog und prüfe die aktuellen Funktionen, bevor du erneut bestätigst. Die App wurde möglicherweise gestoppt. Wenn du sie behalten möchtest, kannst du sie reaktivieren.",
                 "rateLimited": "Zu viele App-Anfragen. Warte kurz und versuche es erneut.",
                 "unavailable": "Der App-Dienst ist nicht verfügbar. Aktualisiere die Ansicht und versuche es erneut.",
                 "catalogUnavailable": "Der signierte App-Katalog war nicht erreichbar, daher konnte die Version nicht geprüft werden. Die App wurde nicht verändert.",

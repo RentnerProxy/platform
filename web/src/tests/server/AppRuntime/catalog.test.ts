@@ -31,6 +31,7 @@ import {
 } from '@/server/AppRuntime/catalog/transport.server.ts'
 import { uiProblems } from '@/server/AppRuntime/ui/transport.server.ts'
 import * as authDatabase from '@/server/Auth/Core/database.server.ts'
+import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import { AuthDomainError } from '@/server/Auth/Core/errors.server.ts'
 import { RateLimitError } from '@/server/Valkey/rate-limiter.service.ts'
 
@@ -121,14 +122,31 @@ test('enriches Owner rows in one read and hides interrupted installs without ope
             { domain: 'monitoring', state: 'committed', installationId: 'greeting-test' },
         ]
     })
-    const database = {
+    const transaction = {
+        execute: mock(async (statement: SQL) => {
+            const { sql, params } = new PgDialect().sqlToQuery(statement)
+            expect(sql).toContain("'statement_timeout'")
+            expect(sql).toContain("'transaction_timeout'")
+            expect(params).toEqual([expect.stringMatching(/^\d+ms$/u), params[0]])
+            expect(Number.parseInt(String(params[0]), 10)).toBeLessThanOrEqual(1_000)
+        }),
         select: () => ({ from: () => ({ where }) }),
+    }
+    const database = {
+        transaction: (run: (current: AuthTransaction) => Promise<unknown>) =>
+            run(transaction as unknown as AuthTransaction),
     }
     const getDatabase = spyOn(authDatabase, 'getAuthDatabase').mockReturnValue(
         database as unknown as ReturnType<typeof authDatabase.getAuthDatabase>,
     )
     try {
-        await expect(withCatalogHandoffState(snapshot)).resolves.toEqual({
+        await expect(
+            withCatalogHandoffState(
+                snapshot,
+                new AbortController().signal,
+                performance.now() + 1_000,
+            ),
+        ).resolves.toEqual({
             ...snapshot,
             installations: [
                 { ...retained, providerDependencies: ['monitoring'], openHandoffs: [] },
@@ -136,7 +154,53 @@ test('enriches Owner rows in one read and hides interrupted installs without ope
             ],
         })
         expect(where).toHaveBeenCalledTimes(1)
+        expect(transaction.execute).toHaveBeenCalledTimes(1)
     } finally {
+        getDatabase.mockRestore()
+    }
+})
+
+test('aborts the Owner catalog enrichment while its database query is still stalled', async () => {
+    const querying = Promise.withResolvers<void>()
+    const query = Promise.withResolvers<never[]>()
+    const transaction = {
+        execute: async () => {},
+        select: () => ({
+            from: () => ({
+                where: () => {
+                    querying.resolve()
+                    return query.promise
+                },
+            }),
+        }),
+    }
+    const database = {
+        transaction: (run: (current: AuthTransaction) => Promise<unknown>) =>
+            run(transaction as unknown as AuthTransaction),
+    }
+    const getDatabase = spyOn(authDatabase, 'getAuthDatabase').mockReturnValue(
+        database as unknown as ReturnType<typeof authDatabase.getAuthDatabase>,
+    )
+    try {
+        const snapshot: CatalogSnapshot = {
+            state: 'ready',
+            entries: [],
+            install: null,
+            installations: [installation],
+            lifecycle: null,
+        }
+        const controller = new AbortController()
+        const enrichment = withCatalogHandoffState(
+            snapshot,
+            controller.signal,
+            performance.now() + 1_000,
+        )
+        await querying.promise
+        const deadline = new DOMException('Deadline elapsed', 'TimeoutError')
+        controller.abort(deadline)
+        await expect(enrichment).rejects.toBe(deadline)
+    } finally {
+        query.resolve([])
         getDatabase.mockRestore()
     }
 })

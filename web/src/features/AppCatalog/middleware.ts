@@ -10,6 +10,7 @@ import {
     handleCatalogLifecycle,
 } from '@/server/AppRuntime/catalog/http.server.ts'
 import { nativeAppCatalog } from '@/server/AppRuntime/catalog/transport.server.ts'
+import { appRpcLimits } from '@/server/AppRuntime/contract.ts'
 import { appUiEnabled, appUiSignal } from '@/server/AppRuntime/ui/transport.server.ts'
 
 export const getAppCatalogHandler = createServerFn({ method: 'GET' }).handler(
@@ -22,10 +23,10 @@ export const getAppCatalogHandler = createServerFn({ method: 'GET' }).handler(
         }
         try {
             if (appUiEnabled()) {
+                const deadline = performance.now() + appRpcLimits.requestMs
                 const signal = appUiSignal(getRequest())
                 const snapshot = await nativeAppCatalog(signal)
-                signal.throwIfAborted()
-                return await withCatalogHandoffState(snapshot)
+                return await withCatalogHandoffState(snapshot, signal, deadline)
             }
         } catch {
             return null

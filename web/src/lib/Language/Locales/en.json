@@ -302,7 +302,7 @@
                 "forbidden": "Only appliance owners can manage apps.",
                 "conflict": "The app changed or another action is running. Refresh and check the app before trying again.",
                 "dependencyBlocked": "Something still depends on this app, such as a proxy host it manages, a running app operation or another app that uses its providers. Resolve that dependency, then try again.",
-                "confirmationRequired": "The features affected by uninstalling have changed. Refresh the catalog and review the current features before confirming again.",
+                "confirmationRequired": "The features affected by uninstalling have changed. Refresh the catalog and review the current features before confirming again. The app may have stopped. If you decide to keep it, you can reactivate it.",
                 "rateLimited": "Too many app requests. Wait a moment and try again.",
                 "unavailable": "The app service is unavailable. Refresh and try again.",
                 "catalogUnavailable": "The signed app catalog could not be reached, so the version could not be verified. The app was not changed.",

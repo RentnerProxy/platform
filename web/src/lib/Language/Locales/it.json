@@ -304,7 +304,7 @@
                 "forbidden": "Solo i proprietari del dispositivo possono gestire le app.",
                 "conflict": "L’app è cambiata o è in corso un’altra operazione. Aggiorna e controlla l’app.",
                 "dependencyBlocked": "Qualcosa dipende ancora da questa app, ad esempio un host proxy che gestisce, un’operazione dell’app in corso o un’altra app che usa i suoi provider. Risolvi questa dipendenza e riprova.",
-                "confirmationRequired": "Le funzionalità interessate dalla disinstallazione sono cambiate. Aggiorna il catalogo e verifica le funzionalità attuali prima di confermare di nuovo.",
+                "confirmationRequired": "Le funzionalità interessate dalla disinstallazione sono cambiate. Aggiorna il catalogo e verifica le funzionalità attuali prima di confermare di nuovo. L’app potrebbe essere stata arrestata. Se decidi di tenerla, puoi riattivarla.",
                 "rateLimited": "Troppe richieste. Attendi un momento e riprova.",
                 "unavailable": "Il servizio delle app non è disponibile. Aggiorna e riprova.",
                 "catalogUnavailable": "Il catalogo delle app firmato non è raggiungibile, quindi non è stato possibile verificare la versione. L’app non è stata modificata.",

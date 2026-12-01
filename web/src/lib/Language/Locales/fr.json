@@ -304,7 +304,7 @@
                 "forbidden": "Seuls les propriétaires de l’appareil peuvent gérer les applications.",
                 "conflict": "L’application a changé ou une autre action est en cours. Actualisez et vérifiez l’application.",
                 "dependencyBlocked": "Un élément dépend encore de cette application, par exemple un hôte proxy qu’elle gère, une opération de l’application en cours ou une autre application qui utilise ses fournisseurs. Résolvez cette dépendance, puis réessayez.",
-                "confirmationRequired": "Les fonctionnalités touchées par la désinstallation ont changé. Actualisez le catalogue et vérifiez les fonctionnalités actuelles avant de confirmer à nouveau.",
+                "confirmationRequired": "Les fonctionnalités touchées par la désinstallation ont changé. Actualisez le catalogue et vérifiez les fonctionnalités actuelles avant de confirmer à nouveau. L’application a peut-être été arrêtée. Si vous décidez de la conserver, vous pouvez la réactiver.",
                 "rateLimited": "Trop de demandes. Patientez un instant, puis réessayez.",
                 "unavailable": "Le service des applications est indisponible. Actualisez et réessayez.",
                 "catalogUnavailable": "Le catalogue d’applications signé est injoignable, la version n’a donc pas pu être vérifiée. L’application n’a pas été modifiée.",

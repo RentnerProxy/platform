@@ -769,6 +769,7 @@ test('confirms exactly the named provider dependencies and refreshes when they c
                     'The features affected by uninstalling have changed',
                 ) === true && button('Uninstall')?.disabled === false,
         )
+        expect(container.textContent).toContain('If you decide to keep it, you can reactivate it.')
         expect(post).toHaveBeenCalledTimes(1)
         expect(post).toHaveBeenCalledWith(
             APP_CATALOG_LIFECYCLE_PATH,
