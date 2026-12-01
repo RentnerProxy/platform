@@ -24,7 +24,12 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::{net::UnixListener, sync::Semaphore, task::JoinSet, time::timeout};
+use tokio::{
+    net::UnixListener,
+    sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
+    task::JoinSet,
+    time::{Instant, timeout, timeout_at},
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{catalog, crash_log, lifecycle};
@@ -33,8 +38,8 @@ use crate::app_ipc::{
     APP_ROOT, WEB_UID,
     filesystem::require_safe_parents,
     gateway::{
-        APP_API_PREFIX, HEADER_TIMEOUT, MAX_HEADER_BYTES, MAX_HEADERS, MAX_JSON_BYTES, RPC_TIMEOUT,
-        UI_LEASE, send_to_peer,
+        APP_API_PREFIX, HEADER_TIMEOUT, MAX_HEADER_BYTES, MAX_HEADERS, MAX_JSON_BYTES,
+        MAX_UI_LEASE_MS, RPC_TIMEOUT, UI_LEASE, UI_LEASE_REMAINING_MS, send_to_peer,
     },
     wire_json,
 };
@@ -45,6 +50,7 @@ pub(super) use providers::Publication as ProviderPublication;
 
 const SOCKET: &str = "/run/rentnerproxy/app-ui/web.sock";
 const MAX_CONNECTIONS: usize = 16;
+const MAX_LIST_REQUESTS: usize = 2;
 const MAX_LIST_PROBES: usize = 16;
 // Accommodates 256 entries, including the descriptors and route/permission metadata.
 const MAX_LIST_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -56,14 +62,16 @@ const MAX_CATALOG_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_TARGET_CHECK_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_OPERATIONS_PER_INSTALLATION: usize = 4;
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(20);
+const LEASE_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 #[cfg(test)]
 #[path = "../../tests/private/app_ui.rs"]
 pub(super) mod tests;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Registry {
     entries: Arc<Mutex<BTreeMap<String, Arc<Entry>>>>,
+    lists: Arc<Semaphore>,
     providers: providers::Registry,
     pub(super) crash_logs: crash_log::CrashLogs,
 }
@@ -72,12 +80,33 @@ struct Entry {
     package: Package,
     broker_socket: PathBuf,
     cancelled: CancellationToken,
-    operations: Semaphore,
+    operations: Arc<Semaphore>,
+    lease_cache: Mutex<Option<CachedLease>>,
+    lease_refresh: AsyncMutex<()>,
+}
+
+enum CachedLease {
+    Confirmed(Instant),
+    Failed {
+        retry_at: Instant,
+        status: StatusCode,
+    },
 }
 
 pub(super) struct Publication {
     registry: Registry,
     entry: Arc<Entry>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            entries: Arc::default(),
+            lists: Arc::new(Semaphore::new(MAX_LIST_REQUESTS)),
+            providers: providers::Registry::default(),
+            crash_logs: crash_log::CrashLogs::default(),
+        }
+    }
 }
 
 impl Registry {
@@ -104,11 +133,13 @@ impl Registry {
             package,
             broker_socket,
             cancelled: CancellationToken::new(),
-            operations: Semaphore::new(MAX_OPERATIONS_PER_INSTALLATION),
+            operations: Arc::new(Semaphore::new(MAX_OPERATIONS_PER_INSTALLATION)),
+            lease_cache: Mutex::default(),
+            lease_refresh: AsyncMutex::default(),
         });
         let key = entry.package.metadata.installation_id.clone();
         if let Some(previous) = self.entries.lock().ok()?.insert(key, Arc::clone(&entry)) {
-            previous.cancelled.cancel();
+            previous.retire();
         }
         Some(Publication {
             registry: self.clone(),
@@ -139,7 +170,7 @@ impl Registry {
 
 impl Drop for Publication {
     fn drop(&mut self) {
-        self.entry.cancelled.cancel();
+        self.entry.retire();
         if let Ok(mut entries) = self.registry.entries.lock() {
             let id = &self.entry.package.metadata.installation_id;
             if entries
@@ -275,8 +306,9 @@ async fn handle(
         }
         let (entry, resource, value) = selection(&registry, path)?;
         return protected(&entry, async {
-            entry.check_live().await?;
-            match (resource, value) {
+            let operation = entry.operation_permit()?;
+            let deadline = entry.check_live().await?;
+            let reply = match (resource, value) {
                 ("metadata", None) => json(&entry.package.metadata, MAX_JSON_BYTES),
                 ("assets", Some(value)) if package::valid_relative_path(value) => {
                     let permit = blocking
@@ -284,14 +316,18 @@ async fn handle(
                         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
                     let directory = Arc::clone(&entry);
                     let value = value.to_owned();
-                    let bytes = tokio::task::spawn_blocking(move || {
-                        let _permit = permit;
-                        directory.package.asset(&value)
-                    })
+                    let bytes = timeout_at(
+                        deadline,
+                        tokio::task::spawn_blocking(move || {
+                            let (_operation, _blocking) = (operation, permit);
+                            directory.package.asset(&value)
+                        }),
+                    )
                     .await
-                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                    .map_err(|_| StatusCode::NOT_FOUND)?;
-                    entry.check_live().await?;
+                    .map_err(|_| StatusCode::PRECONDITION_FAILED)?;
+                    let bytes = bytes
+                        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                        .map_err(|_| StatusCode::NOT_FOUND)?;
                     response("application/octet-stream", bytes)
                 }
                 ("operations", Some(value)) if valid_id(value) => {
@@ -303,7 +339,9 @@ async fn handle(
                     json(&operation.access, MAX_JSON_BYTES)
                 }
                 _ => Err(StatusCode::NOT_FOUND),
-            }
+            }?;
+            entry.require_current(deadline)?;
+            Ok(reply)
         })
         .await;
     }
@@ -389,7 +427,7 @@ async fn handle(
                 return Err(StatusCode::BAD_REQUEST);
             }
             None => None,
-            Some(value) => Some(canonical_generation(value).ok_or(StatusCode::BAD_REQUEST)?),
+            Some(value) => Some(canonical_decimal(value).ok_or(StatusCode::BAD_REQUEST)?),
         };
         let body = read_body(incoming).await?;
         return registry
@@ -449,11 +487,20 @@ async fn protected<T>(
     tokio::select! {
         biased;
         _ = entry.cancelled.cancelled() => Err(StatusCode::PRECONDITION_FAILED),
-        result = work => result,
+        result = work => {
+            if entry.cancelled.is_cancelled() {
+                return Err(StatusCode::PRECONDITION_FAILED);
+            }
+            result
+        }
     }
 }
 
 async fn list(registry: &Registry) -> Result<Response<Body>, StatusCode> {
+    let _list = registry
+        .lists
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let entries = registry.snapshot()?;
     let mut live = Vec::new();
     for batch in entries.chunks(MAX_LIST_PROBES) {
@@ -461,10 +508,16 @@ async fn list(registry: &Registry) -> Result<Response<Body>, StatusCode> {
         for entry in batch {
             let entry = Arc::clone(entry);
             tasks.spawn(async move {
-                protected(&entry, entry.check_live())
-                    .await
-                    .ok()
-                    .map(|()| entry)
+                protected(&entry, async {
+                    if let Some(deadline) = entry.cached_lease()? {
+                        return Ok(deadline);
+                    }
+                    let _operation = entry.operation_permit()?;
+                    entry.check_live().await
+                })
+                .await
+                .ok()
+                .map(|deadline| (entry, deadline))
             });
         }
         while let Some(result) = tasks.join_next().await {
@@ -473,7 +526,7 @@ async fn list(registry: &Registry) -> Result<Response<Body>, StatusCode> {
             }
         }
     }
-    live.sort_unstable_by(|first, second| {
+    live.sort_unstable_by(|(first, _), (second, _)| {
         first
             .package
             .metadata
@@ -482,13 +535,51 @@ async fn list(registry: &Registry) -> Result<Response<Body>, StatusCode> {
     });
     let metadata: Vec<_> = live
         .iter()
-        .filter(|entry| !entry.cancelled.is_cancelled())
-        .map(|entry| &entry.package.metadata)
+        .filter(|(entry, deadline)| entry.require_current(*deadline).is_ok())
+        .map(|(entry, _)| &entry.package.metadata)
         .collect();
     json(&metadata, MAX_LIST_RESPONSE_BYTES)
 }
 
 impl Entry {
+    fn retire(&self) {
+        let mut cache = self
+            .lease_cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.cancelled.cancel();
+        *cache = None;
+    }
+
+    fn operation_permit(&self) -> Result<OwnedSemaphorePermit, StatusCode> {
+        Arc::clone(&self.operations)
+            .try_acquire_owned()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)
+    }
+
+    fn require_current(&self, deadline: Instant) -> Result<(), StatusCode> {
+        if self.cancelled.is_cancelled() || Instant::now() >= deadline {
+            return Err(StatusCode::PRECONDITION_FAILED);
+        }
+        Ok(())
+    }
+
+    fn cached_lease(&self) -> Result<Option<Instant>, StatusCode> {
+        let cache = self
+            .lease_cache
+            .lock()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if self.cancelled.is_cancelled() {
+            return Err(StatusCode::PRECONDITION_FAILED);
+        }
+        let now = Instant::now();
+        match *cache {
+            Some(CachedLease::Confirmed(deadline)) if now < deadline => Ok(Some(deadline)),
+            Some(CachedLease::Failed { retry_at, status }) if now < retry_at => Err(status),
+            _ => Ok(None),
+        }
+    }
+
     fn broker_request(&self) -> hyper::http::request::Builder {
         Request::builder()
             .header(header::HOST, "localhost")
@@ -500,12 +591,46 @@ impl Entry {
             )
     }
 
-    async fn check_live(&self) -> Result<(), StatusCode> {
+    async fn check_live(&self) -> Result<Instant, StatusCode> {
+        if let Some(deadline) = self.cached_lease()? {
+            return Ok(deadline);
+        }
+        let _refresh = self.lease_refresh.lock().await;
+        if let Some(deadline) = self.cached_lease()? {
+            return Ok(deadline);
+        }
+        let result = self.probe_lease().await;
+        let mut cache = self
+            .lease_cache
+            .lock()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if self.cancelled.is_cancelled() {
+            return Err(StatusCode::PRECONDITION_FAILED);
+        }
+        let now = Instant::now();
+        let result = result.and_then(|deadline| {
+            (now < deadline)
+                .then_some(deadline)
+                .ok_or(StatusCode::PRECONDITION_FAILED)
+        });
+        // Share failures as well as successes with callers queued behind this probe.
+        *cache = Some(match result {
+            Ok(deadline) => CachedLease::Confirmed(deadline),
+            Err(status) => CachedLease::Failed {
+                retry_at: now + LEASE_RETRY_DELAY,
+                status,
+            },
+        });
+        result
+    }
+
+    async fn probe_lease(&self) -> Result<Instant, StatusCode> {
         let request = self
             .broker_request()
             .uri(UI_LEASE)
             .body(Full::new(Bytes::new()))
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let started = Instant::now();
         let (response, _) = timeout(
             Duration::from_secs(3),
             send_to_peer(&self.broker_socket, 0, request),
@@ -514,7 +639,14 @@ impl Entry {
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(socket_status)?;
         match response.status() {
-            StatusCode::NO_CONTENT => Ok(()),
+            StatusCode::NO_CONTENT => {
+                let millis = header_value(response.headers(), UI_LEASE_REMAINING_MS)
+                    .and_then(canonical_decimal)
+                    .filter(|millis| (1..=MAX_UI_LEASE_MS).contains(millis))
+                    .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+                // Charge the entire request time against the broker's confirmed lease.
+                Ok(started + Duration::from_millis(millis))
+            }
             StatusCode::FORBIDDEN => Err(StatusCode::PRECONDITION_FAILED),
             _ => Err(StatusCode::SERVICE_UNAVAILABLE),
         }
@@ -531,10 +663,7 @@ impl Entry {
             .operations
             .get(id)
             .ok_or(StatusCode::NOT_FOUND)?;
-        let _permit = self
-            .operations
-            .try_acquire()
-            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        let _permit = self.operation_permit()?;
         let body = read_body(incoming).await?;
         let payload = json_object(&body).ok_or(StatusCode::BAD_REQUEST)?;
         if !operation.access.valid_resource(&payload) || !operation.request.is_valid(&payload) {
@@ -583,8 +712,8 @@ fn socket_status(error: io::Error) -> StatusCode {
     }
 }
 
-/// A generation in canonical decimal form: no sign, no leading zero, within `u64`.
-fn canonical_generation(value: &HeaderValue) -> Option<u64> {
+/// A decimal `u64` without a sign or leading zeros.
+fn canonical_decimal(value: &HeaderValue) -> Option<u64> {
     let text = value.to_str().ok()?;
     let canonical = text == "0"
         || (!text.is_empty()

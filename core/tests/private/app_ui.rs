@@ -92,10 +92,14 @@ async fn generation_replacement_and_drain_revoke_open_entries() {
     let first = publish(1);
     let open = registry.entry("demo", 1).unwrap();
     assert_eq!(open.package.asset("index.html").unwrap(), b"hello");
+    *open.lease_cache.lock().unwrap() = Some(CachedLease::Confirmed(
+        Instant::now() + Duration::from_secs(1),
+    ));
     let (selected, resource, value) = selection(&registry, "/v1/apps/demo/1/metadata").unwrap();
     assert!(Arc::ptr_eq(&open, &selected));
     assert_eq!((resource, value), ("metadata", None));
     let second = publish(2);
+    assert!(open.lease_cache.lock().unwrap().is_none());
     assert_eq!(
         registry.entry("demo", 1).err(),
         Some(StatusCode::PRECONDITION_FAILED)
@@ -395,6 +399,11 @@ impl BrokerReply {
 
 struct Broker {
     lease: Mutex<StatusCode>,
+    lease_ms: AtomicUsize,
+    lease_calls: AtomicUsize,
+    hold_lease: AtomicBool,
+    lease_entered: Notify,
+    lease_release: Notify,
     reply: Mutex<BrokerReply>,
     hold_calls: AtomicBool,
     entered: Notify,
@@ -418,6 +427,11 @@ impl Broker {
         let generation = publication.entry.package.metadata.generation.to_string();
         let broker = Arc::new(Self {
             lease: Mutex::new(StatusCode::NO_CONTENT),
+            lease_ms: AtomicUsize::new(1_000),
+            lease_calls: AtomicUsize::new(0),
+            hold_lease: AtomicBool::new(false),
+            lease_entered: Notify::new(),
+            lease_release: Notify::new(),
             reply: Mutex::new(BrokerReply::success()),
             hold_calls: AtomicBool::new(false),
             entered: Notify::new(),
@@ -459,8 +473,17 @@ impl Broker {
     async fn respond(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
         if request.uri().path() == UI_LEASE {
             assert_eq!(request.method(), Method::GET);
+            self.lease_calls.fetch_add(1, Ordering::AcqRel);
+            if self.hold_lease.load(Ordering::Acquire) {
+                self.lease_entered.notify_one();
+                self.lease_release.notified().await;
+            }
             return Response::builder()
                 .status(*self.lease.lock().unwrap())
+                .header(
+                    UI_LEASE_REMAINING_MS,
+                    self.lease_ms.load(Ordering::Acquire) as u64,
+                )
                 .body(Full::new(Bytes::new()))
                 .unwrap();
         }
@@ -558,6 +581,13 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     let (_second_broker, _second_backend) = Broker::bind(&another);
     let offline = publish("offline", 1, 20_003);
 
+    let asset = format!("{INSTALLATION}/assets/index.html");
+    broker.lease_ms.store(2_000, Ordering::Release);
+    for _ in 0..3 {
+        client.get(&asset).await.assert(200);
+    }
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 1);
+    assert_confirmed_lease(&client, &demo, &broker).await;
     assert_metadata_and_assets(&client).await;
     assert_invalid_requests(&client).await;
     assert_invocation(&client, &demo, &broker).await;
@@ -568,11 +598,15 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     fs::write(broker_path, "not a broker").unwrap();
     client.get("/v1/apps/offline/1/metadata").await.assert(503);
     *broker.lease.lock().unwrap() = StatusCode::INTERNAL_SERVER_ERROR;
+    if let Some(deadline) = demo.entry.cached_lease().unwrap() {
+        tokio::time::sleep_until(deadline).await;
+    }
     client
         .get(&format!("{INSTALLATION}/metadata"))
         .await
         .assert(503);
     *broker.lease.lock().unwrap() = StatusCode::FORBIDDEN;
+    tokio::time::sleep(LEASE_RETRY_DELAY).await;
     client
         .get(&format!("{INSTALLATION}/metadata"))
         .await
@@ -582,6 +616,8 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     assert_eq!(listing.json().as_array().unwrap().len(), 1);
     assert_eq!(listing.json()[0]["installationId"], "another");
     *broker.lease.lock().unwrap() = StatusCode::NO_CONTENT;
+
+    assert_stalled_lease_is_bounded(&client, &registry, publish("stalled", 1, 20_005)).await;
 
     broker.hold_calls.store(true, Ordering::Release);
     let inflight = tokio::spawn({
@@ -598,6 +634,153 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
         .get(&format!("{INSTALLATION}/metadata"))
         .await
         .assert(404);
+}
+
+async fn assert_list_entry_when_busy(
+    client: &Client,
+    publication: &Publication,
+    broker: &Broker,
+    expected: bool,
+) {
+    let held = publication
+        .entry
+        .operations
+        .try_acquire_many(MAX_OPERATIONS_PER_INSTALLATION as u32)
+        .unwrap();
+    let listing = client.get("/v1/apps").await;
+    listing.assert(200);
+    assert_eq!(
+        listing
+            .json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|metadata| metadata["installationId"] == "demo"),
+        expected
+    );
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 1);
+    drop(held);
+}
+
+async fn assert_confirmed_lease(client: &Client, publication: &Publication, broker: &Broker) {
+    let entry = &publication.entry;
+    let deadline = entry.check_live().await.unwrap();
+    assert_eq!(entry.check_live().await.unwrap(), deadline);
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 1);
+    assert_list_entry_when_busy(client, publication, broker, true).await;
+
+    tokio::time::sleep_until(deadline).await;
+    assert_list_entry_when_busy(client, publication, broker, false).await;
+    broker
+        .lease_ms
+        .store(MAX_UI_LEASE_MS as usize + 1, Ordering::Release);
+    assert_eq!(
+        entry.check_live().await,
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+    assert_eq!(entry.cached_lease(), Err(StatusCode::SERVICE_UNAVAILABLE));
+
+    broker.lease_ms.store(1_000, Ordering::Release);
+    tokio::time::sleep(LEASE_RETRY_DELAY).await;
+    let (first, second) = tokio::join!(entry.check_live(), entry.check_live());
+    assert_eq!(first, second);
+    let renewed = first.unwrap();
+    assert!(renewed > deadline);
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 3);
+
+    tokio::time::sleep_until(renewed).await;
+    *broker.lease.lock().unwrap() = StatusCode::INTERNAL_SERVER_ERROR;
+    broker.hold_lease.store(true, Ordering::Release);
+    let release = async {
+        timeout(Duration::from_secs(2), broker.lease_entered.notified())
+            .await
+            .unwrap();
+        broker.hold_lease.store(false, Ordering::Release);
+        broker.lease_release.notify_one();
+    };
+    let (first, second, ()) = tokio::join!(entry.check_live(), entry.check_live(), release);
+    assert_eq!(first, Err(StatusCode::SERVICE_UNAVAILABLE));
+    assert_eq!(second, first);
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 4);
+
+    *broker.lease.lock().unwrap() = StatusCode::NO_CONTENT;
+    assert_eq!(
+        entry.check_live().await,
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 4);
+    tokio::time::sleep(LEASE_RETRY_DELAY).await;
+    assert!(entry.check_live().await.unwrap() > renewed);
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 5);
+}
+
+async fn assert_stalled_lease_is_bounded(
+    client: &Client,
+    registry: &Registry,
+    stalled: Publication,
+) {
+    let (broker, _server) = Broker::bind(&stalled);
+    broker.hold_lease.store(true, Ordering::Release);
+    let mut list_calls = JoinSet::new();
+    for _ in 0..MAX_LIST_REQUESTS {
+        let client = client.clone();
+        list_calls.spawn(async move { client.get("/v1/apps").await });
+    }
+    let entry = Arc::clone(&stalled.entry);
+    timeout(Duration::from_secs(2), async {
+        broker.lease_entered.notified().await;
+        while entry.operations.available_permits()
+            != MAX_OPERATIONS_PER_INSTALLATION - MAX_LIST_REQUESTS
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let mut pending = JoinSet::new();
+    for path in [
+        "/v1/apps/stalled/1/assets/index.html",
+        "/v1/apps/stalled/1/metadata",
+    ] {
+        let client = client.clone();
+        pending.spawn(async move { client.get(path).await });
+    }
+    timeout(Duration::from_secs(2), async {
+        while entry.operations.available_permits() != 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        client.get("/v1/apps/stalled/1/metadata").await.assert(429);
+        client.get("/v1/apps").await.assert(429);
+        client
+            .get("/v1/apps/another/2/assets/index.html")
+            .await
+            .assert(200);
+    })
+    .await
+    .unwrap();
+    assert_eq!(broker.lease_calls.load(Ordering::Acquire), 1);
+
+    drop(stalled);
+    assert!(entry.lease_cache.lock().unwrap().is_none());
+    broker.lease_release.notify_one();
+    while let Some(reply) = pending.join_next().await {
+        reply.unwrap().assert(412);
+    }
+    while let Some(reply) = list_calls.join_next().await {
+        let reply = reply.unwrap();
+        reply.assert(200);
+        assert!(
+            reply
+                .json()
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|metadata| metadata["installationId"] != "stalled")
+        );
+    }
+    assert_eq!(entry.cached_lease(), Err(StatusCode::PRECONDITION_FAILED));
+    assert!(entry.lease_cache.lock().unwrap().is_none());
 }
 
 async fn assert_catalog_requests(

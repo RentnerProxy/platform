@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use tokio::{
     net::UnixListener,
     task::{JoinHandle, JoinSet},
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 use super::{
@@ -54,6 +54,8 @@ pub(crate) const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const APP_API_PREFIX: &str = "/app/v1/api/";
 pub(crate) const APP_PROVIDER_PREFIX: &str = "/app/v1/providers/";
 pub(crate) const UI_LEASE: &str = "/internal/v1/app-ui/lease";
+pub(crate) const UI_LEASE_REMAINING_MS: &str = "x-app-lease-remaining-ms";
+pub(crate) const MAX_UI_LEASE_MS: u64 = 5_000;
 const STREAM_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(super) struct Generation {
@@ -277,9 +279,9 @@ pub(super) async fn serve(listener: UnixListener, generation: Arc<Generation>) -
     }
 }
 
-async fn require_lease(generation: &Generation) -> Result<(), Problem> {
+async fn require_lease(generation: &Generation) -> Result<Instant, Problem> {
     match lease::check(generation).await {
-        Ok(Some(_)) => Ok(()),
+        Ok(Some(deadline)) => Ok(deadline),
         Ok(None) => Err(Problem::Identity),
         Err(_) => Err(Problem::Unavailable),
     }
@@ -304,9 +306,17 @@ async fn dispatch_app(
         if !collect(request.into_body()).await?.is_empty() {
             return Err(Problem::Request);
         }
-        require_lease(generation).await?;
+        let deadline = require_lease(generation).await?;
+        let remaining_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(u128::from(MAX_UI_LEASE_MS)) as u64;
+        if remaining_ms == 0 {
+            return Err(Problem::Identity);
+        }
         return Response::builder()
             .status(StatusCode::NO_CONTENT)
+            .header(UI_LEASE_REMAINING_MS, remaining_ms)
             .body(Body::empty())
             .map_err(|_| Problem::Unavailable);
     }

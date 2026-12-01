@@ -180,7 +180,7 @@ fn test_generation(uid: u32, backend: PathBuf, backend_uid: u32) -> Arc<gateway:
 
 #[tokio::test]
 async fn root_ui_dispatch_uses_only_generation_bound_app_credentials() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     if uid() != 0 {
         return;
@@ -190,12 +190,16 @@ async fn root_ui_dispatch_uses_only_generation_bound_app_credentials() {
     let authority = UnixListener::bind(&authority_socket).unwrap();
     let revoked = Arc::new(AtomicBool::new(false));
     let authority_revoked = Arc::clone(&revoked);
+    let remaining_ms = Arc::new(AtomicU64::new(20_000));
+    let authority_remaining_ms = Arc::clone(&remaining_ms);
     let authority_task = tokio::spawn(async move {
         loop {
             let (stream, _) = authority.accept().await.unwrap();
             let revoked = Arc::clone(&authority_revoked);
+            let remaining_ms = Arc::clone(&authority_remaining_ms);
             let service = service_fn(move |request: Request<hyper::body::Incoming>| {
                 let revoked = Arc::clone(&revoked);
+                let remaining_ms = Arc::clone(&remaining_ms);
                 async move {
                     assert_eq!(request.uri(), LEASE);
                     assert_eq!(request.headers()["authorization"], TOKEN);
@@ -210,7 +214,10 @@ async fn root_ui_dispatch_uses_only_generation_bound_app_credentials() {
                             .unwrap()
                     } else {
                         Response::new(Full::new(Bytes::from(
-                            lease_expiry(Duration::from_secs(20)).to_string(),
+                            lease_expiry(Duration::from_millis(
+                                remaining_ms.load(Ordering::Acquire),
+                            ))
+                            .to_string(),
                         )))
                     };
                     Ok::<_, Infallible>(response)
@@ -261,6 +268,15 @@ async fn root_ui_dispatch_uses_only_generation_bound_app_credentials() {
         generation,
     ));
     let mut sender = open(&core).await;
+    let ui_lease = |generation| {
+        request(
+            Method::GET,
+            gateway::UI_LEASE,
+            "Bearer ignored",
+            generation,
+            Bytes::new(),
+        )
+    };
     let call = |generation| {
         request(
             Method::POST,
@@ -277,6 +293,25 @@ async fn root_ui_dispatch_uses_only_generation_bound_app_credentials() {
         "installationContextRejected",
     )
     .await;
+    let response = sender.send_request(ui_lease("9")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        response.headers()[gateway::UI_LEASE_REMAINING_MS]
+            .to_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap(),
+        gateway::MAX_UI_LEASE_MS
+    );
+    remaining_ms.store(2_000, Ordering::Release);
+    let response = sender.send_request(ui_lease("9")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let confirmed = response.headers()[gateway::UI_LEASE_REMAINING_MS]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!((1..=2_000).contains(&confirmed));
     let response = sender.send_request(call("9")).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -285,6 +320,13 @@ async fn root_ui_dispatch_uses_only_generation_bound_app_credentials() {
     );
     app_task.await.unwrap();
     revoked.store(true, Ordering::Release);
+    assert_problem(
+        &mut sender,
+        ui_lease("9"),
+        StatusCode::FORBIDDEN,
+        "installationContextRejected",
+    )
+    .await;
     assert_problem(
         &mut sender,
         call("9"),
