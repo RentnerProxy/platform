@@ -12,6 +12,47 @@ use std::{
 };
 use tokio::{net::UnixListener, time::Instant};
 
+#[tokio::test]
+async fn purge_discards_an_installations_crash_log() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let dir = tempfile::tempdir_in("/root").unwrap();
+    let mut manager = Manager {
+        ui: ui::Registry::default(),
+        listener: None,
+        config: None,
+        journal: Journal::open(&dir.path().join("journal")).unwrap(),
+        gateway: authority(&dir.path().join("web.sock"), |_, _| StatusCode::NO_CONTENT),
+        running: BTreeMap::new(),
+        fence_cursor: String::new(),
+        drains: JoinSet::new(),
+        draining: HashMap::new(),
+    };
+    manager
+        .journal
+        .save(
+            "diagnostics",
+            Slot {
+                app_id: "fixture.diagnostics".into(),
+                uid: 59384,
+                removal: Removal::Removed,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let (capture, output) = manager.ui.crash_logs.capture("diagnostics", 1).unwrap();
+    drop(output);
+    capture.publish().await;
+    assert!(manager.ui.crash_logs.get("diagnostics").is_some());
+    manager.purge("diagnostics").await.unwrap();
+    assert_eq!(
+        manager.journal.slot("diagnostics").unwrap().removal,
+        Removal::Purged
+    );
+    assert!(manager.ui.crash_logs.get("diagnostics").is_none());
+}
+
 #[test]
 fn cutover_keeps_a_readable_prior_release_and_rotates_by_package_identity() {
     let original = Release {
@@ -883,7 +924,7 @@ async fn writer_contention_can_exhaust_the_uid_scan_window() {
     let (_cutoff, deadline) = watch::channel(start + SCAN_BUDGET + Duration::from_secs(1));
     let called = Arc::new(AtomicBool::new(false));
     let checked = Arc::clone(&called);
-    let wait = Manager::wait_writer(path, Some(deadline), move || {
+    let wait = Manager::wait_writer(path, Some(deadline), super::WRITER_BUDGET, move || {
         checked.store(true, Ordering::SeqCst);
         Ok(())
     });
@@ -944,7 +985,7 @@ fn queued_scan_fixture() {
 
         let called = Arc::new(AtomicBool::new(false));
         let checked = Arc::clone(&called);
-        let wait = Manager::wait_writer(path.clone(), None, move || {
+        let wait = Manager::wait_writer(path.clone(), None, super::WRITER_BUDGET, move || {
             checked.store(true, Ordering::SeqCst);
             Ok(())
         });
@@ -1009,7 +1050,7 @@ async fn shutdown_batch_fixture() {
     let second_writer = manager.journal.writer(53361).unwrap();
     let original_cutoff = Instant::now() + Duration::from_secs(5);
     let first = manager
-        .begin_drain("first".into(), original_cutoff)
+        .begin_drain("first".into(), original_cutoff, super::StopMode::Immediate)
         .unwrap();
     let mut first_deadline = manager.draining[&first].cutoff.subscribe();
     timeout(Duration::from_secs(4), async {
@@ -1161,7 +1202,11 @@ async fn revocation_drain_fixture() {
     // The stopping generation still holds its writer, so its drain is in flight.
     let writer = manager.journal.writer(53370).unwrap();
     manager
-        .begin_drain("revoke".into(), Instant::now() + Duration::from_secs(5))
+        .begin_drain(
+            "revoke".into(),
+            Instant::now() + Duration::from_secs(5),
+            super::StopMode::Immediate,
+        )
         .unwrap();
     let journal = directory.join("journal.json");
     let request = revoke("revoke", revoked);
@@ -1204,7 +1249,11 @@ async fn revocation_drain_fixture() {
         manager.journal.save(&id, slot).unwrap();
         held.push((id.clone(), manager.journal.writer(uid).unwrap()));
         manager
-            .begin_drain(id, Instant::now() + Duration::from_secs(5))
+            .begin_drain(
+                id,
+                Instant::now() + Duration::from_secs(5),
+                super::StopMode::Immediate,
+            )
             .unwrap();
     }
     timeout(Duration::from_secs(3), async {

@@ -237,6 +237,14 @@
             "unavailable": "The appliance’s app inventory is unavailable. Refresh to reconnect.",
             "empty": "No apps are installed on this appliance.",
             "version": "Version {{version}}",
+            "crashLog": {
+                "title": "Last crash log",
+                "loading": "Loading crash log…",
+                "empty": "No crash log is available for this installation.",
+                "unavailable": "The crash log could not be loaded.",
+                "generation": "Generation {{generation}} · stderr",
+                "noStderr": "The app recorded no stderr output."
+            },
             "updateTo": "Update to {{version}}",
             "updateRequiresSource": "Version {{version}} is not stored on this appliance. Updating requires its package source.",
             "reinstall": "Reinstall {{version}}",

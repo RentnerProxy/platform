@@ -2,11 +2,26 @@ use std::{
     fs,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::net::UnixListener,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
 
+static TERMINATED: AtomicBool = AtomicBool::new(false);
+const SIGTERM: i32 = 15;
+
+unsafe extern "C" {
+    fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
+}
+
+extern "C" fn terminate(_: i32) {
+    TERMINATED.store(true, Ordering::Relaxed);
+}
+
 fn main() {
+    // The test fixture is single-threaded and the handler only stores a flag.
+    unsafe { signal(SIGTERM, terminate) };
     let mut bootstrap = String::new();
     std::io::stdin().read_to_string(&mut bootstrap).unwrap();
     let (_, suffix) = bootstrap.split_once("\"appSocket\":\"").unwrap();
@@ -22,7 +37,20 @@ fn main() {
     };
     fs::write("app-pid", std::process::id().to_string()).unwrap();
     loop {
+        if TERMINATED.swap(false, Ordering::Relaxed) {
+            if Path::new("fixture-ignore-term").exists() {
+                fs::write("fixture-term-seen", []).unwrap();
+            } else {
+                fs::write("fixture-term-completed", []).unwrap();
+                return;
+            }
+        }
         if fs::remove_file("fixture-exit").is_ok() {
+            let mut stderr = std::io::stderr().lock();
+            writeln!(stderr, "discarded prefix").unwrap();
+            stderr.write_all(&[b'z'; 64 * 1024]).unwrap();
+            println!("discarded stdout");
+            writeln!(stderr, "final stderr").unwrap();
             std::process::exit(1);
         }
         let mut stream = match listener.accept() {

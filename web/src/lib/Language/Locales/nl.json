@@ -218,6 +218,14 @@
             "unavailable": "De lokale applijst is niet beschikbaar. Vernieuw om opnieuw te verbinden.",
             "empty": "Op dit apparaat zijn geen apps geïnstalleerd.",
             "version": "Versie {{version}}",
+            "crashLog": {
+                "title": "Laatste crashlogboek",
+                "loading": "Crashlogboek laden…",
+                "empty": "Er is geen crashlogboek beschikbaar voor deze installatie.",
+                "unavailable": "Het crashlogboek kon niet worden geladen.",
+                "generation": "Generatie {{generation}} · standaardfoutuitvoer",
+                "noStderr": "De app heeft geen standaardfoutuitvoer vastgelegd."
+            },
             "updateTo": "Bijwerken naar {{version}}",
             "updateRequiresSource": "Versie {{version}} is niet op dit apparaat opgeslagen. Voor de update is de pakketbron nodig.",
             "reinstall": "{{version}} opnieuw installeren",

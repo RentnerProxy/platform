@@ -45,7 +45,11 @@ impl Manager {
         if let Some(task) = self.drain_task(id) {
             Ok(task)
         } else {
-            self.begin_drain(id.to_owned(), Instant::now() + DRAIN_IO_BUDGET)
+            self.begin_drain(
+                id.to_owned(),
+                Instant::now() + DRAIN_IO_BUDGET,
+                super::StopMode::Graceful,
+            )
         }
     }
 

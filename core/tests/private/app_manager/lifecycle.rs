@@ -1151,6 +1151,27 @@ async fn check_process_recovery(
     manager: &mut Child,
 ) {
     let data = super::super::storage::directory(UID).join("data");
+    let path = format!("/v1/catalog/crash-log/{ID}");
+    let read_crash = || crate::app_manager::ui::tests::fixture_request("GET", &path, "", b"");
+    assert_eq!(read_crash().await.0, 404);
+    let completed = data.join("fixture-term-completed");
+    let _ = fs::remove_file(&completed);
+    ui_action("deactivate", 202).await;
+    assert!(completed.exists(), "the app handled its graceful stop");
+    ui_action("reactivate", 202).await;
+
+    let ignore = data.join("fixture-ignore-term");
+    fs::write(&ignore, []).unwrap();
+    let started = tokio::time::Instant::now();
+    ui_action("deactivate", 202).await;
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    assert!(data.join("fixture-term-seen").exists());
+    verify_uid_stopped(UID).unwrap();
+    fs::remove_file(ignore).unwrap();
+    assert_eq!(read_crash().await.0, 404);
+    ui_action("reactivate", 202).await;
+
+    let generation = installation(controller).await["generation"].clone();
     fs::write(data.join("fixture-exit"), []).unwrap();
     timeout(Duration::from_secs(8), async {
         loop {
@@ -1165,6 +1186,23 @@ async fn check_process_recovery(
     })
     .await
     .unwrap();
+    let crash = timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, crash) = read_crash().await;
+            if status == 200 {
+                break crash;
+            }
+            assert_eq!(status, 404);
+            sleep(Duration::from_millis(75)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(crash["generation"], generation);
+    let tail = crash["stderr"].as_str().unwrap();
+    assert_eq!(tail.len(), 64 * 1024);
+    assert!(tail.ends_with("final stderr\n"));
+    assert!(!tail.contains("discarded"));
     ui_action("recover", 202).await;
     ui_action("deactivate", 202).await;
     let stopped = invoke(controller, &["status"]).await.unwrap();
@@ -1175,6 +1213,7 @@ async fn check_process_recovery(
     let persisted = invoke(controller, &["status"]).await.unwrap();
     assert_eq!(persisted[ID]["desiredRunning"], false);
     assert_eq!(persisted[ID]["generation"], stopped[ID]["generation"]);
+    assert_eq!(read_crash().await.0, 404, "crash logs live only in memory");
     ui_action("reactivate", 202).await;
     let started = invoke(controller, &["status"]).await.unwrap();
     assert_eq!(

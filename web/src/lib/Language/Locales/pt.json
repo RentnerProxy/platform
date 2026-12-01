@@ -239,6 +239,14 @@
             "unavailable": "A lista local de aplicações está indisponível. Atualize para voltar a ligar.",
             "empty": "Não há aplicações instaladas neste dispositivo.",
             "version": "Versão {{version}}",
+            "crashLog": {
+                "title": "Registo da última falha",
+                "loading": "A carregar o registo da falha…",
+                "empty": "Não existe nenhum registo de falha para esta instalação.",
+                "unavailable": "Não foi possível carregar o registo da falha.",
+                "generation": "Geração {{generation}} · saída de erro padrão",
+                "noStderr": "A aplicação não registou dados na saída de erro padrão."
+            },
             "updateTo": "Atualizar para {{version}}",
             "updateRequiresSource": "A versão {{version}} não está guardada neste dispositivo. A atualização requer a sua fonte de pacotes.",
             "reinstall": "Reinstalar {{version}}",

@@ -1,8 +1,8 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io,
     os::{
-        fd::{AsFd, AsRawFd, RawFd},
+        fd::{AsFd, AsRawFd, FromRawFd, RawFd},
         unix::{
             fs::{FileTypeExt, MetadataExt},
             net::UnixStream as StdUnixStream,
@@ -28,6 +28,34 @@ use super::{
 };
 
 const MAX_WATCHDOG_REQUEST_BYTES: usize = 24_576;
+// Includes reaping the leader and all adopted descendants.
+pub(crate) const DRAIN_CLEANUP_BUDGET: Duration = Duration::from_secs(8);
+const APPLIANCE_APP_DRAIN: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+pub(crate) enum StopMode {
+    Immediate,
+    Graceful,
+    Appliance,
+}
+
+impl StopMode {
+    pub(crate) fn signal(self) -> Option<u8> {
+        match self {
+            Self::Immediate => None,
+            Self::Graceful => Some(b'g'),
+            Self::Appliance => Some(b'a'),
+        }
+    }
+
+    pub(crate) fn drain_time(self, manifest: Duration) -> Duration {
+        match self {
+            Self::Immediate => Duration::ZERO,
+            Self::Graceful => manifest,
+            Self::Appliance => manifest.min(APPLIANCE_APP_DRAIN),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub(super) struct LaunchDeadline(Duration);
@@ -138,9 +166,18 @@ impl ManagerPipe {
         }
     }
 
+    pub(super) async fn stop_request(&self) -> StopMode {
+        // EOF and unknown bytes revoke immediately, including when a supervisor dies.
+        let mut byte = [0];
+        match self.read(&mut byte).await {
+            Ok(1) if byte[0] == b'g' => StopMode::Graceful,
+            Ok(1) if byte[0] == b'a' => StopMode::Appliance,
+            _ => StopMode::Immediate,
+        }
+    }
+
     pub(super) async fn revoked(&self) {
-        // A supervisor may revoke with one byte, by closing the pipe, or by exiting.
-        let _ = self.read(&mut [0]).await;
+        while !matches!(self.stop_request().await, StopMode::Immediate) {}
     }
 
     pub(super) fn revocation_pending(&self) -> io::Result<bool> {
@@ -184,9 +221,11 @@ impl Watchdog {
         config: &LaunchConfig,
         bootstrap: &str,
         lock: &File,
+        stderr: Option<&File>,
         deadline: LaunchDeadline,
     ) -> io::Result<Self> {
         let lock_fd = lock.as_raw_fd();
+        let stderr_fd = stderr.map(AsRawFd::as_raw_fd);
         let request = WatchdogRequest {
             config,
             bootstrap,
@@ -207,12 +246,16 @@ impl Watchdog {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);
-        // SAFETY: The broker holds the borrowed file across spawn; only this
+        // SAFETY: The broker holds the borrowed files across spawn; only this
         // forked child's descriptor flags change, using nonallocating syscalls.
         unsafe {
-            command
-                .as_std_mut()
-                .pre_exec(move || set_close_on_exec(lock_fd, false));
+            command.as_std_mut().pre_exec(move || {
+                set_close_on_exec(lock_fd, false)?;
+                if let Some(fd) = stderr_fd {
+                    set_close_on_exec(fd, false)?;
+                }
+                Ok(())
+            });
         }
         deadline.require_live()?;
         let mut child = command.spawn()?;
@@ -228,12 +271,51 @@ impl Watchdog {
         self.child.wait().await
     }
 
-    pub(super) async fn stop(self) -> io::Result<()> {
-        let Self { mut child, pipe } = self;
-        // The independent process must finish its cleanup even if this broker dies.
-        drop(pipe);
-        app_exit(timeout(Duration::from_secs(8), child.wait()).await??)
+    pub(super) async fn stop(
+        self,
+        mode: StopMode,
+        drain: Duration,
+        revoked: impl Future<Output = ()>,
+    ) -> io::Result<()> {
+        let Self {
+            mut child,
+            mut pipe,
+        } = self;
+        let control = async move {
+            if let Some(signal) = mode.signal()
+                && pipe.write_u8(signal).await.is_ok()
+            {
+                revoked.await;
+            }
+            // EOF forces cleanup if the manager dies during a requested grace period.
+            drop(pipe);
+        };
+        let status = timeout(mode.drain_time(drain) + DRAIN_CLEANUP_BUDGET, async {
+            tokio::select! {
+                status = child.wait() => status,
+                _ = control => timeout(DRAIN_CLEANUP_BUDGET, child.wait()).await?,
+            }
+        })
+        .await??;
+        app_exit(status)
     }
+}
+
+pub(super) fn take_stderr(fd: Option<RawFd>) -> io::Result<Option<File>> {
+    let Some(fd) = fd else { return Ok(None) };
+    // SAFETY: The launch pipe and root supervisor own the write end inherited
+    // at this descriptor. F_GETFL checks that it is open before taking it.
+    if fd < 3 || unsafe { libc::fcntl(fd, libc::F_GETFL) } & libc::O_ACCMODE != libc::O_WRONLY {
+        return Err(io::Error::other("Invalid app stderr descriptor"));
+    }
+    set_close_on_exec(fd, true)?;
+    // SAFETY: This process now owns the descriptor inherited from its supervisor.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let metadata = file.metadata()?;
+    if !metadata.file_type().is_fifo() || metadata.uid() != 0 || metadata.mode() & 0o077 != 0 {
+        return Err(io::Error::other("Invalid app stderr pipe"));
+    }
+    Ok(Some(file))
 }
 
 /// Run the isolated process-group owner for one native app generation.
@@ -252,6 +334,7 @@ async fn supervise_app_group() -> io::Result<()> {
         timeout(LAUNCH_TIMEOUT, manager.launch(MAX_WATCHDOG_REQUEST_BYTES)).await??;
     let _lock = retain_inherited_lock(launch.lock_fd)?;
     launch.config.validate()?;
+    let stderr = take_stderr(launch.config.stderr_fd)?;
     // SAFETY: The watchdog owns one app group and adopts its orphaned descendants.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
         return Err(io::Error::last_os_error());
@@ -260,7 +343,7 @@ async fn supervise_app_group() -> io::Result<()> {
         return Ok(());
     }
     launch.deadline.require_live()?;
-    let mut child = start_child(&launch.config, launch.deadline)?;
+    let mut child = start_child(&launch.config, launch.deadline, stderr)?;
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("App child has no process ID"))?;
@@ -273,11 +356,19 @@ async fn supervise_app_group() -> io::Result<()> {
         .await??;
         observe_exit(pid).await
     };
-    let child_exited = tokio::select! {
+    let (mode, child_exited) = tokio::select! {
         biased;
-        _ = manager.revoked() => Ok(false),
-        result = bootstrap => result.map(|()| true),
+        mode = manager.stop_request() => (mode, Ok(false)),
+        result = bootstrap => (StopMode::Immediate, result.map(|()| true)),
     };
+    let grace = mode.drain_time(launch.config.drain_timeout());
+    if !grace.is_zero() {
+        signal_group(pid, libc::SIGTERM)?;
+        tokio::select! {
+            _ = manager.stop_request() => {},
+            _ = timeout(grace, observe_group_exit(pid)) => {},
+        }
+    }
     let status = stop_child(pid, &mut child).await?;
     timeout(Duration::from_secs(3), reap_descendants()).await??;
     if child_exited? {
@@ -307,7 +398,11 @@ async fn reap_descendants() -> io::Result<()> {
     }
 }
 
-fn start_child(config: &LaunchConfig, deadline: LaunchDeadline) -> io::Result<Child> {
+fn start_child(
+    config: &LaunchConfig,
+    deadline: LaunchDeadline,
+    stderr: Option<File>,
+) -> io::Result<Child> {
     let mut command = Command::new(&config.executable);
     command
         .current_dir(&config.data_directory)
@@ -315,7 +410,7 @@ fn start_child(config: &LaunchConfig, deadline: LaunchDeadline) -> io::Result<Ch
         .env("RENTNERPROXY_APP_BOOTSTRAP_FD", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(stderr.map_or_else(Stdio::null, Stdio::from))
         .kill_on_drop(true)
         .process_group(0);
     if let Some(path) = &config.database_url_file {
@@ -350,6 +445,34 @@ async fn observe_exit(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
+async fn observe_group_exit(leader: u32) {
+    while !has_exited(leader).is_ok_and(|exited| exited) || !descendants_retired(leader) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn descendants_retired(leader: u32) -> bool {
+    // This current-thread subreaper adopts the remaining process trees once the
+    // leader exits. No other thread reaps them. Keep the leader unreaped to
+    // reserve the process-group ID for the final signal.
+    let Ok(children) = fs::read_to_string("/proc/thread-self/children") else {
+        return false;
+    };
+    let mut empty = true;
+    for pid in children.split_ascii_whitespace() {
+        let Ok(pid) = pid.parse::<i32>() else {
+            return false;
+        };
+        if pid > 0 && pid as u32 != leader {
+            empty = false;
+            // SAFETY: Reap only an exited child of this thread. A live child
+            // keeps its chance to finish until the grace deadline.
+            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        }
+    }
+    empty
+}
+
 pub(crate) fn has_exited(pid: u32) -> io::Result<bool> {
     let mut information = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
     // SAFETY: waitid writes a siginfo_t. WNOWAIT retains the child PID until
@@ -370,16 +493,21 @@ pub(crate) fn has_exited(pid: u32) -> io::Result<bool> {
     Ok(unsafe { information.assume_init().si_pid() } != 0)
 }
 
-async fn stop_child(pid: u32, child: &mut Child) -> io::Result<ExitStatus> {
+fn signal_group(pid: u32, signal: libc::c_int) -> io::Result<()> {
     let group = i32::try_from(pid).map_err(io::Error::other)?;
     // SAFETY: The original PID is still reserved since the child was not reaped.
     // process_group(0) assigned its PID as the group and the filter bars escape.
-    if unsafe { libc::kill(-group, libc::SIGKILL) } != 0 {
+    if unsafe { libc::kill(-group, signal) } != 0 {
         let error = io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
             return Err(error);
         }
     }
+    Ok(())
+}
+
+async fn stop_child(pid: u32, child: &mut Child) -> io::Result<ExitStatus> {
+    signal_group(pid, libc::SIGKILL)?;
     timeout(Duration::from_secs(3), child.wait()).await?
 }
 

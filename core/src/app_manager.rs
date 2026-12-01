@@ -1,5 +1,6 @@
 mod catalog;
 mod control;
+mod crash_log;
 mod gateway;
 mod journal;
 mod lifecycle;
@@ -18,6 +19,7 @@ use crate::app_install::{
     Installer, StagedPackage,
     grants::{self, ApprovedGrant, Decision},
 };
+use crate::app_ipc::StopMode;
 use crate::appliance_process::{SCAN_BUDGET, uid_in_use, verify_uid_stopped};
 use control::Command;
 pub use control::run_app_control;
@@ -48,6 +50,7 @@ const MAX_GENERATION: u64 = 9_007_199_254_740_991;
 const DRAIN_IO_BUDGET: Duration = Duration::from_millis(17_250);
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(17_750);
 const SCAN_ADMISSION_MARGIN: Duration = Duration::from_millis(50);
+const WRITER_BUDGET: Duration = Duration::from_secs(11);
 
 /// Whether an activation may run the declared data migrations of its release. Restarts,
 /// rollbacks and recovery only open data that the release can already read and write.
@@ -243,9 +246,12 @@ impl Manager {
     }
 
     async fn writer(&self, uid: u32) -> io::Result<File> {
-        Self::wait_writer(self.journal.writer_path(uid), None, move || {
-            verify_uid_stopped(uid)
-        })
+        Self::wait_writer(
+            self.journal.writer_path(uid),
+            None,
+            WRITER_BUDGET,
+            move || verify_uid_stopped(uid),
+        )
         .await
     }
 
@@ -266,9 +272,10 @@ impl Manager {
     async fn wait_writer(
         path: PathBuf,
         deadline: Option<watch::Receiver<Instant>>,
+        budget: Duration,
         verify: impl Fn() -> io::Result<()> + Clone + Send + 'static,
     ) -> io::Result<File> {
-        timeout(Duration::from_secs(11), async {
+        timeout(budget, async {
             loop {
                 match journal::lock(&path) {
                     Ok(mut file) => {
@@ -307,10 +314,14 @@ impl Manager {
     }
 
     async fn fence(&mut self, id: &str) -> io::Result<File> {
+        self.fence_with(id, StopMode::Graceful).await
+    }
+
+    async fn fence_with(&mut self, id: &str, mode: StopMode) -> io::Result<File> {
         let mut slot = self.journal.slot(id)?.clone();
         if let Some(mut live) = self.running.remove(id) {
-            live.close();
-            live.stop().await?;
+            live.exited()?;
+            live.stop(mode, None).await?;
         }
         let writer = self.writer(slot.uid).await?;
         if slot.pending_fence {
@@ -536,13 +547,15 @@ impl Manager {
         }
         slot.written = data;
         self.journal.save(id, slot.clone())?;
+        let crash_logs = self.ui.crash_logs.clone();
         let mut live = self
             .during(
                 Operation::Launch(id),
-                Running::launch(id, &slot, &package, &writer, renewal),
+                Running::launch(id, &slot, &package, &writer, renewal, crash_logs),
             )
             .await?;
         if live.exited()? {
+            let _ = live.stop(StopMode::Immediate, None).await;
             return Err(bad("App or lease expired before activation"));
         }
         if grants.is_some() {
@@ -550,10 +563,12 @@ impl Manager {
             slot.grants_uncertain = Some(true);
             self.journal.save(id, slot.clone())?;
         }
-        live.activate(&self.gateway, &who).await?;
+        let activated = live.activate(&self.gateway, &who).await;
         if live.exited()? {
+            let _ = live.stop(StopMode::Immediate, None).await;
             return Err(bad("App exited during activation"));
         }
+        activated?;
         // Root's replacement and a pending decision of the Owner take effect with the commit.
         if let Approved::Replacement(grants) = approved {
             slot.approve(&release, grants.to_vec());
@@ -961,7 +976,7 @@ impl Manager {
         }
         let cutoff = Instant::now() + DRAIN_IO_BUDGET;
         for id in dead {
-            self.begin_drain(id, cutoff)?;
+            self.begin_drain(id, cutoff, StopMode::Immediate)?;
         }
         Ok(())
     }
@@ -1029,7 +1044,7 @@ impl Manager {
             .map(|(id, _)| id.clone())
             .collect();
         for id in pending {
-            self.begin_drain(id, cutoff)?;
+            self.begin_drain(id, cutoff, StopMode::Appliance)?;
         }
         let mut failures = Vec::new();
         let mut acknowledgments = BTreeSet::new();
@@ -1057,7 +1072,7 @@ impl Manager {
                                 .slot(id)
                                 .is_ok_and(|slot| drain.matches_pending(slot)) =>
                     {
-                        self.begin_drain(drain.installation_id, cutoff)?;
+                        self.begin_drain(drain.installation_id, cutoff, StopMode::Appliance)?;
                     }
                     Err(error) => failures.push(format!("{id} fence: {error}")),
                 }
@@ -1112,7 +1127,7 @@ impl Manager {
             .find_map(|(task, drain)| (drain.installation_id == id).then_some(*task))
     }
 
-    fn begin_drain(&mut self, id: String, cutoff: Instant) -> io::Result<Id> {
+    fn begin_drain(&mut self, id: String, cutoff: Instant, mode: StopMode) -> io::Result<Id> {
         let slot = self.journal.slot(&id)?;
         let uid = slot.uid;
         let path = self.journal.writer_path(uid);
@@ -1121,11 +1136,18 @@ impl Manager {
         let authority_request = fencing_authority.then(|| json!({"identity":identity(&id,slot)}));
         let gateway = self.gateway.clone();
         let mut live = self.running.remove(&id);
+        let mut grace = Duration::ZERO;
         if let Some(live) = &mut live {
+            live.exited()?;
             live.close();
+            if matches!(mode, StopMode::Graceful) {
+                grace = live.drain_time(mode);
+            }
         }
-        let (cutoff, deadline) = watch::channel(cutoff);
+        let controller_cutoff = cutoff + grace;
+        let (cutoff, deadline) = watch::channel(controller_cutoff);
         let writer_deadline = deadline.clone();
+        let broker_deadline = deadline.clone();
         let drain = Drain {
             installation_id: id,
             uid,
@@ -1140,14 +1162,18 @@ impl Manager {
             let (broker, database, authority) = tokio::join!(
                 async {
                     if let Some(live) = live {
-                        live.stop().await?;
+                        live.stop(mode, Some((broker_deadline, controller_cutoff)))
+                            .await?;
                     }
                     Ok::<_, io::Error>(())
                 },
                 async {
-                    let _guard = Self::wait_writer(path, Some(writer_deadline), move || {
-                        verify_uid_stopped(uid)
-                    })
+                    let _guard = Self::wait_writer(
+                        path,
+                        Some(writer_deadline),
+                        WRITER_BUDGET + grace,
+                        move || verify_uid_stopped(uid),
+                    )
                     .await?;
                     // PostgreSQL uses the time remaining before the shared cutoff.
                     Self::retire_database(uid, fence_database).await

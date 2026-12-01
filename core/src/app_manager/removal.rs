@@ -151,6 +151,7 @@ impl Manager {
         slot = self.journal.slot(id)?.clone();
         slot.removal = Removal::Purging;
         self.journal.save(id, slot.clone())?;
+        self.ui.crash_logs.purge(id);
         if slot.generation > 0 {
             self.gateway
                 .post("purge-data", json!({"identity":identity(id,&slot)}))

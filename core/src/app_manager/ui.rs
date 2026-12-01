@@ -27,7 +27,7 @@ use serde_json::Value;
 use tokio::{net::UnixListener, sync::Semaphore, task::JoinSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use super::{catalog, lifecycle};
+use super::{catalog, crash_log, lifecycle};
 use crate::app_install::TargetEnvironment;
 use crate::app_ipc::{
     APP_ROOT, WEB_UID,
@@ -65,6 +65,7 @@ pub(super) mod tests;
 pub(super) struct Registry {
     entries: Arc<Mutex<BTreeMap<String, Arc<Entry>>>>,
     providers: providers::Registry,
+    pub(super) crash_logs: crash_log::CrashLogs,
 }
 
 struct Entry {
@@ -264,6 +265,13 @@ async fn handle(
                 return Err(StatusCode::PAYLOAD_TOO_LARGE);
             }
             return response("application/json", Bytes::from(view));
+        }
+        if let Some(id) = path
+            .strip_prefix("/v1/catalog/crash-log/")
+            .filter(|id| valid_id(id))
+        {
+            let log = registry.crash_logs.get(id).ok_or(StatusCode::NOT_FOUND)?;
+            return json(&log, crash_log::RESPONSE_BYTES);
         }
         let (entry, resource, value) = selection(&registry, path)?;
         return protected(&entry, async {

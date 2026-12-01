@@ -79,6 +79,8 @@ fn launch(uid: u32, executable: PathBuf, data_directory: PathBuf) -> LaunchConfi
             ui_bridge: None,
         },
         startup_timeout_ms: None,
+        drain_timeout_ms: None,
+        stderr_fd: None,
         process_limit: None,
         providers: Vec::new(),
     }
@@ -1753,7 +1755,9 @@ async fn privileged_generation_launches_restricted_child_and_revokes_listener() 
             HeaderValue::from_static(TOKEN),
             async {
                 let _ = stopped.await;
+                StopMode::Graceful
             },
+            std::future::pending(),
         )
         .await
     });
@@ -1980,6 +1984,48 @@ async fn privileged_controller_validates_launch_pipe_and_bootstrap_paths() {
         .join("10/core.sock");
     assert_eq!(descriptor["coreSocket"].as_str(), expected_socket.to_str());
     assert!(!expected_socket.exists());
+
+    fs::write(
+        &executable,
+        "#!/bin/sh\ncat >/dev/null\ntrap 'exit 0' TERM\n(\n  trap 'sleep 0.5; : > helper-finished; exit 0' TERM\n  : > helper-ready\n  while :; do sleep 0.05; done\n) &\nwait\n",
+    )
+    .unwrap();
+    let mut drain_launch = launch.clone();
+    drain_launch["drainTimeoutMs"] = json!(2_000);
+    let (mut broker, mut writer) = start(format!("{drain_launch}\n")).await;
+    wait_for_fixture_path(&data.join("helper-ready")).await;
+    writer.write_u8(b'g').await.unwrap();
+    assert!(
+        timeout(Duration::from_secs(5), broker.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        data.join("helper-finished").exists(),
+        "helper completed its drain after the leader"
+    );
+
+    fs::write(
+        &executable,
+        "#!/bin/sh\ncat >/dev/null\ntrap ': > graceful-signal' TERM\n: > graceful-ready\nwhile :; do sleep 0.05; done\n",
+    )
+    .unwrap();
+    drain_launch["drainTimeoutMs"] = json!(120_000);
+    let (mut broker, mut writer) = start(format!("{drain_launch}\n")).await;
+    wait_for_fixture_path(&data.join("graceful-ready")).await;
+    writer.write_u8(b'g').await.unwrap();
+    wait_for_fixture_path(&data.join("graceful-signal")).await;
+    drop(writer);
+    assert!(
+        timeout(Duration::from_secs(5), broker.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    crate::appliance_process::verify_uid_stopped(TEST_UID).unwrap();
 
     fs::write(&executable, "#!/bin/sh\ncat >/dev/null\nsleep 20 &\nprintf '%s\\n' \"$!\" > descendant.tmp\nmv descendant.tmp descendant.pid\nwait\n").unwrap();
     let (mut broker, _writer) = start(format!("{launch}\n")).await;
