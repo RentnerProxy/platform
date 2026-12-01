@@ -617,7 +617,7 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     assert_eq!(listing.json()[0]["installationId"], "another");
     *broker.lease.lock().unwrap() = StatusCode::NO_CONTENT;
 
-    assert_stalled_lease_is_bounded(&client, &registry, publish("stalled", 1, 20_005)).await;
+    assert_stalled_lease_is_bounded(&client, publish("stalled", 1, 20_005)).await;
 
     broker.hold_calls.store(true, Ordering::Release);
     let inflight = tokio::spawn({
@@ -714,11 +714,7 @@ async fn assert_confirmed_lease(client: &Client, publication: &Publication, brok
     assert_eq!(broker.lease_calls.load(Ordering::Acquire), 5);
 }
 
-async fn assert_stalled_lease_is_bounded(
-    client: &Client,
-    registry: &Registry,
-    stalled: Publication,
-) {
+async fn assert_stalled_lease_is_bounded(client: &Client, stalled: Publication) {
     let (broker, _server) = Broker::bind(&stalled);
     broker.hold_lease.store(true, Ordering::Release);
     let mut list_calls = JoinSet::new();
