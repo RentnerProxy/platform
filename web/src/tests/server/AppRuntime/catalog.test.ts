@@ -1,4 +1,6 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test'
+import type { SQL } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
 import {
     APP_CATALOG_INSTALL_RATE_LIMIT,
     APP_CATALOG_REVOKE_RATE_LIMIT,
@@ -16,6 +18,7 @@ import {
     type CatalogSelector,
     type CatalogSnapshot,
 } from '@/lib/AppCatalog/contract.ts'
+import { withCatalogHandoffState } from '@/server/AppRuntime/catalog/handoffs.server.ts'
 import {
     createCatalogInstallHandler,
     createCatalogLifecycleHandler,
@@ -27,6 +30,8 @@ import {
     nativeCatalogTargetCheck,
 } from '@/server/AppRuntime/catalog/transport.server.ts'
 import { uiProblems } from '@/server/AppRuntime/ui/transport.server.ts'
+import * as authDatabase from '@/server/Auth/Core/database.server.ts'
+import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import { AuthDomainError } from '@/server/Auth/Core/errors.server.ts'
 import { RateLimitError } from '@/server/Valkey/rate-limiter.service.ts'
 
@@ -91,6 +96,114 @@ const operation = {
     target: { version: '2.0.0', archiveSha256: 'a'.repeat(64) },
 } satisfies CatalogLifecycleInput
 const pendingOperation = { ...operation, status: 'pending' } satisfies CatalogLifecycle
+
+test('enriches Owner rows in one read and hides interrupted installs without open handoffs', async () => {
+    const retained = { ...installation, state: 'removed' } as const
+    const interrupted = {
+        ...installation,
+        state: 'interrupted',
+        installationId: 'first-attempt',
+    } as const
+    const snapshot: CatalogSnapshot = {
+        state: 'ready',
+        entries: [],
+        install: null,
+        installations: [retained, interrupted, { ...interrupted, installationId: 'clean-attempt' }],
+        lifecycle: null,
+    }
+    const where = mock(async (condition: SQL) => {
+        expect(new PgDialect().sqlToQuery(condition).params).toEqual([
+            'greeting-test',
+            'first-attempt',
+            'clean-attempt',
+        ])
+        return [
+            { domain: 'dns', state: 'exported', installationId: 'first-attempt' },
+            { domain: 'monitoring', state: 'committed', installationId: 'greeting-test' },
+        ]
+    })
+    const transaction = {
+        execute: mock(async (statement: SQL) => {
+            const { sql, params } = new PgDialect().sqlToQuery(statement)
+            expect(sql).toContain("'statement_timeout'")
+            expect(sql).toContain("'transaction_timeout'")
+            expect(params).toEqual([expect.stringMatching(/^\d+ms$/u), params[0]])
+            expect(Number.parseInt(String(params[0]), 10)).toBeLessThanOrEqual(1_000)
+        }),
+        select: () => ({ from: () => ({ where }) }),
+    }
+    const database = {
+        transaction: (run: (current: AuthTransaction) => Promise<unknown>) =>
+            run(transaction as unknown as AuthTransaction),
+    }
+    const getDatabase = spyOn(authDatabase, 'getAuthDatabase').mockReturnValue(
+        database as unknown as ReturnType<typeof authDatabase.getAuthDatabase>,
+    )
+    try {
+        await expect(
+            withCatalogHandoffState(
+                snapshot,
+                new AbortController().signal,
+                performance.now() + 1_000,
+            ),
+        ).resolves.toEqual({
+            ...snapshot,
+            installations: [
+                { ...retained, providerDependencies: ['monitoring'], openHandoffs: [] },
+                { ...interrupted, providerDependencies: [], openHandoffs: ['dns'] },
+            ],
+        })
+        expect(where).toHaveBeenCalledTimes(1)
+        expect(transaction.execute).toHaveBeenCalledTimes(1)
+    } finally {
+        getDatabase.mockRestore()
+    }
+})
+
+test('aborts the Owner catalog enrichment while its database query is still stalled', async () => {
+    const querying = Promise.withResolvers<void>()
+    const query = Promise.withResolvers<never[]>()
+    const transaction = {
+        execute: async () => {},
+        select: () => ({
+            from: () => ({
+                where: () => {
+                    querying.resolve()
+                    return query.promise
+                },
+            }),
+        }),
+    }
+    const database = {
+        transaction: (run: (current: AuthTransaction) => Promise<unknown>) =>
+            run(transaction as unknown as AuthTransaction),
+    }
+    const getDatabase = spyOn(authDatabase, 'getAuthDatabase').mockReturnValue(
+        database as unknown as ReturnType<typeof authDatabase.getAuthDatabase>,
+    )
+    try {
+        const snapshot: CatalogSnapshot = {
+            state: 'ready',
+            entries: [],
+            install: null,
+            installations: [installation],
+            lifecycle: null,
+        }
+        const controller = new AbortController()
+        const enrichment = withCatalogHandoffState(
+            snapshot,
+            controller.signal,
+            performance.now() + 1_000,
+        )
+        await querying.promise
+        const deadline = new DOMException('Deadline elapsed', 'TimeoutError')
+        controller.abort(deadline)
+        await expect(enrichment).rejects.toBe(deadline)
+    } finally {
+        query.resolve([])
+        getDatabase.mockRestore()
+    }
+})
 
 function request(input: unknown, requestedOrigin = origin) {
     return new Request(origin + APP_CATALOG_INSTALL_PATH, {
@@ -451,6 +564,46 @@ describe('native signed catalog wire contract', () => {
         ]) {
             expect(catalogLifecycleInputSchema.safeParse(invalid).success).toBe(false)
         }
+    })
+
+    test('accepts an exact list of unique legacy domains only on uninstall requests', () => {
+        const { target: _, ...base } = operation
+        const uninstall = { ...base, action: 'uninstall' } satisfies CatalogLifecycleInput
+        const abortHandoffs = { ...base, action: 'abortHandoffs' } satisfies CatalogLifecycleInput
+        const confirmed = {
+            ...uninstall,
+            confirmedProviderDependencies: ['monitoring', 'dns'],
+        } satisfies CatalogLifecycleInput
+        expect(catalogLifecycleInputSchema.parse(confirmed)).toEqual(confirmed)
+        expect(catalogLifecycleInputSchema.parse(abortHandoffs)).toEqual(abortHandoffs)
+        for (const invalid of [
+            {
+                ...abortHandoffs,
+                confirmedProviderDependencies: confirmed.confirmedProviderDependencies,
+            },
+            { ...uninstall, confirmedProviderDependencies: [] },
+            { ...uninstall, confirmedProviderDependencies: ['monitoring', 'monitoring'] },
+            { ...uninstall, confirmedProviderDependencies: ['unknown'] },
+            { ...uninstall, confirmedProviderDependencies: null },
+        ]) {
+            expect(catalogLifecycleInputSchema.safeParse(invalid).success).toBe(false)
+        }
+        expect(
+            catalogSnapshotSchema.safeParse({
+                state: 'ready',
+                entries: [entry],
+                install: null,
+                installations: [
+                    {
+                        ...installation,
+                        state: 'interrupted',
+                        providerDependencies: ['monitoring'],
+                        openHandoffs: ['dns'],
+                    },
+                ],
+                lifecycle: { ...uninstall, status: 'failed', error: 'confirmationRequired' },
+            }).success,
+        ).toBe(true)
     })
 
     test('carries signed provider profiles for listed releases and installations', () => {

@@ -24,6 +24,7 @@ export type CatalogInstallationView = {
 export type CatalogConfirmation = {
     name: string
     request: CatalogLifecycleInput
+    domains?: CatalogInstallation['openHandoffs']
     /** The access a revocation withdraws, as shown to the Owner. */
     grant?: string
 }

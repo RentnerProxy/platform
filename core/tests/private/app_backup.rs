@@ -111,9 +111,9 @@ fn same_release_accepts_a_local_stop_but_requires_the_same_identity_and_storage(
         "removal":"installed", "storageClaimed":true,
         "databaseProvisioned":false, "written":null
     }});
-    let matches = |live: &Value| {
+    let matches = |live: &Value, recorded: &Value| {
         let mut snapshot: Snapshot = serde_json::from_value(json!({
-            "formatVersion":1, "installations":installations, "data":{"25001":[]}
+            "formatVersion":1, "installations":recorded, "data":{"25001":[]}
         }))
         .unwrap();
         validate_snapshot(&snapshot).unwrap();
@@ -122,8 +122,11 @@ fn same_release_accepts_a_local_stop_but_requires_the_same_identity_and_storage(
     let mut stopped = installations.clone();
     stopped["kiri"]["generation"] = 8.into();
     stopped["kiri"]["desiredRunning"] = false.into();
-    assert!(matches(&stopped));
+    assert!(matches(&stopped, &installations));
     assert_eq!(stopped["kiri"]["desiredRunning"], false);
+    let mut legacy = installations.clone();
+    legacy["kiri"]["providerDependenciesUnknown"] = true.into();
+    assert!(matches(&stopped, &legacy));
 
     let mut other_release = stopped["kiri"]["active"].clone();
     other_release["archiveSha256"] = "c".repeat(64).into();
@@ -136,7 +139,7 @@ fn same_release_accepts_a_local_stop_but_requires_the_same_identity_and_storage(
     ] {
         let mut other = stopped.clone();
         other["kiri"][field] = changed;
-        assert!(!matches(&other), "{field}");
+        assert!(!matches(&other, &legacy), "{field}");
     }
 }
 
@@ -181,6 +184,7 @@ fn inventory_requires_unique_owned_data_and_durable_retirement() {
         ("uid", json!(25181)),
         ("generation", Value::Null),
         ("authorityRecorded", json!("true")),
+        ("providerDependenciesUnknown", json!("true")),
         ("desiredRunning", json!("false")),
         ("storageClaimed", json!("false")),
         ("removal", json!("removing")),

@@ -457,8 +457,27 @@ async function runRequest(
     }
 }
 
+export async function readInstallationLegacyHandoffsInTransaction(
+    transaction: AuthTransaction,
+    installationId: string,
+) {
+    const rows = await transaction
+        .select({ domain: legacyFeatureHandoffs.domain, state: legacyFeatureHandoffs.state })
+        .from(legacyFeatureHandoffs)
+        .where(eq(legacyFeatureHandoffs.installationId, installationId))
+    const stateByDomain = new Map(rows.map(({ domain, state }) => [domain, state]))
+    return {
+        openHandoffs: appProviderProfiles.filter(
+            (domain) => stateByDomain.get(domain) === 'exported',
+        ),
+        providerDependencies: appProviderProfiles.filter(
+            (domain) => stateByDomain.get(domain) === 'committed',
+        ),
+    }
+}
+
 /**
- * Return every uncommitted domain of a departing installation to platform. Its untouched state lets
+ * Return every uncommitted domain of a stopped installation to platform. Its untouched state lets
  * platform workers resume, while committed ownership stays recorded with the installation.
  */
 export async function abortInstallationLegacyHandoffsInTransaction(
@@ -466,20 +485,12 @@ export async function abortInstallationLegacyHandoffsInTransaction(
     installationId: string,
     sources: LegacyFeatureHandoffSources = legacyFeatureHandoffSources,
 ): Promise<void> {
-    const rows = await transaction
-        .select({ domain: legacyFeatureHandoffs.domain })
-        .from(legacyFeatureHandoffs)
-        .where(
-            and(
-                eq(legacyFeatureHandoffs.installationId, installationId),
-                eq(legacyFeatureHandoffs.state, 'exported'),
-            ),
-        )
-    // Take the domain locks in profile order, the order every multi-domain reader uses.
-    const domains = appProviderProfiles.filter((domain) =>
-        rows.some((row) => row.domain === domain),
+    const { openHandoffs } = await readInstallationLegacyHandoffsInTransaction(
+        transaction,
+        installationId,
     )
-    for (const domain of domains) {
+    // Take the domain locks in profile order, the order every multi-domain reader uses.
+    for (const domain of openHandoffs) {
         // oxlint-disable-next-line no-await-in-loop -- Domain locks are taken one at a time in order.
         await journal(() =>
             abortLegacyFeatureHandoffInTransaction(

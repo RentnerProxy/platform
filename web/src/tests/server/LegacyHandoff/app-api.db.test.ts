@@ -189,12 +189,12 @@ async function createHarness(domains: readonly LegacyFeatureDomain[], encryption
     }
 
     const controlGateway = gatewayFor({})
+    const controlReply = (action: string, target: Identity, fields: object = {}) =>
+        send(controlGateway, target, '/internal/v1/app-generations/' + action, {
+            body: { identity: target, ...fields },
+        })
     const control = async (action: string, target: Identity, fields: object = {}) =>
-        (
-            await send(controlGateway, target, '/internal/v1/app-generations/' + action, {
-                body: { identity: target, ...fields },
-            })
-        ).status
+        (await controlReply(action, target, fields)).status
 
     /** Install one app generation with the given manifest profiles and provider grants. */
     const install = async (
@@ -279,7 +279,18 @@ async function createHarness(domains: readonly LegacyFeatureDomain[], encryption
         })
     }
 
-    return { db, handoffApi, listen, control, install, activate, journalRows, partCount, release }
+    return {
+        db,
+        handoffApi,
+        listen,
+        control,
+        controlReply,
+        install,
+        activate,
+        journalRows,
+        partCount,
+        release,
+    }
 }
 
 integrationTest(
@@ -595,12 +606,14 @@ integrationTest(
 )
 
 integrationTest(
-    'app removal returns uncommitted domains to platform and keeps committed ownership',
+    'removal discovery preserves handoffs and stopped abort only returns open domains to platform',
     async () => {
         const harness = await createHarness(['load-balancer', 'oidc'], 83)
-        const { db, install, activate, control, journalRows, partCount } = harness
+        const { db, install, activate, control, controlReply, journalRows, partCount } = harness
         const { withPlatformOwnedLegacyFeature } =
             await import('@/server/LegacyHandoff/ownership.server.ts')
+        const { subscribeToLegacyFeatureOwnership } =
+            await import('@/server/LegacyHandoff/ownership-signal.server.ts')
         try {
             const balancer = featureSource('load-balancer', [{ pool: 'web' }, { pool: 'api' }])
             const oidcRecords: AppRuntimeJsonValue[] = [{ issuer: 'https://id.example.test' }]
@@ -633,20 +646,34 @@ integrationTest(
                 )
             expect(await platformWrite()).toEqual({ owned: false })
 
-            // Removing an installation without handoffs leaves other installations' journals alone.
-            expect(await control('removable', staying)).toBe(204)
-            expect(await journalRows()).toEqual([
-                {
-                    domain: 'load-balancer',
-                    installationId: leaving.installationId,
-                    state: 'committed',
-                },
-                { domain: 'oidc', installationId: leaving.installationId, state: 'exported' },
-            ])
+            const noDependencies = {
+                status: 200,
+                body: { openHandoffs: [], providerDependencies: [] },
+            }
+            expect(await controlReply('removable', staying)).toEqual(noDependencies)
+            expect(
+                await controlReply('removable', {
+                    ...leaving,
+                    installationId: crypto.randomUUID(),
+                }),
+            ).toEqual(noDependencies)
+            expect(await controlReply('removable', leaving)).toEqual({
+                status: 200,
+                body: { openHandoffs: ['oidc'], providerDependencies: ['load-balancer'] },
+            })
+            expect(await control('abort-handoffs', { ...leaving, uid: staying.uid })).toBe(401)
+            expect(await control('abort-handoffs', leaving)).toBe(409)
+            const preparing = { ...leaving, generation: 2 }
+            expect(
+                await control('register', preparing, {
+                    leaseExpiresAt: leaseExpiresAt(),
+                    capabilities: [],
+                    providerProfiles: ['load-balancer', 'oidc'],
+                }),
+            ).toBe(204)
+            expect(await control('revoke', leaving)).toBe(204)
+            expect(await control('abort-handoffs', leaving)).toBe(409)
 
-            // The removal checks abort the import, so platform resumes its untouched state. The app
-            // manager runs the check before and again after it stopped the app's broker; an app
-            // that begins again in between is released by the second check.
             const committedOnly = [
                 {
                     domain: 'load-balancer',
@@ -654,38 +681,80 @@ integrationTest(
                     state: 'committed' as const,
                 },
             ]
-            expect(await control('removable', leaving)).toBe(204)
-            expect(await journalRows()).toEqual(committedOnly)
-            expect(await platformWrite()).toEqual({ owned: true, value: 'platform wrote' })
-            expect((await api.begin(leaving, 'oidc', 'begin-oidc')).body).toMatchObject({
-                state: 'exported',
+            expect(await journalRows()).toEqual([
+                ...committedOnly,
+                { domain: 'oidc', installationId: leaving.installationId, state: 'exported' },
+            ])
+            expect(await partCount('oidc')).toBe(1)
+            expect(await platformWrite()).toEqual({ owned: false })
+
+            expect(await control('revoke', preparing)).toBe(204)
+            expect(await control('abort-handoffs', preparing)).toBe(204)
+            expect(await control('abort-handoffs', preparing)).toBe(204)
+            expect(await controlReply('removable', preparing)).toEqual({
+                status: 200,
+                body: { openHandoffs: [], providerDependencies: ['load-balancer'] },
             })
-            expect(await control('removable', leaving)).toBe(204)
             expect(await journalRows()).toEqual(committedOnly)
             expect(await partCount('oidc')).toBe(0)
-            expect(oidc.state).toMatchObject({ exports: 2, retirements: 0, records: oidcRecords })
+            expect(oidc.state).toMatchObject({ exports: 1, retirements: 0, records: oidcRecords })
             expect(balancer.state.retirements).toBe(1)
             expect(await platformWrite()).toEqual({ owned: true, value: 'platform wrote' })
 
             // Another official app can now take over the released domain.
             expect((await api.begin(staying, 'oidc')).body).toMatchObject({ state: 'exported' })
-            expect(oidc.state.exports).toBe(3)
+            expect(oidc.state.exports).toBe(2)
             expect((await api.status(staying, 'load-balancer')).status).toBe(403)
-            expect(await control('removable', staying)).toBe(204)
+            expect(await control('revoke', staying)).toBe(204)
+            expect(await control('abort-handoffs', staying)).toBe(204)
             expect(await partCount('oidc')).toBe(0)
             expect(await journalRows()).toEqual(committedOnly)
 
-            // Purging the removed app's data drops its request keys; its ownership stays recorded.
+            // An interrupted reinstall can start another export before the app manager journals
+            // the installation as active. Purging must also release that export after retirement.
+            const reinstalling = { ...leaving, generation: 3 }
+            expect(
+                await control('register', reinstalling, {
+                    leaseExpiresAt: leaseExpiresAt(),
+                    capabilities: [],
+                    providerProfiles: ['load-balancer', 'oidc'],
+                }),
+            ).toBe(204)
+            expect(
+                await control('grants', reinstalling, {
+                    grants: [providerGrant('load-balancer'), providerGrant('oidc')],
+                }),
+            ).toBe(204)
+            await activate(reinstalling)
+            expect((await api.begin(reinstalling, 'oidc', 'reinstall-oidc')).body).toMatchObject({
+                state: 'exported',
+            })
+
             const requestKeys = () =>
                 db
                     .select({ key: legacyFeatureHandoffRequests.key })
                     .from(legacyFeatureHandoffRequests)
                     .where(eq(legacyFeatureHandoffRequests.installationId, leaving.installationId))
             expect(await requestKeys()).not.toEqual([])
-            expect(await control('revoke', leaving)).toBe(204)
-            expect(await control('purge-data', leaving)).toBe(204)
+            expect(await platformWrite()).toEqual({ owned: false })
+            let ownershipSignals = 0
+            const unsubscribe = subscribeToLegacyFeatureOwnership('oidc', () => {
+                ownershipSignals += 1
+            })
+            try {
+                expect(await control('purge-data', leaving)).toBe(409)
+                expect(ownershipSignals).toBe(0)
+                expect(await partCount('oidc')).toBe(1)
+                expect(await control('revoke', reinstalling)).toBe(204)
+                expect(await control('purge-data', leaving)).toBe(204)
+                expect(ownershipSignals).toBe(1)
+            } finally {
+                unsubscribe()
+            }
             expect(await requestKeys()).toEqual([])
+            expect(await partCount('oidc')).toBe(0)
             expect(await journalRows()).toEqual(committedOnly)
+            expect(await platformWrite()).toEqual({ owned: true, value: 'platform wrote' })
         } finally {
             await harness.release()
         }
@@ -694,7 +763,7 @@ integrationTest(
 )
 
 integrationTest(
-    'a begin still in flight when the broker exits leaves no export after the removal check',
+    'a begin waiting for an installation lock is rolled back when the broker exits',
     async () => {
         const harness = await createHarness(['load-balancer'], 84)
         const { db, install, activate, journalRows } = harness
@@ -724,7 +793,7 @@ integrationTest(
             const releaseCheck = Promise.withResolvers<void>()
             let check: Promise<unknown> | undefined
             try {
-                // The second removal check holds the installation row after the broker stopped.
+                // Hold the installation row so the begin waits until its broker exits.
                 check = db.transaction(async (transaction) => {
                     const [session] = await transaction.execute<{ pid: number }>(
                         sql`select pg_backend_pid() as pid`,
@@ -744,7 +813,7 @@ integrationTest(
                 const checkPid = await Promise.race([checkHeld.promise, checkFailed])
                 const socket = await beginOverSocket(app, 'load-balancer', 'begin-1')
                 // Find the begin's session: it waits to share-lock this installation row, and the
-                // removal check's backend must be among the PIDs blocking exactly that session.
+                // lock holder's backend must be among the PIDs blocking exactly that session.
                 let beginPid: number | undefined
                 for (let attempt = 0; attempt < 150 && beginPid === undefined; attempt += 1) {
                     // oxlint-disable-next-line no-await-in-loop -- Poll the lock graph until the begin waits.
@@ -762,7 +831,7 @@ integrationTest(
                     else await Bun.sleep(20)
                 }
                 if (beginPid === undefined)
-                    throw new Error('The begin never waited on the removal check')
+                    throw new Error('The begin never waited on the installation lock')
                 expect(settled).toHaveLength(1)
                 // The broker exits, then the check commits and the begin runs its export.
                 socket.end()

@@ -144,6 +144,7 @@ enum LifecycleFailure {
     Conflict,
     /// The target release needs an approval of exactly the grants it requests.
     ApprovalRequired,
+    ConfirmationRequired,
     /// A proxy host, an app operation or a provider dependency still needs the installation.
     DependencyBlocked,
     Unavailable,
@@ -527,6 +528,8 @@ impl Endpoint {
                     LifecycleFailure::RevokedAppStopped
                 } else if grants::approval_required(&error) {
                     LifecycleFailure::ApprovalRequired
+                } else if super::removal::confirmation_required(&error) {
+                    LifecycleFailure::ConfirmationRequired
                 } else if let Some(outage) = LifecycleFailure::outage(&error) {
                     outage
                 } else {

@@ -21,6 +21,7 @@ import {
     appUidSchema,
 } from './contract.ts'
 import {
+    abortAppRuntimeHandoffsInTransaction,
     activateAppRuntimeGenerationInTransaction,
     checkAppRuntimeDependenciesInTransaction,
     recordAppRuntimeProvidersInTransaction,
@@ -82,7 +83,7 @@ const roleUpdate = z.strictObject({
 })
 const secretReference = z.strictObject({ identity: identitySchema, secretId: appRecordId })
 const secretUpdate = secretReference.extend({ value: z.string().min(1).max(16_384) })
-// The removal check aborts legacy handoffs, whose domain locks require read committed.
+// Aborting legacy handoffs takes domain locks that require read committed.
 const readCommitted = { isolationLevel: 'read committed' } as const
 
 /** These controls are reachable only on the platform-owned bridge, outside the app route allowlist. */
@@ -153,7 +154,7 @@ export function manageAppRuntime(action: string, body: unknown, signal: AbortSig
                     case 'removable':
                     case 'purge-data': {
                         const { identity } = parseAppInput(generationRequest, body)
-                        await checkAppRuntimeDependenciesInTransaction(
+                        const dependencies = await checkAppRuntimeDependenciesInTransaction(
                             transaction,
                             identity,
                             action,
@@ -164,7 +165,11 @@ export function manageAppRuntime(action: string, body: unknown, signal: AbortSig
                                 transaction,
                                 identity.installationId,
                             )
-                        return undefined
+                        return dependencies
+                    }
+                    case 'abort-handoffs': {
+                        const { identity } = parseAppInput(generationRequest, body)
+                        return abortAppRuntimeHandoffsInTransaction(transaction, identity)
                     }
                     case 'revoke':
                     case 'retire': {
@@ -227,8 +232,7 @@ export function manageAppRuntime(action: string, body: unknown, signal: AbortSig
             },
             readCommitted,
         )
-        // The removal check returned uncommitted domains to platform: their workers resume now.
-        if (action === 'removable') signalLegacyFeatureOwnership()
+        if (action === 'abort-handoffs' || action === 'purge-data') signalLegacyFeatureOwnership()
         const headers = { 'Cache-Control': 'no-store' }
         if (result !== undefined) return Response.json(result, { headers })
         return new Response(null, { status: 204, headers })

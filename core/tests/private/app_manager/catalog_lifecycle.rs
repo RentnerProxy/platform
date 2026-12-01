@@ -26,6 +26,34 @@ fn committed() -> Slot {
     }
 }
 
+#[test]
+fn owner_can_abort_handoffs_left_by_an_interrupted_activation() {
+    let mut slot = committed();
+    assert!(
+        !Installation::new(ID, &slot, true)
+            .unwrap()
+            .permits(&request("abortHandoffs", None))
+    );
+    slot.candidate = slot.active.take();
+    slot.authority_recorded = Some(true);
+    slot.pending_fence = true;
+    let interrupted = Installation::new(ID, &slot, false).unwrap();
+    assert!(interrupted.permits(&request("abortHandoffs", None)));
+    assert!(!interrupted.permits(&request("reactivate", None)));
+    assert_eq!(
+        serde_json::to_value(interrupted).unwrap()["state"],
+        "interrupted"
+    );
+
+    slot.removal = Removal::Removed;
+    slot.removed_release = slot.candidate.as_ref().map(Into::into);
+    assert!(
+        Installation::new(ID, &slot, false)
+            .unwrap()
+            .permits(&request("abortHandoffs", None))
+    );
+}
+
 fn request(action: &str, target: Option<&Release>) -> Request {
     let mut value = json!({
         "action": action,

@@ -38,6 +38,8 @@ export default function InstalledAppCard({
         blockedRelease,
         updateRequiresSource,
     } = app
+    const displayState =
+        installation.state === 'interrupted' ? 'recoveryRequired' : installation.state
 
     return (
         <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border border-border bg-surface-subtle p-4 sm:p-5">
@@ -49,9 +51,9 @@ export default function InstalledAppCard({
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <h3 className="text-base font-bold wrap-anywhere text-ink">{name}</h3>
                         <span
-                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusColors[installation.state]}`}
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusColors[displayState]}`}
                         >
-                            {t(`appCatalog.management.states.${installation.state}`)}
+                            {t(`appCatalog.management.states.${displayState}`)}
                         </span>
                     </div>
                     <p className="mt-1 text-sm wrap-anywhere text-muted">

@@ -34,6 +34,7 @@ enum Action {
     Rollback,
     Reinstall,
     Purge,
+    AbortHandoffs,
     /// Withdraw approved grants from the installation without a restart.
     Revoke,
 }
@@ -74,6 +75,8 @@ pub(super) struct Request {
     /// The grants a revocation withdraws. Receipts never repeat them.
     #[serde(default, skip_serializing)]
     grants: Option<Vec<RevokedGrant>>,
+    #[serde(default, skip_serializing)]
+    confirmed_provider_dependencies: Option<BTreeSet<String>>,
 }
 
 impl Request {
@@ -105,6 +108,14 @@ impl Request {
                 (Action::Revoke, None) | (_, Some(_)) => false,
                 (_, None) => true,
             }
+            && self
+                .confirmed_provider_dependencies
+                .as_ref()
+                .is_none_or(|domains| {
+                    self.action == Action::Uninstall
+                        && !domains.is_empty()
+                        && super::removal::valid_domains(domains)
+                })
     }
 }
 
@@ -128,6 +139,7 @@ enum InstallationState {
     Running,
     Disabled,
     RecoveryRequired,
+    Interrupted,
     Removing,
     Removed,
     Purging,
@@ -222,6 +234,14 @@ impl Installation {
             return None;
         }
         let state = match slot.removal {
+            Removal::Installed | Removal::Removed
+                if slot.active.is_none()
+                    && slot.removed_release.is_none()
+                    && slot.authority_recorded == Some(true)
+                    && !running =>
+            {
+                State::Interrupted
+            }
             Removal::Installed if slot.desired_running && running && !slot.recovery_required => {
                 State::Running
             }
@@ -237,6 +257,7 @@ impl Installation {
             Removal::Purged => return None,
         };
         let (release, grants) = match state {
+            State::Interrupted => (slot.candidate.as_ref()?.into(), None),
             State::Removed | State::Purging => {
                 let removed = slot.removed_release.clone()?;
                 // A removed release has no manifest digest. Reinstalling decides again from
@@ -397,6 +418,15 @@ impl Installation {
                 }
                 Action::Reinstall => self.state == State::Removed && request.target.is_some(),
                 Action::Purge => matches!(self.state, State::Removed | State::Purging),
+                Action::AbortHandoffs => {
+                    matches!(
+                        self.state,
+                        State::Disabled
+                            | State::RecoveryRequired
+                            | State::Interrupted
+                            | State::Removed
+                    )
+                }
                 Action::Revoke => {
                     matches!(
                         self.state,
@@ -580,7 +610,7 @@ impl Manager {
             Action::Reactivate | Action::Recover => Command::Start {
                 installation_id: id.clone(),
             },
-            Action::Uninstall => Command::Remove {
+            Action::Uninstall | Action::AbortHandoffs => Command::Remove {
                 installation_id: id.clone(),
             },
             Action::Rollback => Command::Rollback {
@@ -600,6 +630,15 @@ impl Manager {
             return self
                 .revoke(id, request.grants.as_deref().unwrap_or_default())
                 .await;
+        }
+        if request.action == Action::Uninstall {
+            self.settle_exit(id).await?;
+            return self
+                .remove(id, request.confirmed_provider_dependencies.as_ref())
+                .await;
+        }
+        if request.action == Action::AbortHandoffs {
+            return self.abort_handoffs(id).await;
         }
         if matches!(request.action, Action::Update | Action::Reinstall) {
             let target = request.target.as_ref().ok_or_else(conflict)?;

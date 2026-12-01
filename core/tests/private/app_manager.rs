@@ -867,7 +867,7 @@ async fn native_gateway_requires_expected_peer_and_a_confirmed_transition() {
 }
 
 #[tokio::test]
-async fn dependency_block_and_separate_purge_keep_the_uid_reserved() {
+async fn separate_purge_keeps_the_uid_reserved() {
     if unsafe { libc::geteuid() } != 0 {
         return;
     }
@@ -887,27 +887,15 @@ async fn dependency_block_and_separate_purge_keep_the_uid_reserved() {
     let slot = Slot {
         app_id: "example.test".into(),
         uid: 59997,
-        provider_dependencies_unknown: true,
         ..Default::default()
     };
-    manager.journal.save("example", slot.clone()).unwrap();
-    assert!(manager.remove("example").await.is_err());
+    manager.journal.save("example", slot).unwrap();
     assert!(manager.purge("example").await.is_err());
     assert_eq!(
         manager.journal.slot("example").unwrap().removal,
         Removal::Installed
     );
-    manager
-        .journal
-        .save(
-            "example",
-            Slot {
-                provider_dependencies_unknown: false,
-                ..slot
-            },
-        )
-        .unwrap();
-    manager.remove("example").await.unwrap();
+    manager.remove("example", None).await.unwrap();
     assert_eq!(
         manager.journal.slot("example").unwrap().removal,
         Removal::Removed

@@ -33,7 +33,7 @@ import type {
 import { getAppCatalogHandler } from '../middleware.ts'
 
 export default function useAppCatalogLogic() {
-    const { t } = useTranslationStore()
+    const { t, locale } = useTranslationStore()
     const inventory = useAppUi()
     const queryClient = useQueryClient()
     const [confirmation, setConfirmation] = useState<CatalogConfirmation | null>(null)
@@ -212,6 +212,26 @@ export default function useAppCatalogLogic() {
     const operationName = installations.find(
         ({ installation }) => installation.installationId === reportedAction?.installationId,
     )?.name
+    const confirmationAction = confirmation?.request.action
+    const confirmationDescription = confirmation
+        ? t(
+              confirmationAction === 'uninstall' && confirmation.domains?.length
+                  ? 'appCatalog.management.confirm.uninstallProvider'
+                  : `appCatalog.management.confirm.${confirmationAction}`,
+              {
+                  name: confirmation.name,
+                  version: confirmation.request.target?.version,
+                  grant: confirmation.grant,
+                  domains:
+                      confirmation.domains &&
+                      new Intl.ListFormat(locale).format(
+                          confirmation.domains.map((domain) =>
+                              t(`updates.preview.features.${domain}`),
+                          ),
+                      ),
+              },
+          )
+        : ''
 
     function listedEntry(appId: string, target: CatalogRelease | undefined) {
         return target
@@ -249,10 +269,17 @@ export default function useAppCatalogLogic() {
         if (!canManage) return
         if (
             request.action === 'uninstall' ||
+            request.action === 'abortHandoffs' ||
             request.action === 'purge' ||
             request.action === 'rollback'
         ) {
-            setConfirmation({ name, request })
+            const domains =
+                request.action === 'uninstall'
+                    ? installation.providerDependencies
+                    : request.action === 'abortHandoffs'
+                      ? installation.openHandoffs
+                      : undefined
+            setConfirmation({ name, request, domains })
             return
         }
         // An update that requests more than the current approval, and every reinstall of a
@@ -298,6 +325,7 @@ export default function useAppCatalogLogic() {
             isConnected: snapshot?.isConnected === true,
             canManage,
             confirmation,
+            confirmationDescription,
             // The Owner's approval starts the operation only while the catalog can manage apps.
             approval: approval && {
                 ...approval,
@@ -329,7 +357,12 @@ export default function useAppCatalogLogic() {
             handleConfirm: () => {
                 if (!canManage || !confirmation) return
                 setConfirmation(null)
-                lifecycleMutation.mutate(confirmation.request)
+                const { request, domains } = confirmation
+                lifecycleMutation.mutate(
+                    request.action === 'uninstall' && domains?.length
+                        ? { ...request, confirmedProviderDependencies: domains }
+                        : request,
+                )
             },
             handleConfirmationChange: (open: boolean) => {
                 if (!open) setConfirmation(null)

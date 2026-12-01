@@ -22,6 +22,7 @@ export function catalogInstallationActions(
         action: CatalogLifecycleInput['action'],
         target?: CatalogLifecycleInput['target'],
     ): CatalogLifecycleInput => ({ action, installationId, expected, ...(target && { target }) })
+    const abortHandoffs = installation.openHandoffs?.length ? [request('abortHandoffs')] : []
     // An update that needs a new approval opens the approval dialog instead of starting.
     switch (state) {
         case 'running':
@@ -32,17 +33,21 @@ export function catalogInstallationActions(
                 request('uninstall'),
             ]
         case 'disabled':
-            return [request('reactivate'), request('uninstall')]
+            return [request('reactivate'), ...abortHandoffs, request('uninstall')]
         case 'recoveryRequired':
             return [
                 request('recover'),
+                ...abortHandoffs,
                 ...(previous ? [request('rollback', previous)] : []),
                 request('uninstall'),
             ]
+        case 'interrupted':
+            return abortHandoffs
         case 'removing':
             return [request('uninstall')]
         case 'removed':
             return [
+                ...abortHandoffs,
                 ...(reinstall && catalogReady ? [request('reinstall', reinstall)] : []),
                 request('purge'),
             ]

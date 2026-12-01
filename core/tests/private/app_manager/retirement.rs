@@ -66,6 +66,43 @@ fn failures_before_activation_preserve_grants_and_legacy_interruptions_remain_co
     assert!(legacy.uncertain_grants());
 }
 
+#[test]
+fn opening_a_legacy_journal_removes_provider_flags_without_changing_slots() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let temp = tempfile::tempdir_in("/root").unwrap();
+    let directory = temp.path().join("journal");
+    let mut journal = Journal::open(&directory).unwrap();
+    for (id, uid) in [("provider", 53355), ("ordinary", 53356)] {
+        journal
+            .save(
+                id,
+                Slot {
+                    app_id: format!("fixture.{id}"),
+                    uid,
+                    generation: 1,
+                    authority_recorded: Some(true),
+                    desired_running: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    drop(journal);
+    let path = directory.join("journal.json");
+    let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut legacy = original.clone();
+    legacy["installations"]["provider"]["providerDependenciesUnknown"] = true.into();
+    legacy["installations"]["ordinary"]["providerDependenciesUnknown"] = false.into();
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+    let journal = Journal::open(&directory).unwrap();
+    assert_eq!(journal.slots().len(), 2);
+    let migrated: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(migrated, original);
+}
+
 #[tokio::test]
 async fn start_and_catalog_detect_an_exited_broker_before_the_retirement_tick() {
     if unsafe { libc::geteuid() } != 0 {
