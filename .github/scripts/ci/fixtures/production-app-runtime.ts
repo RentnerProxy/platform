@@ -204,11 +204,10 @@ async function verifyApp(bootstrap: Bootstrap): Promise<void> {
         assert.ok(typeof manifest.part === 'object' && manifest.part !== null)
         assert.equal('kind' in manifest.part && manifest.part.kind, 'manifest')
         assert.equal('format' in manifest.part && manifest.part.format, 'rentnerproxy.monitoring')
-        // The app manager's removal check aborts it, as an uninstall would; built-in monitoring
-        // is platform-owned again for the rest of the smoke.
+        // The app manager can inspect an export while this generation still owns it.
         await Bun.write(progressFile, 'handoff-begun-' + bootstrap.generation)
-        await awaitCommand('handoff-aborted-' + bootstrap.generation)
-        assert.deepEqual(await (await handoff(providerRegistration.profile)).json(), platformOwned)
+        await awaitCommand('handoff-checked-' + bootstrap.generation)
+        assert.deepEqual(await (await handoff(providerRegistration.profile)).json(), exported)
         // The manifest does not declare dns as a provider profile.
         assert.equal((await handoff('dns')).status, 403)
 
@@ -341,11 +340,25 @@ async function verifyManager() {
         assert.equal(response.status, 204, 'App manager control rejected ' + action)
     }
     const generationIdentity = (generation: number) => ({ ...identity, generation })
-    /** Return the monitoring handoff the app began to platform, as the removal check does. */
-    const abortHandoff = async (generation: number) => {
+    const expectHandoffs = async (generation: number, openHandoffs: string[]) => {
+        const response = await controlRequest('removable', {
+            identity: generationIdentity(generation),
+        })
+        assert.equal(response.status, 200)
+        assert.deepEqual(await response.json(), { openHandoffs, providerDependencies: [] })
+    }
+    const checkLiveHandoff = async (generation: number) => {
         await awaitProgress('handoff-begun-' + generation)
-        await control('removable', { identity: generationIdentity(generation) })
-        await writeFile(commandFile, 'handoff-aborted-' + generation)
+        await expectHandoffs(generation, [providerRegistration.profile])
+        const refused = await controlRequest('abort-handoffs', {
+            identity: generationIdentity(generation),
+        })
+        assert.equal(refused.status, 409)
+        await writeFile(commandFile, 'handoff-checked-' + generation)
+    }
+    const abortStoppedHandoff = async (generation: number) => {
+        await control('abort-handoffs', { identity: generationIdentity(generation) })
+        await expectHandoffs(generation, [])
     }
     const grants = (generation: number, provider: boolean) => ({
         identity: generationIdentity(generation),
@@ -439,7 +452,7 @@ async function verifyManager() {
         await setManagerStage('activation')
         await control('activate', lease)
         await setManagerStage('app checks')
-        await abortHandoff(1)
+        await checkLiveHandoff(1)
         await awaitProgress('ready-1')
 
         await setManagerStage('grant revocation')
@@ -458,6 +471,7 @@ async function verifyManager() {
         assert.equal(await first.exited, 0, 'Lease revocation did not stop the broker')
         const staleProviders = { identity, providers: [providerRegistration] }
         assert.equal((await controlRequest('providers', staleProviders)).status, 409)
+        await abortStoppedHandoff(1)
 
         await setManagerStage('update')
         await rm(commandFile, { force: true })
@@ -465,7 +479,7 @@ async function verifyManager() {
         const updateLease = await register(2)
         const second = await launch(2)
         await control('activate', updateLease)
-        await abortHandoff(2)
+        await checkLiveHandoff(2)
         await awaitProgress('ready-2')
         assert.equal((await controlRequest('lease', { identity })).status, 401)
         assert.equal((await controlRequest('providers', staleProviders)).status, 409)
@@ -478,6 +492,7 @@ async function verifyManager() {
         await control('retire', { identity: generationIdentity(2) })
         const retired = { identity: generationIdentity(2) }
         assert.equal((await controlRequest('lease', retired)).status, 401)
+        await abortStoppedHandoff(2)
     } finally {
         await Promise.all(
             brokers.map(async (broker) => {

@@ -736,6 +736,7 @@ integrationTest(
                     .from(legacyFeatureHandoffRequests)
                     .where(eq(legacyFeatureHandoffRequests.installationId, leaving.installationId))
             expect(await requestKeys()).not.toEqual([])
+            expect(await platformWrite()).toEqual({ owned: false })
             let ownershipSignals = 0
             const unsubscribe = subscribeToLegacyFeatureOwnership('oidc', () => {
                 ownershipSignals += 1
@@ -744,7 +745,6 @@ integrationTest(
                 expect(await control('purge-data', leaving)).toBe(409)
                 expect(ownershipSignals).toBe(0)
                 expect(await partCount('oidc')).toBe(1)
-                expect(await platformWrite()).toEqual({ owned: false })
                 expect(await control('revoke', reinstalling)).toBe(204)
                 expect(await control('purge-data', leaving)).toBe(204)
                 expect(ownershipSignals).toBe(1)
