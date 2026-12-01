@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::{
     net::UnixListener,
+    sync::{OwnedSemaphorePermit, Semaphore},
     task::{JoinHandle, JoinSet},
     time::{Instant, sleep, timeout},
 };
@@ -49,6 +50,8 @@ pub(crate) const MAX_JSON_BYTES: usize = 1_048_576;
 pub(crate) const MAX_HEADER_BYTES: usize = 16_384;
 pub(crate) const MAX_HEADERS: usize = 32;
 const MAX_CONNECTIONS: usize = 32;
+const RESERVED_ROOT_CONNECTIONS: usize = 8;
+const MAX_EVENT_STREAMS: usize = 4;
 pub(crate) const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const APP_API_PREFIX: &str = "/app/v1/api/";
@@ -71,6 +74,7 @@ pub(super) struct Generation {
     identity: Value,
     lease_identity: Bytes,
     app_target: Option<AppTarget>,
+    event_streams: Arc<Semaphore>,
     /// The registrations the authority recorded for this generation, set once at readiness.
     pub(super) providers: OnceLock<Vec<ProviderRegistration>>,
 }
@@ -109,6 +113,7 @@ impl Generation {
             lease_identity: Bytes::from(json!({ "identity": &identity }).to_string()),
             identity,
             app_target: None,
+            event_streams: Arc::new(Semaphore::new(MAX_EVENT_STREAMS)),
             providers: OnceLock::new(),
         })
     }
@@ -241,19 +246,25 @@ impl Generation {
 
 pub(super) async fn serve(listener: UnixListener, generation: Arc<Generation>) -> io::Result<()> {
     let mut connections = JoinSet::new();
+    let admission = ConnectionAdmission::new();
     loop {
         tokio::select! {
             _ = connections.join_next(), if !connections.is_empty() => {},
-            accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => {
+            accepted = listener.accept() => {
                 let (stream, _) = accepted?;
                 let peer = stream.peer_cred().ok().map(|credential| credential.uid());
+                let root = peer == Some(0) && generation.app_target.is_some();
+                let Some(permits) = admission.admit(root) else {
+                    continue;
+                };
                 let generation = Arc::clone(&generation);
                 connections.spawn(async move {
+                    let _permits = permits;
                     let service = service_fn(move |request| {
                         let generation = Arc::clone(&generation);
                         async move {
                             let response = match timeout(RPC_TIMEOUT, async {
-                                if peer == Some(0) && generation.app_target.is_some() {
+                                if root {
                                     dispatch_app(&generation, request).await
                                 } else {
                                     forward(&generation, peer, request).await
@@ -277,6 +288,50 @@ pub(super) async fn serve(listener: UnixListener, generation: Arc<Generation>) -
             }
         }
     }
+}
+
+struct ConnectionAdmission {
+    total: Arc<Semaphore>,
+    non_root: Arc<Semaphore>,
+}
+
+impl ConnectionAdmission {
+    fn new() -> Self {
+        Self {
+            total: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            non_root: Arc::new(Semaphore::new(MAX_CONNECTIONS - RESERVED_ROOT_CONNECTIONS)),
+        }
+    }
+
+    fn admit(&self, root: bool) -> Option<(OwnedSemaphorePermit, Option<OwnedSemaphorePermit>)> {
+        let total = Arc::clone(&self.total).try_acquire_owned().ok()?;
+        let non_root = if root {
+            None
+        } else {
+            Some(Arc::clone(&self.non_root).try_acquire_owned().ok()?)
+        };
+        Some((total, non_root))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn broker_reserves_root_connection_capacity() {
+    let admission = ConnectionAdmission::new();
+    let mut apps: Vec<_> = (0..MAX_CONNECTIONS - RESERVED_ROOT_CONNECTIONS)
+        .map(|_| admission.admit(false).unwrap())
+        .collect();
+    assert!(admission.admit(false).is_none());
+    let mut roots: Vec<_> = (0..RESERVED_ROOT_CONNECTIONS)
+        .map(|_| admission.admit(true).unwrap())
+        .collect();
+    assert!(admission.admit(true).is_none());
+
+    roots.pop();
+    assert!(admission.admit(false).is_none());
+    assert!(admission.admit(true).is_some());
+    apps.pop();
+    assert!(admission.admit(false).is_some());
 }
 
 async fn require_lease(generation: &Generation) -> Result<Instant, Problem> {
@@ -606,6 +661,15 @@ async fn forward(
     if (operation.json && !wire_json::valid(&body)) || (!operation.json && !body.is_empty()) {
         return Err(Problem::Request);
     }
+    let event_stream = if operation.events {
+        Some(
+            Arc::clone(&generation.event_streams)
+                .try_acquire_owned()
+                .map_err(|_| Problem::RateLimited)?,
+        )
+    } else {
+        None
+    };
     let mut outgoing = Request::builder()
         .method(parts.method)
         .uri(parts.uri)
@@ -642,13 +706,14 @@ async fn forward(
     if let Some(value) = content_type {
         response = response.header(header::CONTENT_TYPE, value);
     }
-    let body = if operation.events
-        && parts.status == StatusCode::OK
-        && content_type.is_some_and(|value| media_type(value, "text/event-stream"))
-    {
+    let body = if let Some(permit) = event_stream.filter(|_| {
+        parts.status == StatusCode::OK
+            && content_type.is_some_and(|value| media_type(value, "text/event-stream"))
+    }) {
         Body::new(EventStream {
             incoming,
             _connection: connection,
+            _permit: permit,
         })
     } else {
         let body = collect(incoming).await.map_err(|_| Problem::Unavailable)?;
@@ -660,6 +725,7 @@ async fn forward(
 struct EventStream {
     incoming: Incoming,
     _connection: PeerConnection,
+    _permit: OwnedSemaphorePermit,
 }
 
 impl HttpBody for EventStream {
@@ -894,6 +960,7 @@ enum Problem {
     Route,
     Size,
     MediaType,
+    RateLimited,
     Deadline,
     Unavailable,
 }
@@ -907,6 +974,7 @@ impl Problem {
             Self::Route => (StatusCode::NOT_FOUND, "operationNotFound"),
             Self::Size => (StatusCode::PAYLOAD_TOO_LARGE, "payloadTooLarge"),
             Self::MediaType => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupportedMediaType"),
+            Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rateLimited"),
             Self::Deadline => (StatusCode::GATEWAY_TIMEOUT, "deadlineExceeded"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "platformUnavailable"),
         };

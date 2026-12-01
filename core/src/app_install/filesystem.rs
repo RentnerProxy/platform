@@ -218,6 +218,43 @@ pub(super) fn tree_digest(path: &Path) -> io::Result<[u8; 32]> {
         .map_err(|_| invalid("Unexpected SHA-256 length"))
 }
 
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) fn prepare_execution(package: &Path) -> io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    let host_policy = fs::read_to_string("/proc/sys/fs/suid_dumpable")?;
+    match host_policy.trim() {
+        "0" => {}
+        // A root-only file dump still observes RLIMIT_CORE. External handlers do not.
+        "2" if !fs::read_to_string("/proc/sys/kernel/core_pattern")?
+            .trim_start()
+            .starts_with(['|', '@']) => {}
+        _ => return Err(invalid("Unsafe host core dump policy for app execution")),
+    }
+    let path = package.join("bin/app");
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != 0
+        || !matches!(metadata.mode() & 0o7777, 0o755 | 0o711)
+    {
+        return Err(invalid("Unsafe signed app entry point"));
+    }
+    // On Linux an executable unreadable by the app UID stays restricted on exec.
+    // The verified content and the executable bit stay the same.
+    if metadata.mode() & 0o7777 == 0o755 {
+        file.set_permissions(fs::Permissions::from_mode(0o711))?;
+    }
+    Ok(path)
+}
+
 fn hash_tree(
     root: &Path,
     path: &Path,
@@ -239,7 +276,13 @@ fn hash_tree(
         if metadata.uid() != unsafe { libc::geteuid() } {
             return Err(invalid_tree());
         }
-        metadata.mode() & 0o7777
+        let mode = metadata.mode() & 0o7777;
+        if metadata.is_file() && relative == Path::new("bin/app") && mode == 0o711 {
+            // Keep the receipt valid when the runtime narrows read permissions.
+            0o755
+        } else {
+            mode
+        }
     };
     #[cfg(not(unix))]
     let mode: u32 = if metadata.is_dir() { 0o755 } else { 0o644 };

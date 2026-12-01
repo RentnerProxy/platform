@@ -3,6 +3,7 @@ pub(crate) mod gateway;
 mod lease;
 mod process;
 mod provision;
+mod resources;
 pub(crate) mod wire_json;
 
 use std::{
@@ -72,6 +73,7 @@ struct LaunchConfig {
     startup_timeout_ms: Option<u64>,
     drain_timeout_ms: Option<u64>,
     stderr_fd: Option<std::os::fd::RawFd>,
+    memory_mib: Option<u32>,
     process_limit: Option<u8>,
     /// The versions the manager negotiated for this app, which must lie inside its ranges.
     negotiated: NegotiatedVersions,
@@ -120,6 +122,9 @@ impl LaunchConfig {
             || self
                 .drain_timeout_ms
                 .is_some_and(|milliseconds| !(100..=120_000).contains(&milliseconds))
+            || self
+                .memory_mib
+                .is_some_and(|memory| !(16..=16_384).contains(&memory))
         {
             return Err(io::Error::other("Invalid app launch identity"));
         }

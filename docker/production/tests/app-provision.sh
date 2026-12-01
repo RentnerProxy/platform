@@ -96,6 +96,8 @@ provision 59182 database
 [[ $(stat -c '%u:%g:%a:%h' "$apps/59182/data/database-url") == 59182:59182:400:1 ]]
 [[ $(query --dbname=postgres -c "SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND rolconnlimit=4 FROM pg_roles WHERE rolname='rp_app_59182'") == t ]]
 [[ $(query --dbname=rp_app_59182 -c "SELECT nspowner::regrole='rp_migrate_59182'::regrole AND has_schema_privilege('rp_app_59182', 'app', 'USAGE') AND NOT has_schema_privilege('rp_app_59182', 'app', 'CREATE') FROM pg_namespace WHERE nspname='app'") == t ]]
+[[ $(query --username=rp_app_59182 --dbname=rp_app_59182 -c "SHOW temp_file_limit") == 64MB ]]
+reject query --username=rp_app_59182 --dbname=rp_app_59182 -c "SET temp_file_limit = 128000"
 provision 59183
 install -m 0600 /dev/null "$apps/59183/database-password"
 provision 59183 database
@@ -128,6 +130,7 @@ mv "$state_file" "$bootstrap/sentry"
 ln -s "$bootstrap/sentry" "$state_file"
 printf '{}' | reject "$controller" --write-bootstrap-state production-restore-v1.json replace
 [[ $(<"$bootstrap/sentry") == '{"fixture":true}' ]]
+"$ipc_tests" --ignored --exact app_manager::database_watchdog::tests::privileged_app_database_session_timeouts
 "$ipc_tests" --ignored --exact app_manager::tests::privileged_postgres_uid_fencing
 
 # Data migrations log in as the app over its own socket, so restart with production client authentication.
@@ -140,5 +143,8 @@ gosu postgres "$postgres/pg_ctl" --pgdata="$database" --log="$database/server.lo
     --options="-c listen_addresses= -c unix_socket_directories=$socket,/run/rentnerproxy/app-db -c hba_file=$hba -c ident_file=$ident" \
     --wait --timeout=15 start >/dev/null
 provision 59184 database
+query --dbname=postgres -c "ALTER ROLE rp_app_59184 CONNECTION LIMIT 1; ALTER ROLE rp_app_59184 IN DATABASE rp_app_59184 SET temp_file_limit TO '1GB'; GRANT rp_migrate_59184 TO rp_app_59184 WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;"
+provision 59184 database
+[[ $(query --dbname=postgres -c "SELECT rolcanlogin AND rolconnlimit = 4 AND NOT pg_has_role('rp_app_59184', 'rp_migrate_59184', 'SET') FROM pg_roles WHERE rolname = 'rp_app_59184'") == t ]]
 "$ipc_tests" --ignored --exact app_manager::migration::tests::privileged_app_data_migrations
 printf '%s\n' 'PASS: native app UID and PostgreSQL provisioning, data migrations and protected bootstrap publication'

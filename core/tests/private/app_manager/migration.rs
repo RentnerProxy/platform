@@ -113,6 +113,18 @@ async fn assert_released() {
         .await,
         "f"
     );
+    assert_eq!(
+        query(&format!(
+            "SELECT r.rolconnlimit = 4 AND s.setconfig @> ARRAY['temp_file_limit=64MB']
+             FROM pg_catalog.pg_roles r
+             JOIN pg_catalog.pg_db_role_setting s ON r.oid = s.setrole
+             WHERE r.rolname = 'rp_app_{UID}' AND s.setdatabase = (
+                 SELECT oid FROM pg_catalog.pg_database WHERE datname = 'rp_app_{UID}'
+             );"
+        ))
+        .await,
+        "t"
+    );
     verify_uid_stopped(UID).unwrap();
 }
 
@@ -156,7 +168,12 @@ async fn privileged_app_data_migrations() {
     // A fresh database receives its schema from the owner role, with runtime DML only.
     write(
         "initialize.sql",
-        "CREATE TABLE settings (name text PRIMARY KEY, value text NOT NULL);\n\
+        "DO $$ BEGIN
+            IF current_setting('temp_file_limit') <> '1GB' THEN
+                RAISE EXCEPTION 'Missing fenced migration spill allowance';
+            END IF;
+         END $$;
+         CREATE TABLE settings (name text PRIMARY KEY, value text NOT NULL);\n\
          INSERT INTO settings VALUES ('greeting', 'hello');\n",
     );
     apply(UID, package.path(), &migration(0, 1, &["initialize.sql"]))
