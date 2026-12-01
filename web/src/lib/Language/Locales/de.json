@@ -309,6 +309,7 @@
                 "packageSourceUnavailable": "Die Paketquelle war nicht erreichbar, daher konnte die Version nicht heruntergeladen werden. Die App wurde nicht verändert.",
                 "networkUnavailable": "Weder der App-Katalog noch die Paketquelle waren erreichbar. Prüfe die Internetverbindung dieser Appliance. Die App wurde nicht verändert.",
                 "incompatibleData": "Die gewählte Version ist mit den gespeicherten App-Daten inkompatibel.",
+                "uiPackageUnavailable": "Die ausgewählte Version konnte nicht starten, weil ihr UI-Paket nicht geladen werden konnte.",
                 "operationFailed": "Überprüfe den aktuellen Zustand der App und versuche es erneut.",
                 "approvalRequired": "Die ausgewählte Version fordert Berechtigungen an, die nicht freigegeben wurden. Die App wurde nicht geändert.",
                 "revokedAppStopped": "Die Berechtigung wurde entzogen, aber die laufende App konnte die Änderung nicht übernehmen und wurde deshalb gestoppt. Versuche die Aktivierung erneut, um sie mit den verbliebenen Berechtigungen zu starten."
@@ -335,6 +336,7 @@
             "packageSourceUnavailable": "Die Paketquelle war nicht erreichbar, daher konnte die Version nicht heruntergeladen werden. Versuche es erneut, sobald die Quelle verfügbar ist.",
             "networkUnavailable": "Weder der App-Katalog noch die Paketquelle waren erreichbar. Prüfe die Internetverbindung dieser Appliance und versuche es dann erneut.",
             "installFailed": "Die Installation ist fehlgeschlagen. Du kannst es erneut versuchen.",
+            "uiPackageUnavailable": "Die ausgewählte Version konnte nicht starten, weil ihr UI-Paket nicht geladen werden konnte.",
             "approvalRequired": "Diese Version fordert Berechtigungen an, die nicht freigegeben wurden. Sie wurde daher nicht installiert."
         },
         "grants": {

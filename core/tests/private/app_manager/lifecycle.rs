@@ -22,6 +22,8 @@ use tokio::{
 
 #[path = "lifecycle/published_greeting.rs"]
 mod published_greeting;
+#[path = "lifecycle/ui_package.rs"]
+mod ui_package;
 
 const ID: &str = "fixture-install";
 const UNCLAIMED: &str = "never-provisioned";
@@ -234,6 +236,8 @@ async fn authority(
         } else {
             assert!((20_000..=59_999).contains(&uid));
         }
+    } else if value["identity"]["installationId"] == ui_package::first_installation_id() {
+        assert_eq!(uid, u64::from(ui_package::FIRST_INSTALL_UID));
     } else {
         assert_eq!(value["identity"]["installationId"], ID);
         assert_eq!(uid, u64::from(UID));
@@ -441,6 +445,7 @@ async fn invoke(controller: &Path, args: &[&str]) -> io::Result<Value> {
 }
 
 enum BootState {
+    FreshInstall,
     Running,
     Disabled,
     Recovery,
@@ -487,8 +492,12 @@ async fn mount_manager(
             // Poll over the private socket without spawning short-lived process trees
             // while startup is verifying the appliance's process identities.
             if manager_status().await.is_ok_and(|state| {
-                state[ID]["running"] == matches!(expected, BootState::Running)
-                    && state[ID]["recoveryRequired"] == matches!(expected, BootState::Recovery)
+                if matches!(expected, BootState::FreshInstall) {
+                    state[ui_package::first_installation_id()]["generation"] == 0
+                } else {
+                    state[ID]["running"] == matches!(expected, BootState::Running)
+                        && state[ID]["recoveryRequired"] == matches!(expected, BootState::Recovery)
+                }
             }) {
                 break;
             }
@@ -1453,6 +1462,14 @@ pub(super) async fn exercise() {
         manifest_sha256: p.manifest_sha256.clone(),
         catalog_revision: p.catalog_revision,
     };
+    ui_package::check_failed_first_install(
+        &controller,
+        &config,
+        &token,
+        &release(&packages[4]),
+        &release(&packages[0]),
+    )
+    .await;
     let mut journal = Journal::open(Path::new(ROOT)).unwrap();
     let interrupted = Slot {
         app_id: "example.probe".into(),
@@ -1555,8 +1572,29 @@ pub(super) async fn exercise() {
     ui_signed_switch(&controller, &release(&packages[0]), &release(&packages[1])).await;
     check_revocation(&controller).await;
     check_provider_removal(&controller, &note, &release(&packages[0])).await;
+    let before_crash = installation(&controller).await;
+    let old_app = app_process();
+    manager.start_kill().unwrap();
+    let crashed = timeout(Duration::from_secs(5), manager.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&crashed),
+        Some(libc::SIGKILL)
+    );
+    manager = mount_manager(&controller, &config, &token, BootState::Running).await;
     let updated = installation(&controller).await;
+    assert_eq!(updated["active"], before_crash["active"]);
+    assert_eq!(
+        updated["generation"].as_u64().unwrap(),
+        before_crash["generation"].as_u64().unwrap() + 1
+    );
+    assert_ne!(app_process(), old_app);
+    assert_eq!(fs::read(&note).unwrap(), b"data before update");
+    assert_provider_invocation().await;
     halt(&mut manager).await;
+    ui_package::check_failed_boot(&controller, &config, &token, &release(&packages[4])).await;
     // The following offline recovery scenarios start with a previous release that predates approvals.
     preseed(|slot| {
         slot.approvals.remove(&packages[0].archive_sha256);

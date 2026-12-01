@@ -77,6 +77,24 @@ fn steps_stay_plain_sql_inside_the_runner_transaction() {
     }
 }
 
+#[test]
+fn routine_bodies_require_begin_atomic_and_balanced_boundaries() {
+    for sql in [
+        "CREATE FUNCTION begin() RETURNS int LANGUAGE sql RETURN 1; SELECT 2;",
+        "CREATE FUNCTION one() RETURNS int LANGUAGE sql BeGiN /* body */ -- trivia\r AtOmIc \
+         SELECT CASE WHEN true THEN (1) ELSE 2 END; END; SELECT one();",
+    ] {
+        assert!(plain_sql(sql.as_bytes()), "{sql}");
+    }
+    for sql in [
+        "CREATE FUNCTION one() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1;",
+        "SELECT (1;",
+        "SELECT 1);",
+    ] {
+        assert!(!plain_sql(sql.as_bytes()), "{sql}");
+    }
+}
+
 async fn query(sql: &str) -> String {
     let output = runtime::control_sql_in(&format!("rp_app_{UID}"), sql)
         .await

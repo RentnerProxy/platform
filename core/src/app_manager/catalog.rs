@@ -12,7 +12,7 @@ use tokio::sync::{Notify, mpsc};
 
 use super::{
     Command, Manager, PackageRequest, gate,
-    journal::{Release, Removal, Slot},
+    journal::{RecoveryError, Release, Removal, Slot},
     lifecycle,
 };
 use crate::app_install::{
@@ -109,6 +109,7 @@ pub(super) enum Failure {
     PackageSourceUnavailable,
     /// Neither the catalog nor the package source answered.
     NetworkUnavailable,
+    UiPackageUnavailable,
     InstallFailed,
 }
 
@@ -152,6 +153,7 @@ enum LifecycleFailure {
     PackageSourceUnavailable,
     NetworkUnavailable,
     IncompatibleData,
+    UiPackageUnavailable,
     /// The revocation is stored, and the app that could not apply it live was stopped.
     RevokedAppStopped,
     OperationFailed,
@@ -457,6 +459,9 @@ impl Endpoint {
                 InstallStatus::Failed {
                     error: match (unreachable_source(&error), error.kind()) {
                         _ if grants::approval_required(&error) => Failure::ApprovalRequired,
+                        _ if RecoveryError::from_io(&error).is_some() => {
+                            Failure::UiPackageUnavailable
+                        }
                         (Some(Source::Catalog), _) => Failure::CatalogUnavailable,
                         (Some(Source::Package), _) => Failure::PackageSourceUnavailable,
                         (Some(Source::Network), _) => Failure::NetworkUnavailable,
@@ -532,6 +537,8 @@ impl Endpoint {
                 );
                 let error = if lifecycle::incompatible(&error) {
                     LifecycleFailure::IncompatibleData
+                } else if RecoveryError::from_io(&error).is_some() {
+                    LifecycleFailure::UiPackageUnavailable
                 } else if lifecycle::revoked_and_stopped(&error) {
                     LifecycleFailure::RevokedAppStopped
                 } else if grants::approval_required(&error) {
@@ -678,7 +685,36 @@ impl Manager {
             Some(gate),
         )
         .await?;
-        self.activate_catalog(&installation_id).await?;
+        let result = self.activate_catalog(&installation_id).await;
+        if result
+            .as_ref()
+            .is_err_and(|error| RecoveryError::from_io(error).is_some())
+        {
+            let slot = self.journal.slot(&installation_id)?;
+            if slot.removal == Removal::Installed
+                && slot.generation == 0
+                && slot.authority_recorded == Some(false)
+                && slot.storage_claimed == Some(false)
+                && !slot.pending_fence
+                && !slot.recovery_required
+                && !slot.desired_running
+                && !slot.database_provisioned
+                && slot.active.is_none()
+                && slot.previous.is_none()
+                && slot.removed_release.is_none()
+                && slot.written.is_none()
+                && slot.migrating.is_none()
+                && slot
+                    .candidate
+                    .as_ref()
+                    .is_some_and(|candidate| selection.matches(candidate))
+            {
+                let mut slot = slot.clone();
+                slot.candidate = None;
+                self.journal.save(&installation_id, slot)?;
+            }
+        }
+        result?;
         Ok(installation_id)
     }
 

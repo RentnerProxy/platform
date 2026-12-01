@@ -852,6 +852,25 @@ test.each([
     }
 })
 
+test('shows why an app could not start during boot without a lifecycle receipt', async () => {
+    snapshot = {
+        ...ready,
+        installations: [
+            { ...current, state: 'recoveryRequired', recoveryError: 'uiPackageUnavailable' },
+        ],
+    }
+    apps = []
+    const { container, button, unmount } = await mountCatalog()
+    try {
+        await waitFor(() => button('Retry activation')?.disabled === false)
+        expect(container.textContent).toContain(
+            'The selected release could not start because its UI package could not be loaded.',
+        )
+    } finally {
+        await unmount()
+    }
+})
+
 test('shows uncached packages as requiring their source after a package source outage', async () => {
     const listed = ready.entries[0]!
     const stored = {

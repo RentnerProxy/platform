@@ -11,7 +11,7 @@ use serde_json::json;
 use super::{
     Command, MAX_GENERATION, Manager, PackageRequest, gate,
     gateway::identity,
-    journal::{Grant, ReleaseSelection, Removal, Slot},
+    journal::{Grant, RecoveryError, ReleaseSelection, Removal, Slot},
     valid_id,
 };
 use crate::app_install::{
@@ -154,6 +154,8 @@ pub(super) struct Installation {
     #[serde(flatten)]
     release: ReleaseSelection,
     state: InstallationState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_error: Option<RecoveryError>,
     /// Display name from the verified manifest of this exact release, when the running
     /// generation loaded it or the signed listing still names it.
     name: Option<String>,
@@ -277,6 +279,9 @@ impl Installation {
             generation: slot.generation,
             release,
             state,
+            recovery_error: slot
+                .recovery_error
+                .filter(|_| matches!(state, State::RecoveryRequired | State::Interrupted)),
             name: None,
             providers: None,
             grants,

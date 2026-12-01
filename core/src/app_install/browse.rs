@@ -67,7 +67,7 @@ impl Installer {
         let http = transport::Http::new(&self.config.repository_url)?;
         let catalog = self.refresh_in_background(
             |path, limit| http.metadata(path, limit),
-            OffsetDateTime::now_utc(),
+            OffsetDateTime::now_utc,
         )?;
         self.catalog_entries(&catalog)
     }

@@ -343,22 +343,21 @@ fn failed_refresh_keeps_the_last_verified_listing_and_allows_recovery() {
 #[test]
 fn a_failed_install_releases_the_queue_and_reports_a_safe_failure() {
     let (endpoint, mut requests, selection) = ready_endpoint();
-    for (kind, failure) in [
-        (io::ErrorKind::AlreadyExists, "conflict"),
-        (io::ErrorKind::TimedOut, "unavailable"),
-        (io::ErrorKind::InvalidData, "installFailed"),
+    for (error, failure) in [
+        (io::Error::from(io::ErrorKind::AlreadyExists), "conflict"),
+        (io::Error::from(io::ErrorKind::TimedOut), "unavailable"),
+        (io::Error::from(io::ErrorKind::InvalidData), "installFailed"),
+        (
+            io::Error::other(RecoveryError::UiPackageUnavailable),
+            "uiPackageUnavailable",
+        ),
     ] {
         endpoint.submit(selection.clone()).unwrap();
         assert_eq!(
             requests.try_recv().unwrap(),
             Request::Install(selection.clone())
         );
-        endpoint
-            .finish(
-                selection.clone(),
-                Err(io::Error::new(kind, "fixture failure")),
-            )
-            .unwrap();
+        endpoint.finish(selection.clone(), Err(error)).unwrap();
         let view: serde_json::Value = serde_json::from_slice(&endpoint.view().unwrap()).unwrap();
         assert_eq!(view["install"]["status"], "failed");
         assert_eq!(view["install"]["error"], failure);

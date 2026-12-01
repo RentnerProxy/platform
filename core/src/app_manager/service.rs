@@ -11,14 +11,18 @@ impl Manager {
     pub(super) fn status(&self) -> Value {
         let mut status = serde_json::Map::new();
         for (id, s) in self.journal.slots() {
-            status.insert(id.clone(), json!({
+            let mut installation = json!({
                 "appId": s.app_id, "uid": s.uid, "generation": s.generation,
                 "active": s.active.as_ref().map(|p| &p.version),
                 "candidate": s.candidate.as_ref().map(|p| &p.version),
                 "previous": s.previous.as_ref().map(|p| &p.version),
                 "running": self.running.contains_key(id), "recoveryRequired": s.recovery_required,
                 "desiredRunning": s.desired_running, "removal": s.removal,
-            }));
+            });
+            if let Some(error) = s.recovery_error {
+                installation["recoveryError"] = json!(error);
+            }
+            status.insert(id.clone(), installation);
         }
         Value::Object(status)
     }

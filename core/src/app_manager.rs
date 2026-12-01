@@ -22,7 +22,7 @@ use crate::appliance_process::{SCAN_BUDGET, uid_in_use, verify_uid_stopped};
 use control::Command;
 pub use control::run_app_control;
 use gateway::{Gateway, identity, lease};
-use journal::{Data, DataChange, Grant, Journal, Release, Removal, Slot};
+use journal::{Data, DataChange, Grant, Journal, RecoveryError, Release, Removal, Slot};
 use runtime::Running;
 use serde_json::{Value, json};
 use service::Operation;
@@ -449,13 +449,8 @@ impl Manager {
                 .map_err(io::Error::other)
             })
             .await?;
-        let ui_package = match ui_package {
-            Ok(package) => package,
-            Err(_) => {
-                eprintln!("Application {id} UI package unavailable");
-                None
-            }
-        };
+        let ui_package =
+            ui_package.map_err(|_| io::Error::other(RecoveryError::UiPackageUnavailable))?;
         if let DataChange::Migrate(steps) = &change {
             // Refuse a step the runner cannot keep atomic while the current release still runs.
             migration::steps(&package.directory, steps)?;
@@ -477,7 +472,7 @@ impl Manager {
             .get("providers")
             .cloned()
             .unwrap_or_else(|| json!([]));
-        registration["hasUi"] = package.manifest.get("ui").is_some().into();
+        registration["hasUi"] = ui_package.is_some().into();
         registration["incidentCategories"] = package
             .manifest
             .get("incidentCategories")
@@ -572,6 +567,7 @@ impl Manager {
         slot.removed_data_required = None;
         slot.desired_running = true;
         slot.recovery_required = false;
+        slot.recovery_error = None;
         slot.grants_uncertain = None;
         self.journal.save(id, slot)?;
         live.ui = ui_package.and_then(|package| self.ui.publish(package));
@@ -629,6 +625,9 @@ impl Manager {
                         .await
                         .is_ok()
                     {
+                        if RecoveryError::from_io(&error).is_some() {
+                            return Err(error);
+                        }
                         let grants = if uncertain {
                             "grants cleared. Reapprove the required grants"
                         } else {
@@ -777,13 +776,22 @@ impl Manager {
                 let result = self
                     .switch(&installation_id, target, grants, DataPolicy::OpenOnly)
                     .await;
-                match (result, candidate) {
+                let result = match (result, candidate) {
                     (Err(error), Some(candidate)) if lifecycle::incompatible(&error) => {
                         self.switch(&installation_id, candidate, grants, DataPolicy::OpenOnly)
-                            .await?;
+                            .await
                     }
-                    (result, _) => result?,
+                    (result, _) => result,
+                };
+                if let Err(error) = &result {
+                    let mut slot = self.journal.slot(&installation_id)?.clone();
+                    let reason = RecoveryError::from_io(error);
+                    if slot.recovery_required && slot.recovery_error != reason {
+                        slot.recovery_error = reason;
+                        self.journal.save(&installation_id, slot)?;
+                    }
                 }
+                result?;
             }
         }
         Ok(Value::Null)
@@ -843,15 +851,19 @@ impl Manager {
             }
             .await;
             if let Err(e) = result {
+                let mut slot = self.journal.slot(&id)?.clone();
                 if e.get_ref()
                     .is_some_and(|cause| cause.is::<storage::CommittedDataUnavailable>())
                 {
                     // Boot already fenced this slot. Its release and grants still match an offline repair.
+                    if slot.recovery_error.take().is_some() {
+                        self.journal.save(&id, slot)?;
+                    }
                     eprintln!("Installation {id} remains stopped: {e}");
                     continue;
                 }
-                let mut slot = self.journal.slot(&id)?.clone();
                 slot.require_recovery();
+                slot.recovery_error = RecoveryError::from_io(&e);
                 self.journal.save(&id, slot)?;
                 eprintln!("Installation {id} needs recovery: {e}");
             }

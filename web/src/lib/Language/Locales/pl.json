@@ -313,6 +313,7 @@
                 "packageSourceUnavailable": "Źródło pakietów jest nieosiągalne, więc nie można było pobrać wersji. Aplikacja nie została zmieniona.",
                 "networkUnavailable": "Ani katalog aplikacji, ani źródło pakietów nie są osiągalne. Sprawdź połączenie internetowe tego urządzenia. Aplikacja nie została zmieniona.",
                 "incompatibleData": "Wybrana wersja jest niezgodna z zapisanymi danymi aplikacji.",
+                "uiPackageUnavailable": "Nie udało się uruchomić wybranej wersji, ponieważ nie można było załadować jej pakietu interfejsu.",
                 "operationFailed": "Sprawdź bieżący stan aplikacji i spróbuj ponownie.",
                 "approvalRequired": "Wybrana wersja wymaga uprawnień, które nie zostały zatwierdzone. Aplikacja nie została zmieniona.",
                 "revokedAppStopped": "Uprawnienie zostało cofnięte, ale działająca aplikacja nie mogła zastosować zmiany, więc została zatrzymana. Ponów aktywację, aby uruchomić ją z pozostałymi uprawnieniami."
@@ -339,6 +340,7 @@
             "packageSourceUnavailable": "Źródło pakietów jest nieosiągalne, więc nie można było pobrać wersji. Spróbuj ponownie, gdy źródło będzie dostępne.",
             "networkUnavailable": "Ani katalog aplikacji, ani źródło pakietów nie są osiągalne. Sprawdź połączenie internetowe tego urządzenia i spróbuj ponownie.",
             "installFailed": "Instalacja nie powiodła się. Możesz spróbować ponownie.",
+            "uiPackageUnavailable": "Nie udało się uruchomić wybranej wersji, ponieważ nie można było załadować jej pakietu interfejsu.",
             "approvalRequired": "Ta wersja wymaga uprawnień, które nie zostały zatwierdzone, dlatego nie została zainstalowana."
         },
         "grants": {

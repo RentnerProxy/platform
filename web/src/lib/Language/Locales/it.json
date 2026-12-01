@@ -311,6 +311,7 @@
                 "packageSourceUnavailable": "La fonte dei pacchetti non è raggiungibile, quindi non è stato possibile scaricare la versione. L’app non è stata modificata.",
                 "networkUnavailable": "Né il catalogo delle app né la fonte dei pacchetti sono raggiungibili. Controlla la connessione Internet di questo dispositivo. L’app non è stata modificata.",
                 "incompatibleData": "La versione selezionata non è compatibile con i dati salvati.",
+                "uiPackageUnavailable": "La versione selezionata non si è avviata perché non è stato possibile caricare il suo pacchetto di interfaccia.",
                 "operationFailed": "Controlla lo stato attuale dell’app prima di riprovare.",
                 "approvalRequired": "La versione selezionata richiede autorizzazioni non approvate. L’app non è stata modificata.",
                 "revokedAppStopped": "L’autorizzazione è stata revocata, ma l’app in esecuzione non ha potuto applicare la modifica ed è stata quindi arrestata. Riprova l’attivazione per avviarla con le autorizzazioni rimanenti."
@@ -337,6 +338,7 @@
             "packageSourceUnavailable": "La fonte dei pacchetti non è raggiungibile, quindi non è stato possibile scaricare la versione. Riprova quando la fonte sarà disponibile.",
             "networkUnavailable": "Né il catalogo delle app né la fonte dei pacchetti sono raggiungibili. Controlla la connessione Internet di questo dispositivo e riprova.",
             "installFailed": "L’installazione non è riuscita. Puoi riprovare.",
+            "uiPackageUnavailable": "La versione selezionata non si è avviata perché non è stato possibile caricare il suo pacchetto di interfaccia.",
             "approvalRequired": "Questa versione richiede autorizzazioni non approvate, quindi non è stata installata."
         },
         "grants": {
