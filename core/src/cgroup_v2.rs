@@ -130,3 +130,7 @@ fn accepts_only_a_canonical_unified_cgroup_namespace_path() {
         assert!(unified_path(identity).is_err(), "{identity:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/private/cgroup_v2.rs"]
+mod tests;

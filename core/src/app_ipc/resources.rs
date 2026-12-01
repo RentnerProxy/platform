@@ -155,23 +155,19 @@ impl MemoryCgroup {
             std::process::id(),
         )
         .ok_or_else(|| io::Error::other("No delegated app memory controller"))?;
+        Self::create_below(
+            &parent,
+            format!("rentnerproxy-app-{uid}-{generation}"),
+            memory,
+        )
+    }
+
+    fn create_below(parent: &File, name: String, memory: u64) -> io::Result<Self> {
         let parent_dir = Dir::from_std_file(parent.try_clone()?);
-        let name = format!("rentnerproxy-app-{uid}-{generation}");
         parent_dir.create_dir(&name)?;
-        let configure = || {
-            let directory = cgroup_v2::open_directory(&parent, &Path::new("/").join(&name))?;
-            cgroup_v2::open_control(&directory, "memory.max", libc::O_WRONLY)?
-                .write_all(memory.to_string().as_bytes())?;
-            match cgroup_v2::open_control(&directory, "memory.swap.max", libc::O_WRONLY) {
-                Ok(mut swap) => swap.write_all(b"0")?,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-            cgroup_v2::open_control(&directory, "memory.oom.group", libc::O_WRONLY)?
-                .write_all(b"1")?;
-            cgroup_v2::open_control(&directory, "cgroup.procs", libc::O_WRONLY)
-        };
-        match configure() {
+        match cgroup_v2::open_directory(parent, &Path::new("/").join(&name))
+            .and_then(|directory| configure_memory_cgroup(&directory, memory))
+        {
             Ok(procs) => Ok(Self {
                 parent: parent_dir,
                 name,
@@ -183,6 +179,18 @@ impl MemoryCgroup {
             }
         }
     }
+}
+
+fn configure_memory_cgroup(directory: &File, memory: u64) -> io::Result<File> {
+    cgroup_v2::open_control(directory, "memory.max", libc::O_WRONLY)?
+        .write_all(memory.to_string().as_bytes())?;
+    match cgroup_v2::open_control(directory, "memory.swap.max", libc::O_WRONLY) {
+        Ok(mut swap) => swap.write_all(b"0")?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    cgroup_v2::open_control(directory, "memory.oom.group", libc::O_WRONLY)?.write_all(b"1")?;
+    cgroup_v2::open_control(directory, "cgroup.procs", libc::O_WRONLY)
 }
 
 impl Drop for MemoryCgroup {
@@ -353,8 +361,16 @@ fn check_memory(group: u32, budget: u64, deadline: Instant) -> io::Result<()> {
         .ok()
         .filter(|size| *size > 0)
         .ok_or_else(|| io::Error::other("Invalid process memory page size"))?;
-    let mut remaining = budget / page_size;
-    for entry in fs::read_dir("/proc")? {
+    scan_resident_memory(Path::new("/proc"), group, budget / page_size, deadline)
+}
+
+fn scan_resident_memory(
+    proc: &Path,
+    group: u32,
+    mut remaining: u64,
+    deadline: Instant,
+) -> io::Result<()> {
+    for entry in fs::read_dir(proc)? {
         scan_time(deadline)?;
         let entry = entry?;
         if !entry
@@ -478,6 +494,10 @@ fn data_budget_exceeded() -> io::Error {
 }
 
 #[cfg(test)]
+#[path = "../../tests/private/app_ipc_resources.rs"]
+mod resource_boundary_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::{
@@ -490,17 +510,6 @@ mod tests {
     };
 
     const SOCKET_FIXTURE: &str = "RENTNERPROXY_TEST_SCOPED_SOCKET";
-
-    #[test]
-    fn memory_samples_only_charge_the_current_process_group() {
-        let fields = [
-            "S", "1", "25", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0",
-            "0", "0", "0", "65536", "4",
-        ];
-        let stat = format!("32 (fixture worker) {}", fields.join(" "));
-        assert_eq!(resident_pages(stat.as_bytes(), 25), Some(4));
-        assert_eq!(resident_pages(stat.as_bytes(), 26), None);
-    }
 
     #[test]
     fn uses_only_verified_current_or_explicit_parent_domains() {

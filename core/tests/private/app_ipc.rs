@@ -25,6 +25,9 @@ mod root_ui_dispatch;
 #[path = "app_ipc_providers.rs"]
 mod root_provider_dispatch;
 
+#[path = "app_ipc_process.rs"]
+mod watchdog_protocol;
+
 const TOKEN: &str = "Bearer manager-test-token";
 const CREDENTIAL: &str = "Bearer native-app-test-token";
 const CONTEXT: &str = "/platform/v1/context";
