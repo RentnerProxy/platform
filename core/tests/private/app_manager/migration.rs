@@ -318,6 +318,13 @@ async fn privileged_app_data_migrations() {
     );
     runtime::fence_database(UID).await.unwrap();
     assert_released().await;
+    assert_eq!(
+        query(&format!(
+            "SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname = 'rp_app_{UID}';"
+        ))
+        .await,
+        "f"
+    );
     assert_eq!(recorded_version(UID).await.unwrap(), Some(3));
     assert_eq!(query(&missing("cancelled")).await, "t");
 }

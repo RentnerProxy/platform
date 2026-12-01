@@ -14,6 +14,11 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir, MetadataExt};
 
 const MIB: u64 = 1024 * 1024;
+// JavaScriptCore can reserve a 64 GiB cage with a 64 GiB alignment window,
+// plus executable and heap mappings. Linux counts writable reservations
+// against RLIMIT_DATA even when their pages have not been touched.
+const VIRTUAL_RESERVATION_HEADROOM: u64 = 160 * 1024 * MIB;
+const FILE_MAPPING_HEADROOM: u64 = 256 * MIB;
 const FILE_LIMIT: u64 = 128 * MIB;
 const DESCRIPTOR_LIMIT: u64 = 128;
 const DISK_LIMIT: u64 = 512 * MIB;
@@ -105,10 +110,12 @@ impl ChildResources {
                 return Err(io::Error::from_raw_os_error(CGROUP_ATTACH_FAILED));
             }
         } else {
-            // These per-process limits supplement the watchdog's resident-page count.
+            // These limits bound virtual mappings. The watchdog applies the
+            // signed resident budget to the entire process group.
+            let data_limit = self.memory + VIRTUAL_RESERVATION_HEADROOM;
             lower_rlimits(&[
-                (libc::RLIMIT_AS, self.memory + 256 * MIB),
-                (libc::RLIMIT_DATA, self.memory),
+                (libc::RLIMIT_AS, data_limit + FILE_MAPPING_HEADROOM),
+                (libc::RLIMIT_DATA, data_limit),
             ])?;
         }
         Ok(())

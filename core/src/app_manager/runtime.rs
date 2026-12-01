@@ -99,7 +99,16 @@ BEGIN
         PERFORM pg_sleep(0.05);
     END LOOP;
 END;
-$fence$;"
+$fence$;
+BEGIN;
+SELECT format('ALTER ROLE %I CONNECTION LIMIT 4', rolname)
+FROM pg_roles WHERE rolname = 'rp_app_{uid}'
+\gexec
+SELECT format('ALTER ROLE %I IN DATABASE %I SET temp_file_limit TO %L', r.rolname, d.datname, '64MB')
+FROM pg_roles r JOIN pg_database d ON d.datname = r.rolname
+WHERE r.rolname = 'rp_app_{uid}'
+\gexec
+COMMIT;"
     );
     control_sql(&sql).await.map(drop)
 }
