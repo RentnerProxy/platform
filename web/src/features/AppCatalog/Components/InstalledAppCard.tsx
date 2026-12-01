@@ -6,6 +6,7 @@ import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import type { CatalogInstallationView } from '../Types/app-catalog.types.ts'
 import ApprovedGrantList from './ApprovedGrantList.tsx'
+import CatalogCrashLog from './CatalogCrashLog.tsx'
 
 const statusColors = {
     running: 'bg-success-bg text-success-text',
@@ -19,11 +20,13 @@ const statusColors = {
 export default function InstalledAppCard({
     app,
     canManage,
+    canViewDiagnostics,
     onAction,
     onRevoke,
 }: {
     app: CatalogInstallationView
     canManage: boolean
+    canViewDiagnostics: boolean
     onAction: (app: CatalogInstallationView, request: CatalogLifecycleInput) => void
     onRevoke: (app: CatalogInstallationView, grant: CatalogGrant, label: string) => void
 }) {
@@ -140,6 +143,9 @@ export default function InstalledAppCard({
             <div className="basis-full empty:hidden">
                 <ApprovedGrantList app={app} canManage={canManage} onRevoke={onRevoke} />
             </div>
+            {canViewDiagnostics ? (
+                <CatalogCrashLog installationId={installation.installationId} />
+            ) : null}
         </li>
     )
 }

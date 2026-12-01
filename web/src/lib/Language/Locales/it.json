@@ -239,6 +239,14 @@
             "unavailable": "L’elenco locale delle app non è disponibile. Aggiorna per riconnetterti.",
             "empty": "Non ci sono app installate su questo dispositivo.",
             "version": "Versione {{version}}",
+            "crashLog": {
+                "title": "Ultimo registro di arresto anomalo",
+                "loading": "Caricamento del registro di arresto anomalo…",
+                "empty": "Non è disponibile alcun registro di arresto anomalo per questa installazione.",
+                "unavailable": "Impossibile caricare il registro di arresto anomalo.",
+                "generation": "Generazione {{generation}} · output di errore standard",
+                "noStderr": "L’app non ha registrato alcun output di errore standard."
+            },
             "updateTo": "Aggiorna alla versione {{version}}",
             "updateRequiresSource": "La versione {{version}} non è salvata su questo dispositivo. L’aggiornamento richiede la sua fonte dei pacchetti.",
             "reinstall": "Reinstalla {{version}}",

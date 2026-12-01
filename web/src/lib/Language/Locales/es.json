@@ -239,6 +239,14 @@
             "unavailable": "No se puede acceder a la lista local de aplicaciones. Actualiza para volver a conectarte.",
             "empty": "No hay aplicaciones instaladas en este dispositivo.",
             "version": "Versión {{version}}",
+            "crashLog": {
+                "title": "Último registro de fallo",
+                "loading": "Cargando el registro de fallo…",
+                "empty": "No hay ningún registro de fallo para esta instalación.",
+                "unavailable": "No se pudo cargar el registro de fallo.",
+                "generation": "Generación {{generation}} · salida de error estándar",
+                "noStderr": "La aplicación no registró ninguna salida de error estándar."
+            },
             "updateTo": "Actualizar a {{version}}",
             "updateRequiresSource": "La versión {{version}} no está guardada en este dispositivo. Para actualizar se necesita su fuente de paquetes.",
             "reinstall": "Reinstalar {{version}}",

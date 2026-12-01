@@ -237,6 +237,14 @@
             "unavailable": "Die lokale App-Liste ist nicht erreichbar. Aktualisiere die Ansicht, um die Verbindung wiederherzustellen.",
             "empty": "Auf dieser Appliance sind keine Apps installiert.",
             "version": "Version {{version}}",
+            "crashLog": {
+                "title": "Letztes Absturzprotokoll",
+                "loading": "Absturzprotokoll wird geladen …",
+                "empty": "Für diese Installation liegt kein Absturzprotokoll vor.",
+                "unavailable": "Das Absturzprotokoll konnte nicht geladen werden.",
+                "generation": "Generation {{generation}} · Standardfehlerausgabe",
+                "noStderr": "Die App hat keine Standardfehlerausgabe aufgezeichnet."
+            },
             "updateTo": "Auf {{version}} aktualisieren",
             "updateRequiresSource": "Version {{version}} ist nicht auf dieser Appliance gespeichert. Das Update benötigt die Paketquelle.",
             "reinstall": "{{version}} erneut installieren",

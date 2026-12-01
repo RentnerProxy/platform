@@ -79,6 +79,8 @@ fn launch(uid: u32, executable: PathBuf, data_directory: PathBuf) -> LaunchConfi
             ui_bridge: None,
         },
         startup_timeout_ms: None,
+        drain_timeout_ms: None,
+        stderr_fd: None,
         process_limit: None,
         providers: Vec::new(),
     }
@@ -1753,6 +1755,7 @@ async fn privileged_generation_launches_restricted_child_and_revokes_listener() 
             HeaderValue::from_static(TOKEN),
             async {
                 let _ = stopped.await;
+                StopMode::Graceful
             },
         )
         .await

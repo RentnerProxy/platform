@@ -724,7 +724,10 @@ impl Manager {
             });
             // Fence even when the journal refused the recovery state: stopping the app and
             // retiring its generation does not depend on that write.
-            let fenced = self.fence(id).await.map(drop);
+            let fenced = self
+                .fence_with(id, super::StopMode::Immediate)
+                .await
+                .map(drop);
             return Err(fail_closed(error, recorded, fenced));
         }
         Ok(())

@@ -21,7 +21,7 @@ use tokio::time::{timeout, timeout_at};
 
 use crate::app_install::is_record_id as record_id;
 pub use process::run_app_watchdog;
-pub(crate) use process::{has_exited, restrict_child};
+pub(crate) use process::{DRAIN_CLEANUP_BUDGET, StopMode, has_exited, restrict_child};
 pub(crate) use provision::existing_database_password;
 pub use provision::run_app_provision;
 
@@ -70,6 +70,8 @@ struct LaunchConfig {
     platform_api: String,
     ui_bridge: Option<String>,
     startup_timeout_ms: Option<u64>,
+    drain_timeout_ms: Option<u64>,
+    stderr_fd: Option<std::os::fd::RawFd>,
     process_limit: Option<u8>,
     /// The versions the manager negotiated for this app, which must lie inside its ranges.
     negotiated: NegotiatedVersions,
@@ -115,6 +117,9 @@ impl LaunchConfig {
             || self
                 .startup_timeout_ms
                 .is_some_and(|milliseconds| !(100..=120_000).contains(&milliseconds))
+            || self
+                .drain_timeout_ms
+                .is_some_and(|milliseconds| !(100..=120_000).contains(&milliseconds))
         {
             return Err(io::Error::other("Invalid app launch identity"));
         }
@@ -122,6 +127,11 @@ impl LaunchConfig {
             return Err(io::Error::other("Invalid app provider profiles"));
         }
         filesystem::validate_child_paths(self)
+    }
+
+    fn drain_timeout(&self) -> Duration {
+        self.drain_timeout_ms
+            .map_or(Duration::ZERO, Duration::from_millis)
     }
 }
 
@@ -252,8 +262,8 @@ async fn run() -> io::Result<()> {
     let token = filesystem::bridge_authorization(Path::new(&token_path))?;
     let stop = async {
         tokio::select! {
-            _ = manager.revoked() => {},
-            _ = crate::shutdown::wait_for_shutdown() => {},
+            mode = manager.stop_request() => mode,
+            _ = crate::shutdown::wait_for_shutdown() => StopMode::Appliance,
         }
     };
     let controller = env::current_exe()?;
@@ -277,8 +287,9 @@ async fn run_generation(
     config: LaunchConfig,
     paths: RuntimePaths<'_>,
     token: HeaderValue,
-    stop: impl Future<Output = ()>,
+    stop: impl Future<Output = StopMode>,
 ) -> io::Result<()> {
+    let stderr = process::take_stderr(config.stderr_fd)?;
     let core_credential = credential()?;
     let mut app_credential = credential()?;
     while core_credential == app_credential {
@@ -326,22 +337,23 @@ async fn run_generation(
     let mut watchdog = tokio::select! {
         biased;
         _ = &mut stop => return Ok(()),
-        result = timeout_at(launch_deadline, process::Watchdog::start(paths.controller, &config, &descriptor, &sockets.lock, handoff_deadline)) => result??,
+        result = timeout_at(launch_deadline, process::Watchdog::start(paths.controller, &config, &descriptor, &sockets.lock, stderr.as_ref(), handoff_deadline)) => result??,
     };
+    drop(stderr);
 
     let startup_timeout = config
         .startup_timeout_ms
         .map_or(STARTUP_TIMEOUT, Duration::from_millis);
     let mut ready = false;
-    let child_exited = tokio::select! {
+    let (mode, child_exited) = tokio::select! {
         biased;
-        _ = &mut stop => Ok(false),
-        _ = lease::maintain(&state, deadline) => Ok(false),
-        result = watchdog.wait() => result.and_then(process::app_exit).map(|()| true),
-        result = gateway::serve(listener, Arc::clone(&state)) => result.map(|()| false),
-        result = announce_when_ready(&bootstrap, &state, &config, startup_timeout, &mut ready) => result.map(|()| false),
+        mode = &mut stop => (mode, Ok(false)),
+        _ = lease::maintain(&state, deadline) => (StopMode::Immediate, Ok(false)),
+        result = watchdog.wait() => (StopMode::Immediate, result.and_then(process::app_exit).map(|()| true)),
+        result = gateway::serve(listener, Arc::clone(&state)) => (StopMode::Immediate, result.map(|()| false)),
+        result = announce_when_ready(&bootstrap, &state, &config, startup_timeout, &mut ready) => (StopMode::Immediate, result.map(|()| false)),
     };
-    let stopped = watchdog.stop().await;
+    let stopped = watchdog.stop(mode, config.drain_timeout()).await;
     if child_exited? && !ready {
         return Err(io::Error::other("Native app exited before readiness"));
     }

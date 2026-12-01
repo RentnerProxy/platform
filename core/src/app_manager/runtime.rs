@@ -1,14 +1,19 @@
 use super::{
     bad,
+    crash_log::{Capture, CrashLogs},
     gateway::{Gateway, lease},
     journal::Slot,
 };
 use crate::app_install::StagedPackage;
+use crate::app_ipc::{DRAIN_CLEANUP_BUDGET, StopMode};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     io,
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::process::CommandExt,
+    },
     path::Path,
     process::Stdio,
     sync::Arc,
@@ -17,7 +22,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin, Command},
-    sync::Mutex,
+    sync::{Mutex, watch},
     task::JoinHandle,
     time::{Instant, sleep_until, timeout, timeout_at},
 };
@@ -152,13 +157,14 @@ pub(super) async fn purge_database(uid: u32) -> io::Result<()> {
         "DROP DATABASE IF EXISTS rp_app_{uid};\nDROP ROLE IF EXISTS rp_app_{uid};\nDROP ROLE IF EXISTS rp_migrate_{uid};"
     )).await.map(drop)
 }
-fn inherit_writer(command: &mut Command, guard: &File) {
-    let fd = guard.as_raw_fd();
+fn inherit_descriptors<const N: usize>(command: &mut Command, descriptors: [RawFd; N]) {
     // Only the forked helper changes its FD flags. Its app child closes extra descriptors before exec.
     unsafe {
         command.as_std_mut().pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                return Err(io::Error::last_os_error());
+            for fd in descriptors {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -176,7 +182,7 @@ pub(super) async fn provision(uid: u32, database: bool, guard: &File) -> io::Res
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    inherit_writer(&mut command, guard);
+    inherit_descriptors(&mut command, [guard.as_raw_fd()]);
     let status = timeout(Duration::from_secs(70), command.status()).await??;
     if status.success() {
         Ok(())
@@ -189,6 +195,9 @@ pub(super) struct Running {
     child: Child,
     pipe: Option<ChildStdin>,
     renewal: Option<Renewal>,
+    stderr: Option<Capture>,
+    drain_timeout: Duration,
+    crashed: bool,
     /// Display name from the verified manifest of the running release.
     pub name: Option<String>,
     pub ui: Option<super::ui::Publication>,
@@ -287,6 +296,9 @@ impl Running {
             child,
             pipe: None,
             renewal: None,
+            stderr: None,
+            drain_timeout: Duration::ZERO,
+            crashed: false,
             name: None,
             ui: None,
             providers: None,
@@ -299,19 +311,24 @@ impl Running {
         package: &StagedPackage,
         guard: &File,
         renewal: Renewal,
+        logs: CrashLogs,
     ) -> io::Result<Self> {
         let m = &package.manifest;
         let data = Path::new(USERS).join(slot.uid.to_string()).join("data");
         let requirements = &m["requires"];
         let negotiated = crate::app_install::negotiate_manifest_versions(m)?;
         let negotiated = json!({"appProtocol":negotiated.app_protocol,"platformApi":negotiated.platform_api,"uiBridge":negotiated.ui_bridge});
+        let startup_ms = time_limit(m, "startupTimeoutMs")?;
+        let drain_ms = time_limit(m, "drainTimeoutMs")?;
+        let (stderr, sender) = logs.capture(id, slot.generation)?;
         let mut frame = serde_json::to_vec(&json!({
             "appId":slot.app_id,"installationId":id,"generation":slot.generation,"uid":slot.uid,"gid":slot.uid,
             "executable":package.directory.join("bin/app"), "dataDirectory":data,
             "databaseUrlFile":m.get("data").map(|_|data.join("database-url")),
             "runtimeProfile":requirements["runtimeProfile"],"appProtocol":requirements["appProtocol"],
             "platformApi":requirements["platformApi"],"uiBridge":requirements.get("uiBridge"),
-            "startupTimeoutMs":m["resources"]["startupTimeoutMs"].as_f64().map(|v|v as u64),
+            "startupTimeoutMs":startup_ms, "drainTimeoutMs":drain_ms,
+            "stderrFd":sender.as_raw_fd(),
             "processLimit":m["resources"]["processLimit"].as_f64().map(|v|v as u64),
             "providers":m.get("providers").cloned().unwrap_or_else(|| json!([])),
             "negotiated":negotiated
@@ -330,9 +347,10 @@ impl Running {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        inherit_writer(&mut command, guard);
+        inherit_descriptors(&mut command, [guard.as_raw_fd(), sender.as_raw_fd()]);
         let mut child = command.spawn()?;
-        let mut pipe = child
+        drop(sender);
+        let pipe = child
             .stdin
             .take()
             .ok_or_else(|| bad("Missing broker pipe"))?;
@@ -340,35 +358,44 @@ impl Running {
             .stdout
             .take()
             .ok_or_else(|| bad("Missing readiness pipe"))?;
-        let ms = m["resources"]["startupTimeoutMs"]
-            .as_f64()
-            .filter(|v| v.fract() == 0.0 && (100.0..=120000.0).contains(v))
-            .map(|v| v as u64)
-            .ok_or_else(|| bad("Missing startup limit"))?;
-        timeout(Duration::from_millis(ms), async {
-            pipe.write_all(&frame).await?;
+        let mut live = Self {
+            child,
+            pipe: Some(pipe),
+            renewal: Some(renewal),
+            stderr: Some(stderr),
+            drain_timeout: Duration::from_millis(drain_ms),
+            crashed: false,
+            name: m["display"]["name"].as_str().map(str::to_owned),
+            ui: None,
+            providers: None,
+        };
+        let ready = timeout(Duration::from_millis(startup_ms), async {
+            live.pipe
+                .as_mut()
+                .expect("broker pipe")
+                .write_all(&frame)
+                .await?;
             let mut ready = [0; 6];
             output.read_exact(&mut ready).await?;
-            if &ready != b"ready\n" || child.try_wait()?.is_some() {
+            if &ready != b"ready\n" || live.child.try_wait()?.is_some() {
                 return Err(bad("App failed readiness"));
             }
             Ok(())
         })
-        .await??;
-        Ok(Self {
-            child,
-            pipe: Some(pipe),
-            renewal: Some(renewal),
-            name: m["display"]["name"].as_str().map(str::to_owned),
-            ui: None,
-            providers: None,
-        })
+        .await
+        .map_err(io::Error::from)
+        .flatten();
+        if let Err(error) = ready {
+            live.crashed = true;
+            let _ = live.stop(StopMode::Immediate, None).await;
+            return Err(error);
+        }
+        Ok(live)
     }
     pub fn exited(&mut self) -> io::Result<bool> {
-        Ok(
-            self.child.try_wait()?.is_some()
-                || self.renewal.as_ref().is_some_and(Renewal::finished),
-        )
+        self.crashed |= self.child.try_wait()?.is_some()
+            || self.renewal.as_ref().is_some_and(Renewal::finished);
+        Ok(self.crashed)
     }
     pub async fn activate(&self, gateway: &Gateway, identity: &Value) -> io::Result<()> {
         self.renewal
@@ -377,21 +404,82 @@ impl Running {
             .activate(gateway, identity)
             .await
     }
-    pub fn close(&mut self) {
+    pub fn quiesce(&mut self) {
         // Withdraw both publications first, so no caller reaches a stopping generation.
         self.ui.take();
         self.providers.take();
         self.renewal.take();
-        self.pipe.take();
     }
-    pub async fn stop(mut self) -> io::Result<()> {
-        self.close();
-        timeout(Duration::from_secs(10), self.child.wait()).await??;
+    pub fn drain_time(&self, mode: StopMode) -> Duration {
+        mode.drain_time(self.drain_timeout)
+    }
+
+    pub async fn stop(
+        mut self,
+        mode: StopMode,
+        deadline: Option<(watch::Receiver<Instant>, Instant)>,
+    ) -> io::Result<()> {
+        self.quiesce();
+        let mode = if self.crashed {
+            StopMode::Immediate
+        } else {
+            mode
+        };
+        let result = self.wait_stopped(mode, deadline).await;
+        if self.crashed
+            && let Some(stderr) = self.stderr.take()
+        {
+            stderr.publish().await;
+        }
+        result
+    }
+
+    async fn wait_stopped(
+        &mut self,
+        mode: StopMode,
+        deadline: Option<(watch::Receiver<Instant>, Instant)>,
+    ) -> io::Result<()> {
+        if let (Some(signal), Some(pipe)) = (mode.signal(), self.pipe.as_mut()) {
+            let _ = pipe.write_u8(signal).await;
+        } else {
+            self.pipe.take();
+        }
+        let budget = self.drain_time(mode) + DRAIN_CLEANUP_BUDGET + Duration::from_secs(2);
+        tokio::select! {
+            biased;
+            result = timeout(budget, self.child.wait()) => { result??; }
+            _ = shortened_deadline(deadline) => {
+                // The independent watchdog abandons its grace period when the broker disappears.
+                self.child.start_kill()?;
+                timeout(DRAIN_CLEANUP_BUDGET, self.child.wait()).await??;
+            }
+        }
         Ok(())
     }
 }
+
 impl Drop for Running {
     fn drop(&mut self) {
-        self.close();
+        self.quiesce();
+        self.pipe.take();
     }
+}
+
+fn time_limit(manifest: &Value, name: &str) -> io::Result<u64> {
+    manifest["resources"][name]
+        .as_f64()
+        .filter(|v| v.fract() == 0.0 && (100.0..=120_000.0).contains(v))
+        .map(|v| v as u64)
+        .ok_or_else(|| bad("Invalid app lifecycle timeout"))
+}
+
+async fn shortened_deadline(deadline: Option<(watch::Receiver<Instant>, Instant)>) {
+    if let Some((mut deadline, original)) = deadline {
+        while deadline.changed().await.is_ok() {
+            if *deadline.borrow_and_update() < original {
+                return;
+            }
+        }
+    }
+    std::future::pending().await
 }

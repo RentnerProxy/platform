@@ -239,6 +239,14 @@
             "unavailable": "La liste locale des applications est indisponible. Actualisez pour rétablir la connexion.",
             "empty": "Aucune application n’est installée sur cet appareil.",
             "version": "Version {{version}}",
+            "crashLog": {
+                "title": "Dernier journal de plantage",
+                "loading": "Chargement du journal de plantage…",
+                "empty": "Aucun journal de plantage n’est disponible pour cette installation.",
+                "unavailable": "Impossible de charger le journal de plantage.",
+                "generation": "Génération {{generation}} · sortie d’erreur standard",
+                "noStderr": "L’application n’a enregistré aucune sortie d’erreur standard."
+            },
             "updateTo": "Mettre à jour vers {{version}}",
             "updateRequiresSource": "La version {{version}} n’est pas stockée sur cet appareil. La mise à jour nécessite sa source de paquets.",
             "reinstall": "Réinstaller {{version}}",

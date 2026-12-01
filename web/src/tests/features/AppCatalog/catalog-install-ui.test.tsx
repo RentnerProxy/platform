@@ -56,6 +56,15 @@ const ready: CatalogSnapshot = {
 let snapshot = ready
 let apps: AppUiSummary[] = []
 const refreshApps = mock(async () => [])
+const getCrashLog = mock(
+    async (_request: {
+        data: string
+        signal: AbortSignal
+    }): Promise<{
+        generation: number
+        stderr: string
+    } | null> => null,
+)
 
 const proxyHosts = [
     { id: '2f9c4b1e-6a3d-4e8f-9b7c-0d1e2f3a4b5c', hostname: 'app.example.com', enabled: true },
@@ -64,6 +73,7 @@ const proxyHosts = [
 
 await mock.module('@/features/AppCatalog/middleware.ts', () => ({
     getAppCatalogHandler: () => Promise.resolve(snapshot),
+    getAppCatalogCrashLogHandler: getCrashLog,
     getAppCatalogProxyHostsHandler: () => Promise.resolve(proxyHosts),
 }))
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
@@ -130,6 +140,49 @@ async function mountCatalog() {
         },
     }
 }
+
+test('reads an inactive app crash log only when opened and displays stderr as text', async () => {
+    snapshot = { ...ready, installations: [{ ...current, state: 'disabled' }] }
+    apps = []
+    const stderr = '<em>stderr output</em>\nLast line'
+    getCrashLog.mockClear()
+    getCrashLog.mockResolvedValueOnce({ generation: 1, stderr })
+    const { container, unmount } = await mountCatalog()
+    try {
+        await waitFor(() => container.querySelector('summary')?.textContent === 'Last crash log')
+        const details = container.querySelector('details')!
+        expect(getCrashLog).not.toHaveBeenCalled()
+
+        await act(async () => {
+            details.open = true
+        })
+        await waitFor(() => details.querySelector('pre')?.textContent === stderr)
+        expect(getCrashLog).toHaveBeenCalledWith({
+            data: current.installationId,
+            signal: expect.any(AbortSignal),
+        })
+        expect(details.querySelector('pre em')).toBeNull()
+
+        await act(async () => {
+            details.open = false
+        })
+        expect(details.querySelector('pre')).toBeNull()
+
+        await act(async () => {
+            details.open = true
+        })
+        await waitFor(
+            () =>
+                details.textContent?.includes(
+                    'No crash log is available for this installation.',
+                ) === true,
+        )
+        expect(details.querySelector('pre')).toBeNull()
+        expect(getCrashLog).toHaveBeenCalledTimes(2)
+    } finally {
+        await unmount()
+    }
+})
 
 test('installs the signed selection and opens it after authorized app discovery', async () => {
     snapshot = ready

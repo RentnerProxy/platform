@@ -25,6 +25,7 @@ import {
 } from '@/server/AppRuntime/catalog/http.server.ts'
 import {
     nativeAppCatalog,
+    nativeCatalogCrashLog,
     nativeCatalogInstall,
     nativeCatalogLifecycle,
     nativeCatalogTargetCheck,
@@ -721,6 +722,32 @@ describe('native signed catalog wire contract', () => {
                     method: 'POST',
                     body: JSON.stringify(environment),
                 }),
+            )
+        } finally {
+            replies.mockRestore()
+        }
+    })
+
+    test('reads a maximally JSON-escaped crash log over the socket and maps a missing log', async () => {
+        const { installationId, generation } = installation
+        const signal = AbortSignal.timeout(1_000)
+        const crashLog = { generation, stderr: '\u0000'.repeat(64 * 1024) }
+        const replies = spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(Response.json(crashLog))
+            .mockResolvedValueOnce(new Response(null, { status: 404 }))
+            .mockResolvedValueOnce(
+                Response.json({ ...crashLog, stderr: 'a'.repeat(64 * 1024 + 1) }),
+            )
+        try {
+            await expect(nativeCatalogCrashLog(installationId, signal)).resolves.toEqual(crashLog)
+            await expect(nativeCatalogCrashLog(installationId, signal)).resolves.toBeNull()
+            await expect(nativeCatalogCrashLog(installationId, signal)).rejects.toBe(
+                uiProblems.unavailable,
+            )
+            expect(replies).toHaveBeenNthCalledWith(
+                1,
+                `http://localhost/v1/catalog/crash-log/${installationId}`,
+                expect.objectContaining({ unix: '/run/rentnerproxy/app-ui/web.sock', signal }),
             )
         } finally {
             replies.mockRestore()

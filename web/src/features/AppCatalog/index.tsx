@@ -105,6 +105,7 @@ export default function AppCatalogPage() {
                                 key={app.installation.installationId}
                                 app={app}
                                 canManage={state.canManage}
+                                canViewDiagnostics={state.isConnected}
                                 onAction={handler.handleAction}
                                 onRevoke={handler.handleRevoke}
                             />
@@ -124,6 +125,7 @@ export default function AppCatalogPage() {
                                 key={app.installation.installationId}
                                 app={app}
                                 canManage={state.canManage}
+                                canViewDiagnostics={state.isConnected}
                                 onAction={handler.handleAction}
                                 onRevoke={handler.handleRevoke}
                             />
