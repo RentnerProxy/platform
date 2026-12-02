@@ -202,7 +202,10 @@ fn recovery_of_a_newer_v2_archive_retains_the_destinations_root_history() {
     ))]
     let restored = {
         let target = destination.prepare_recovery(&archive_path).unwrap();
-        assert!(!target.listings().unwrap()[0].omits(ID, VERSION, 2));
+        let listings = target.listings().unwrap();
+        assert_eq!(listings.len(), 1);
+        assert_eq!(listings[0].revision(), 2);
+        assert!(!listings[0].omits(ID, VERSION, 2));
         target.publish().unwrap();
         store.path()
     };
@@ -269,7 +272,10 @@ fn recovery_advances_a_local_checkpoint_to_the_new_bundled_root() {
     ))]
     let restored = {
         let target = destination.prepare_recovery(&archive_path).unwrap();
-        assert!(!target.listings().unwrap()[0].omits(ID, VERSION, 2));
+        let listings = target.listings().unwrap();
+        assert_eq!(listings.len(), 1);
+        assert_eq!(listings[0].revision(), 2);
+        assert!(!listings[0].omits(ID, VERSION, 2));
         target.publish().unwrap();
         store.path()
     };

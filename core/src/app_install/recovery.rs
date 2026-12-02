@@ -54,6 +54,11 @@ impl ReleaseListing {
         Self::from_verified_document(&parse_json(catalog.catalog_bytes())?)
     }
 
+    #[cfg(test)]
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub(crate) fn omits(&self, app_id: &str, version: &str, recorded_revision: u64) -> bool {
         self.revision >= recorded_revision
             && self
