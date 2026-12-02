@@ -55,8 +55,10 @@ case $# in
         app_tests=$(realpath "$2")
         controller=$(realpath "$3")
         profiles=$(realpath "$4")
+        # Child controllers with a cleared environment use the working directory for profiles.
         coverage_mount=(
             --mount "type=bind,source=$profiles,target=/profiles"
+            --workdir /profiles
             --env 'LLVM_PROFILE_FILE=/profiles/greeting-%p-%m.profraw'
         )
         ;;

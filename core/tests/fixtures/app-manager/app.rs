@@ -10,9 +10,22 @@ use std::{
 
 static TERMINATED: AtomicBool = AtomicBool::new(false);
 const SIGTERM: i32 = 15;
+const RLIMIT_FSIZE: u32 = 1;
+const RLIMIT_CORE: u32 = 4;
+const RLIMIT_NOFILE: u32 = 7;
+const PR_GET_DUMPABLE: i32 = 3;
+const PR_SET_DUMPABLE: i32 = 4;
+
+#[repr(C)]
+struct Limit {
+    current: u64,
+    maximum: u64,
+}
 
 unsafe extern "C" {
     fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
+    fn getrlimit(resource: u32, limit: *mut Limit) -> i32;
+    fn prctl(operation: i32, ...) -> i32;
 }
 
 extern "C" fn terminate(_: i32) {
@@ -20,6 +33,34 @@ extern "C" fn terminate(_: i32) {
 }
 
 fn main() {
+    // The test executable runs after exec as the managed app user.
+    for (resource, maximum) in [
+        (RLIMIT_NOFILE, 128),
+        (RLIMIT_FSIZE, 128 * 1024 * 1024),
+        (RLIMIT_CORE, 0),
+    ] {
+        let mut limit = Limit {
+            current: 0,
+            maximum: 0,
+        };
+        assert_eq!(unsafe { getrlimit(resource, &mut limit) }, 0);
+        assert!(limit.maximum <= maximum);
+        assert!(limit.current <= limit.maximum);
+    }
+    // Linux permits a host policy to retain root-only dumpability for restricted executables.
+    assert!(matches!(
+        unsafe { prctl(PR_GET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) },
+        0 | 2
+    ));
+    match std::fs::read_to_string("/proc/self/coredump_filter") {
+        Ok(filter) => assert_eq!(u32::from_str_radix(filter.trim(), 16).unwrap(), 0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("Could not inspect the app's core dump filter: {error}"),
+    }
+    assert_eq!(
+        unsafe { prctl(PR_SET_DUMPABLE, 1usize, 0usize, 0usize, 0usize) },
+        -1
+    );
     // The test fixture is single-threaded and the handler only stores a flag.
     unsafe { signal(SIGTERM, terminate) };
     let mut bootstrap = String::new();

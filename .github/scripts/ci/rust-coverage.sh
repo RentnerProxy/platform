@@ -25,6 +25,7 @@ if [[ ${1:-} == --privileged-app-ipc ]]; then
 
     # Run only the app IPC fixtures that need real UID changes. The container
     # receives test executables and a profile directory, with no network or source tree.
+    # Sandbox helpers clear their environment, so their default profile path is relative.
     runner=(
         docker run --rm --network none --read-only --user 0:0
         --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID \
@@ -33,6 +34,7 @@ if [[ ${1:-} == --privileged-app-ipc ]]; then
         --mount "type=bind,source=$profiles/ipc-tests,target=/ipc-tests,readonly" \
         --mount "type=bind,source=$profiles/controller,target=/controller,readonly" \
         --mount "type=bind,source=$profiles/data,target=/profiles" \
+        --workdir /profiles \
         --env LLVM_PROFILE_FILE=/profiles/app-ipc-%p-%m.profraw \
         --env RENTNERPROXY_TEST_CONTROLLER=/controller
     )

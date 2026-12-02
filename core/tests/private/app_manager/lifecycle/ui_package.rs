@@ -48,7 +48,11 @@ pub(super) async fn check_failed_first_install(
     assert!(!storage::directory(FIRST_INSTALL_UID).exists());
 
     let installed = install(healthy).await;
-    assert_eq!(installed["install"]["status"], "installed", "{installed}");
+    if installed["install"]["status"] != "installed" {
+        let path = format!("/v1/catalog/crash-log/{id}");
+        let (_, diagnostics) = ui::tests::fixture_request("GET", &path, "", b"").await;
+        panic!("Healthy fixture app did not install: {installed}; {diagnostics}");
+    }
     assert_eq!(installed["install"]["installationId"], id);
     let slot = &manager_status().await.unwrap()[&id];
     assert_eq!(slot["generation"], 1);

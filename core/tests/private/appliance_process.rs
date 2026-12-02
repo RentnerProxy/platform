@@ -1,4 +1,7 @@
-use std::{fs, path::Path};
+use std::{
+    fs::{self, File},
+    path::Path,
+};
 
 use super::{Consumers, inspect_live_entry, is_app, parse_status, verify_writers_stopped};
 
@@ -252,7 +255,7 @@ fn hidden_group_requires_a_complete_cgroup_thread_census() {
     let run = || {
         super::hidden_group_has_writer(
             proc,
-            &cgroup,
+            || File::open(&cgroup),
             40,
             std::time::Instant::now() + super::SCAN_BUDGET,
             &is_app,
@@ -266,6 +269,7 @@ fn hidden_group_requires_a_complete_cgroup_thread_census() {
     fs::write(cgroup.join("cgroup.threads"), "0\n3\n40\n41\n41\n42\n").unwrap();
     write_status(proc, "41", "S", [0; 4]);
     fs::write(proc.join("41/status"), "State: S\nTgid: 40\nUid: 0 0 0 0\n").unwrap();
+    fs::write(proc.join("41/cgroup"), "0::/\n").unwrap();
     write_status(proc, "42", "S", [0; 4]);
     fs::write(
         proc.join("42/status"),
@@ -298,7 +302,7 @@ fn hidden_group_requires_a_complete_cgroup_thread_census() {
     fs::write(proc.join("40/cgroup"), "0::/\n").unwrap();
     let changed = super::hidden_group_has_writer(
         proc,
-        &cgroup,
+        || File::open(&cgroup),
         40,
         std::time::Instant::now() + super::SCAN_BUDGET,
         &|_| {
@@ -308,5 +312,17 @@ fn hidden_group_requires_a_complete_cgroup_thread_census() {
     );
     assert!(changed.is_err());
     fs::write(&leader, "State: S\nTgid: 40\nThreads: 1\nUid: 0 0 0 0\n").unwrap();
+    assert!(run().is_err());
+
+    let nested = cgroup.join("apps").join("manager");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("cgroup.type"), "domain\n").unwrap();
+    fs::write(nested.join("cgroup.threads"), "40\n41\n").unwrap();
+    fs::write(&leader, "State: Z\nTgid: 40\nThreads: 2\n").unwrap();
+    fs::write(proc.join("40/cgroup"), "0::/apps/manager\n").unwrap();
+    assert!(run().is_err()); // The sibling still names the namespace root.
+    fs::write(proc.join("41/cgroup"), "0::/apps/manager\n").unwrap();
+    assert!(!run().unwrap());
+    fs::write(nested.join("cgroup.threads"), "40\n").unwrap();
     assert!(run().is_err());
 }

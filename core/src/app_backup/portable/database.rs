@@ -153,11 +153,13 @@ pub(super) fn restore(uid: u32, input: &Path) -> io::Result<()> {
     let password = native_password(&app)?;
     let temporary = temporary_password()?;
     // SCRAM expiry limits new logins. The single-transaction restore uses one
-    // authenticated connection, bounded by the transfer deadline and the fence.
+    // authenticated connection, bounded by the transfer deadline and the fence. The
+    // offline restore can rebuild indexes larger than the normal app spill budget.
     let prepare = format!(
         "{PASSWORD_SQL_SETTINGS}\
         BEGIN;\n\
         GRANT :\"owner\" TO :\"role\" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;\n\
+        ALTER ROLE :\"role\" IN DATABASE :\"role\" RESET temp_file_limit;\n\
         SELECT (clock_timestamp() + interval '11 minutes')::text AS expires \\gset\n\
         ALTER ROLE :\"role\" WITH LOGIN CONNECTION LIMIT 1 PASSWORD :'portable_password' VALID UNTIL :'expires';\n\
         COMMIT;\n"
@@ -173,6 +175,7 @@ pub(super) fn restore(uid: u32, input: &Path) -> io::Result<()> {
         BEGIN;\n\
         REVOKE :\"owner\" FROM :\"role\";\n\
         ALTER ROLE :\"role\" WITH NOLOGIN CONNECTION LIMIT 4 PASSWORD :'portable_password' VALID UNTIL 'infinity';\n\
+        ALTER ROLE :\"role\" IN DATABASE :\"role\" SET temp_file_limit TO '64MB';\n\
         COMMIT;\n"
     );
     let revoked = sql("postgres", Some(&app), &[], &finish, Some(&password));

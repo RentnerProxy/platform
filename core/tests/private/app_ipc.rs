@@ -25,6 +25,9 @@ mod root_ui_dispatch;
 #[path = "app_ipc_providers.rs"]
 mod root_provider_dispatch;
 
+#[path = "app_ipc_process.rs"]
+mod watchdog_protocol;
+
 const TOKEN: &str = "Bearer manager-test-token";
 const CREDENTIAL: &str = "Bearer native-app-test-token";
 const CONTEXT: &str = "/platform/v1/context";
@@ -81,9 +84,27 @@ fn launch(uid: u32, executable: PathBuf, data_directory: PathBuf) -> LaunchConfi
         startup_timeout_ms: None,
         drain_timeout_ms: None,
         stderr_fd: None,
+        memory_mib: None,
         process_limit: None,
         providers: Vec::new(),
     }
+}
+
+#[test]
+fn decodes_the_manager_memory_budget_and_older_launch_frames() {
+    let launch = launch(TEST_UID, "/package/bin/app".into(), "/app/data".into());
+    let mut frame = serde_json::to_value(launch).unwrap();
+    let fields = frame.as_object_mut().unwrap();
+    assert_eq!(
+        fields.insert("memoryMiB".into(), json!(256)),
+        Some(Value::Null)
+    );
+    let configured: LaunchConfig = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(configured.memory_mib, Some(256));
+
+    frame.as_object_mut().unwrap().remove("memoryMiB");
+    let legacy: LaunchConfig = serde_json::from_value(frame).unwrap();
+    assert_eq!(legacy.memory_mib, None);
 }
 
 fn lease_expiry(remaining: Duration) -> Value {
@@ -897,7 +918,7 @@ async fn verifies_both_unix_peer_identities() {
 }
 
 #[tokio::test]
-async fn closing_generation_cancels_event_stream_in_both_directions() {
+async fn event_stream_capacity_tracks_the_stream_lifetime() {
     use hyper::body::{Body, Frame};
     use std::{
         pin::Pin,
@@ -935,68 +956,102 @@ async fn closing_generation_cancels_event_stream_in_both_directions() {
     let scratch = Scratch::create(&env::temp_dir());
     let backend = scratch.path("gateway.sock");
     let listener = UnixListener::bind(&backend).unwrap();
-    let (upstream_close, closed) = oneshot::channel();
+    let (opened, mut streams) = mpsc::channel(5);
     let runner = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let upstream_close = std::sync::Mutex::new(Some(upstream_close));
-        let service = service_fn(move |request: Request<hyper::body::Incoming>| {
-            assert_eq!(request.headers()["last-event-id"], "event_cursor");
-            std::future::ready(Ok::<_, Infallible>(
-                Response::builder()
-                    .header("content-type", "text/event-stream")
-                    .body(FixtureStream {
-                        event: Some(Bytes::from_static(b"id: resumed\n\n")),
-                        closed: upstream_close.lock().unwrap().take(),
-                    })
-                    .unwrap(),
-            ))
-        });
-        let _ = server::conn::http1::Builder::new()
-            .serve_connection(TokioIo::new(stream), service)
-            .await;
+        let mut connections = tokio::task::JoinSet::new();
+        for _ in 0..5 {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (upstream_close, closed) = oneshot::channel();
+            opened.send(closed).await.unwrap();
+            connections.spawn(async move {
+                let upstream_close = std::sync::Mutex::new(Some(upstream_close));
+                let service = service_fn(move |request: Request<hyper::body::Incoming>| {
+                    assert_eq!(request.headers()["last-event-id"], "event_cursor");
+                    std::future::ready(Ok::<_, Infallible>(
+                        Response::builder()
+                            .header("content-type", "text/event-stream")
+                            .body(FixtureStream {
+                                event: Some(Bytes::from_static(b"id: resumed\n\n")),
+                                closed: upstream_close.lock().unwrap().take(),
+                            })
+                            .unwrap(),
+                    ))
+                });
+                let _ = server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+        while let Some(result) = connections.join_next().await {
+            result.unwrap();
+        }
     });
     let socket = scratch.path("core.sock");
     let broker = tokio::spawn(gateway::serve(
         UnixListener::bind(&socket).unwrap(),
         test_generation(uid(), backend, uid()),
     ));
-    let mut request = request(
-        Method::GET,
-        "/platform/v1/events",
-        CREDENTIAL,
-        "9",
-        Bytes::new(),
-    );
-    request
-        .headers_mut()
-        .insert("last-event-id", HeaderValue::from_static("event_cursor"));
-    let mut sender = open(&socket).await;
-    let response = sender.send_request(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["content-type"], "text/event-stream");
-    let mut body = response.into_body();
-    let event = timeout(Duration::from_secs(5), body.frame())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        event.into_data().unwrap(),
-        Bytes::from_static(b"id: resumed\n\n")
-    );
-    broker.abort();
-    broker.await.unwrap_err();
-    assert!(
-        timeout(Duration::from_secs(5), body.frame())
+    let request_events = || {
+        let mut request = request(
+            Method::GET,
+            "/platform/v1/events",
+            CREDENTIAL,
+            "9",
+            Bytes::new(),
+        );
+        request
+            .headers_mut()
+            .insert("last-event-id", HeaderValue::from_static("event_cursor"));
+        request
+    };
+    let subscribe = || async {
+        let stream = UnixStream::connect(&socket).await.unwrap();
+        let (mut sender, connection) = client::conn::http1::handshake(TokioIo::new(stream))
             .await
-            .unwrap()
-            .is_some_and(|frame| frame.is_err())
-    );
-    timeout(Duration::from_secs(5), closed)
-        .await
-        .unwrap()
-        .unwrap();
-    runner.await.unwrap();
+            .unwrap();
+        let driver = tokio::spawn(connection);
+        let response = sender.send_request(request_events()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        let mut body = response.into_body();
+        let event = body.frame().await.unwrap().unwrap();
+        assert_eq!(
+            event.into_data().unwrap(),
+            Bytes::from_static(b"id: resumed\n\n")
+        );
+        (sender, driver, body)
+    };
+
+    timeout(Duration::from_secs(5), async {
+        let mut sessions = Vec::new();
+        for _ in 0..4 {
+            sessions.push((subscribe().await, streams.recv().await.unwrap()));
+        }
+        assert_problem(
+            &mut open(&socket).await,
+            request_events(),
+            StatusCode::TOO_MANY_REQUESTS,
+            "rateLimited",
+        )
+        .await;
+        assert!(streams.try_recv().is_err());
+
+        let ((_, driver, _), closed) = sessions.pop().unwrap();
+        driver.abort();
+        closed.await.unwrap();
+        sessions.push((subscribe().await, streams.recv().await.unwrap()));
+
+        broker.abort();
+        broker.await.unwrap_err();
+        for ((_, driver, mut body), closed) in sessions {
+            assert!(body.frame().await.is_some_and(|frame| frame.is_err()));
+            closed.await.unwrap();
+            let _ = driver.await.unwrap();
+        }
+        runner.await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
