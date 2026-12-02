@@ -2051,9 +2051,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rentnerproxy-app-catalog"
-version = "1.8.0"
+version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60b5c486e6f866a9b57af6e758b6757b8a69e355787828a1a7da60ae4afa485b"
+checksum = "15dbe1540341a2ffc2cd705d058b0eadaf4e32271cbb4246a54afa7190a36be0"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -2079,9 +2079,9 @@ dependencies = [
 
 [[package]]
 name = "rentnerproxy-app-pipeline"
-version = "1.8.0"
+version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f6e9c92ee522173761d39740356006e8e964152eac375b3340c4ac7bfed41fe"
+checksum = "146df583da09be9045ce4cd9b6a2375700f07e2447bef35e795dc5ab9b9dd663"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
