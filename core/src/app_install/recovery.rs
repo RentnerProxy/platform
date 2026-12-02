@@ -54,6 +54,11 @@ impl ReleaseListing {
         Self::from_verified_document(&parse_json(catalog.catalog_bytes())?)
     }
 
+    #[cfg(test)]
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub(crate) fn omits(&self, app_id: &str, version: &str, recorded_revision: u64) -> bool {
         self.revision >= recorded_revision
             && self
@@ -89,60 +94,6 @@ fn checked_checkpoint(installer: &Installer) -> io::Result<Option<TrustedPackage
             Ok(catalog)
         })
         .transpose()
-}
-
-fn select_recovery_catalog(
-    staged: &Installer,
-    archived: TrustedPackageCatalog,
-    destination: Option<TrustedPackageCatalog>,
-) -> io::Result<(TrustedPackageCatalog, Option<Value>)> {
-    let Some(destination) = destination else {
-        return Ok((archived, None));
-    };
-    let archived_document = parse_json(archived.catalog_bytes())?;
-    let destination_document = parse_json(destination.catalog_bytes())?;
-    let archived_revision = catalog_revision(&archived_document)?;
-    let destination_revision = catalog_revision(&destination_document)?;
-    if archived_revision == destination_revision
-        && archived.catalog_bytes() != destination.catalog_bytes()
-    {
-        return Err(invalid(
-            "Recovery catalog reuses a different accepted revision",
-        ));
-    }
-    if archived_revision <= destination_revision {
-        return Ok((archived, Some(destination_document)));
-    }
-
-    // Advance an older checkpoint only when the archived TUF history extends its
-    // root and online role floors and carries every already accepted revocation.
-    let (_, authenticated) = staged
-        .checkpoint_with_floor(Some(&destination))?
-        .ok_or_else(|| invalid("Missing archived catalog checkpoint"))?;
-    preserve_revocations(&destination_document, &archived_document)?;
-    Ok((authenticated, None))
-}
-
-fn preserve_revocations(previous: &Value, next: &Value) -> io::Result<()> {
-    fn key(entry: &Value) -> (Option<&str>, Option<&str>) {
-        (entry["appId"].as_str(), entry["version"].as_str())
-    }
-    let previous = previous["revocations"]
-        .as_array()
-        .ok_or_else(|| invalid("Missing previous catalog revocations"))?;
-    let next = next["revocations"]
-        .as_array()
-        .ok_or_else(|| invalid("Missing recovery catalog revocations"))?;
-    let next: BTreeMap<_, _> = next.iter().map(|entry| (key(entry), entry)).collect();
-    if previous
-        .iter()
-        .any(|entry| next.get(&key(entry)) != Some(&entry))
-    {
-        return Err(invalid(
-            "Recovery catalog removes or changes an accepted revocation",
-        ));
-    }
-    Ok(())
 }
 
 fn recover_recorded(
@@ -204,8 +155,7 @@ impl Installer {
         materialize(checkpoint, &store.join(CHECKPOINT), CHECKPOINT_LIMIT)?;
         let archived = checked_checkpoint(&staged)?
             .ok_or_else(|| invalid("Missing archived catalog checkpoint"))?;
-        let (catalog, retained_catalog) =
-            select_recovery_catalog(&staged, archived, checked_checkpoint(self)?)?;
+        let (catalog, retained_catalog) = staged.select_recovery_catalog(archived, self)?;
         Ok(RecoveryTarget {
             installer: self,
             _lock: lock,

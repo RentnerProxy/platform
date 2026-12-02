@@ -249,7 +249,7 @@ impl Fixture {
 
 /// Re-sign the online roles of an update around other catalog bytes. With `flip`, one hex
 /// digit of that role's signature changes after signing; its parents still link the result.
-fn relink(next: &Files, catalog: &[u8], flip: Option<&str>) -> Files {
+pub(super) fn relink(next: &Files, catalog: &[u8], flip: Option<&str>) -> Files {
     fn canonical(value: &Value) -> Vec<u8> {
         let mut bytes = Vec::new();
         match value {

@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(target_os = "linux")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{SigningKey, pkcs8::EncodePrivateKey};
 use rentnerproxy_app_catalog::{
@@ -34,6 +35,9 @@ pub(crate) mod published_greeting;
 
 #[path = "app_install/package_rejection.rs"]
 mod package_rejection;
+
+#[path = "app_install/root_rotation.rs"]
+mod root_rotation;
 
 const PIN: &[u8] = include_bytes!("../fixtures/app-install/1.root.json");
 const ID: &str = "example.probe";
