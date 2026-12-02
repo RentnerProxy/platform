@@ -662,7 +662,7 @@ fn published_tree_without_a_receipt_must_match_its_archive() {
         .store
         .path()
         .join("packages")
-        .join(format!(".verified-v1-{}.json", staged.archive_sha256));
+        .join(format!(".verified-v2-{}.json", staged.archive_sha256));
     let executable = staged.directory.join("bin/app");
     fs::remove_file(&receipt).unwrap();
     fs::write(&executable, b"colliding bytes").unwrap();
@@ -706,7 +706,7 @@ fn republished_identity_cannot_replace_an_installed_package() {
         .store
         .path()
         .join("packages")
-        .join(format!(".verified-v1-{}.json", staged.archive_sha256));
+        .join(format!(".verified-v2-{}.json", staged.archive_sha256));
 
     // A divergent history signed with the same online keys publishes the installed version
     // again with other bytes. The publisher refuses that transition; the reader authenticates

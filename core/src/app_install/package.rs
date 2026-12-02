@@ -79,7 +79,7 @@ pub(super) fn stage<R: Read>(
     filesystem::sync_directory(&archives)?;
 
     let destination = packages.join(asset.sha256);
-    let receipt_path = packages.join(format!(".verified-v1-{}.json", asset.sha256));
+    let receipt_path = packages.join(format!(".verified-v2-{}.json", asset.sha256));
     let published = match fs::symlink_metadata(&destination) {
         Ok(metadata) if metadata.is_dir() => true,
         Ok(_) => return Err(invalid("Invalid staged package directory")),

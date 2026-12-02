@@ -49,8 +49,8 @@ describe('shared UI kit fixtures', () => {
         expect(elements.size).toBe(27)
     })
 
-    for (const fixture of uiKitFixtures.cases) {
-        test(`${fixture.valid ? 'draws' : 'refuses'} ${fixture.title}`, async () => {
+    for (const fixture of [...uiKitFixtures.cases, ...uiKitFixtures.selectLengthCases]) {
+        test(fixture.title, async () => {
             const store = createRemoteUiStore()
             const accepted = store.apply([[0, '~', placed(fixture.document as Node), 0]])
             expect(accepted).toBe(fixture.valid)
@@ -66,6 +66,35 @@ describe('shared UI kit fixtures', () => {
             // The platform drew the element instead of its loading skeleton.
             expect(document.querySelector('output[aria-busy="true"]')).toBeNull()
             expect(document.body.innerHTML.length).toBeGreaterThan(0)
+            const properties = fixture.document.properties
+            const selected = properties?.options?.find(({ value }) => value === properties.value)
+            if (selected) expect(container.textContent).toContain(selected.label)
+        })
+    }
+
+    for (const { title, document, valid } of uiKitFixtures.selectLengthCases) {
+        test(`select property updates: ${title}`, () => {
+            const store = createRemoteUiStore()
+            const { id, properties } = document
+            expect(
+                store.apply([
+                    [
+                        0,
+                        '~',
+                        { ...document, properties: { ...properties, value: null, options: [] } },
+                        0,
+                    ],
+                ]),
+            ).toBeTrue()
+            const before = store.tree()
+            expect(
+                store.apply([
+                    [3, id, 'value', properties.value],
+                    [3, id, 'options', properties.options],
+                ]),
+            ).toBe(valid)
+            if (valid) expect(store.get(id)).toMatchObject({ properties })
+            else expect(store.tree()).toBe(before)
         })
     }
 })
