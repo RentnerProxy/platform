@@ -2126,6 +2126,8 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "cap-fs-ext",
+ "cap-std",
  "ed25519-dalek",
  "hickory-resolver",
  "http-body-util",

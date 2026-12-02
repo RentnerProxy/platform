@@ -27,6 +27,8 @@ mod application;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod backup_envelope;
+#[cfg(target_os = "linux")]
+mod cgroup_v2;
 mod config;
 mod models;
 mod npm_import;

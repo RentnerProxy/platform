@@ -99,7 +99,16 @@ BEGIN
         PERFORM pg_sleep(0.05);
     END LOOP;
 END;
-$fence$;"
+$fence$;
+BEGIN;
+SELECT format('ALTER ROLE %I CONNECTION LIMIT 4', rolname)
+FROM pg_roles WHERE rolname = 'rp_app_{uid}'
+\gexec
+SELECT format('ALTER ROLE %I IN DATABASE %I SET temp_file_limit TO %L', r.rolname, d.datname, '64MB')
+FROM pg_roles r JOIN pg_database d ON d.datname = r.rolname
+WHERE r.rolname = 'rp_app_{uid}'
+\gexec
+COMMIT;"
     );
     control_sql(&sql).await.map(drop)
 }
@@ -322,15 +331,27 @@ impl Running {
             .ok_or_else(|| bad("Missing startup limit"))?;
         // A legacy manifest without a drain timeout keeps its immediate stop.
         let drain_ms = time_limit(&m["resources"], "drainTimeoutMs")?;
+        let memory_mib = m["resources"]
+            .get("memoryMiB")
+            .map(|value| {
+                value
+                    .as_f64()
+                    .filter(|value| value.fract() == 0.0 && (16.0..=16_384.0).contains(value))
+                    .map(|value| value as u32)
+                    .ok_or_else(|| bad("Invalid app memory budget"))
+            })
+            .transpose()?;
+        let executable = crate::app_install::filesystem::prepare_execution(&package.directory)?;
         let (stderr, sender) = logs.capture(id, slot.generation)?;
         let mut frame = serde_json::to_vec(&json!({
             "appId":slot.app_id,"installationId":id,"generation":slot.generation,"uid":slot.uid,"gid":slot.uid,
-            "executable":package.directory.join("bin/app"), "dataDirectory":data,
+            "executable":executable, "dataDirectory":data,
             "databaseUrlFile":m.get("data").map(|_|data.join("database-url")),
             "runtimeProfile":requirements["runtimeProfile"],"appProtocol":requirements["appProtocol"],
             "platformApi":requirements["platformApi"],"uiBridge":requirements.get("uiBridge"),
             "startupTimeoutMs":startup_ms, "drainTimeoutMs":drain_ms,
             "stderrFd":sender.as_raw_fd(),
+            "memoryMiB":memory_mib,
             "processLimit":m["resources"]["processLimit"].as_f64().map(|v|v as u64),
             "providers":m.get("providers").cloned().unwrap_or_else(|| json!([])),
             "negotiated":negotiated
@@ -347,8 +368,12 @@ impl Running {
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            // These are broker diagnostics. The app writes to the separate buffered pipe.
+            .stderr(Stdio::inherit())
             .kill_on_drop(true);
+        if let Some(delegation) = std::env::var_os(crate::cgroup_v2::DELEGATION_ENV) {
+            command.env(crate::cgroup_v2::DELEGATION_ENV, delegation);
+        }
         inherit_descriptors(&mut command, [guard.as_raw_fd(), sender.as_raw_fd()]);
         let mut child = command.spawn()?;
         drop(sender);

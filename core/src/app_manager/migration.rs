@@ -111,9 +111,15 @@ async fn apply_within(
 ) -> io::Result<()> {
     let roles = Roles::new(uid)?;
     let steps = steps(package, migration)?;
+    let (role, owner) = (&roles.runtime, &roles.owner);
     runtime::control_sql(&format!(
-        "GRANT {} TO {} WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;\n",
-        roles.owner, roles.runtime
+        r"BEGIN;
+SELECT 1 / (NOT EXISTS (SELECT FROM pg_stat_activity WHERE usename IN ('{role}', '{owner}')))::int;
+ALTER ROLE {role} CONNECTION LIMIT 1;
+ALTER ROLE {role} IN DATABASE {role} SET temp_file_limit TO '1GB';
+GRANT {owner} TO {role} WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+COMMIT;
+"
     ))
     .await?;
     let applied = run(&roles, &steps, migration.to, limit).await;
@@ -478,7 +484,11 @@ async fn release(roles: &Roles) -> io::Result<()> {
     let stopped = wait_stopped(roles.uid).await;
     let (role, owner) = (&roles.runtime, &roles.owner);
     let released = runtime::control_sql(&format!(
-        r"REVOKE {owner} FROM {role};
+        r"BEGIN;
+REVOKE {owner} FROM {role};
+ALTER ROLE {role} IN DATABASE {role} SET temp_file_limit TO '64MB';
+ALTER ROLE {role} CONNECTION LIMIT 4;
+COMMIT;
 DO $release$
 BEGIN
     PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename IN ('{role}', '{owner}');
