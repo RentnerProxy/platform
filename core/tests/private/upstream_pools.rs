@@ -93,6 +93,38 @@ fn pool_revision_matches_web_and_preserves_order() {
     assert_ne!(revision_for_hosts(&[reordered]), revision);
 }
 
+#[test]
+fn app_owned_pool_renders_the_dial_policy_for_every_member() {
+    let mut target = pooled_host();
+    target.app_owned = true;
+    let configuration = validate_proxy_config(request(vec![target])).unwrap();
+    assert_eq!(
+        configuration.revision,
+        "sha256:79f8c66c96a5dba66ecd573c58bf91c7510914d46cbf766248dcfd0871dc521a"
+    );
+    let primary = "backend.internal:4000";
+    let secondary = "secondary.internal:4001";
+    let json: Value =
+        serde_json::from_str(&render_config(Some(&configuration), &settings()).unwrap()).unwrap();
+    let proxies = pool_proxies(&json);
+    assert!(!proxies.is_empty());
+    for proxy in proxies {
+        assert_eq!(proxy["transport"]["protocol"], "rentnerproxy_pinned_http");
+        assert_eq!(
+            proxy["transport"]["allowed_upstreams"],
+            json!([primary, secondary])
+        );
+        assert_eq!(
+            proxy["transport"]["denied_networks"],
+            json!(crate::proxy::app_upstream_denied_networks())
+        );
+        assert_eq!(
+            proxy["upstreams"],
+            json!([{"dial": primary}, {"dial": secondary}])
+        );
+    }
+}
+
 /// Rejects malformed pools before activation, including duplicate canonical IP spellings.
 #[test]
 fn pool_contract_rejects_wrong_version_unknown_fields_and_invalid_members() {

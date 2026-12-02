@@ -36,8 +36,11 @@ pub(super) fn has_valid_upstream_pool(host: &ProxyHost) -> bool {
     })
 }
 
-/// Uses v9 for failover and v8 for pools while preserving legacy v7 canonical bytes.
+/// Include ownership in the hashed contract while retaining existing manual snapshot revisions.
 pub(crate) fn configuration_version(hosts: &[ProxyHost]) -> u8 {
+    if hosts.iter().any(|host| host.app_owned) {
+        return SNAPSHOT_LAYOUT.versions.app_owned;
+    }
     if hosts.iter().any(|host| {
         host.upstream_pool
             .as_ref()

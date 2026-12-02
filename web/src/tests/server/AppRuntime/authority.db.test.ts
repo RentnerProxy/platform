@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { count, inArray, eq, sql } from 'drizzle-orm'
 
 import { PERMISSIONS } from '@/config/permissions.config.ts'
@@ -47,6 +47,7 @@ import {
 } from '@/server/AppRuntime/lifecycle.server.ts'
 import { requireAppRuntimeAuthorization } from '@/server/AppRuntime/authority-policy.server.ts'
 import { withAppRuntimeErrors } from '@/server/AppRuntime/services.server.ts'
+import * as appUpstreamController from '@/server/Controller/app-upstream.server.ts'
 import { createOpaqueToken, hashOpaqueToken } from '@/server/Auth/Core/tokens.server.ts'
 
 const integrationEnabled =
@@ -787,6 +788,10 @@ integrationTest(
             generation: 1,
             uid: 40_453,
         }
+        const validate = spyOn(
+            appUpstreamController,
+            'validateControllerAppUpstream',
+        ).mockResolvedValue(true)
         const shutdown = new AbortController()
         const token = 'gateway-test-bridge'
         const gateway = createAppRuntimeGateway(
@@ -973,7 +978,7 @@ integrationTest(
                     hostId: 'app-host',
                     expectedRevision: null,
                     hostname: 'runtime-gateway.test',
-                    upstream: { scheme: 'http', address: '127.0.0.1', port: 8080 },
+                    upstream: { scheme: 'http', address: 'backend.internal', port: 8080 },
                 },
                 'change-one',
             )
@@ -1077,6 +1082,7 @@ integrationTest(
             )
             expect(await replacementAuthorization.json()).toEqual({ allowed: false })
         } finally {
+            validate.mockRestore()
             shutdown.abort()
             if (originalEncryptionKey === undefined) delete process.env.APP_ENCRYPTION_KEY
             else process.env.APP_ENCRYPTION_KEY = originalEncryptionKey

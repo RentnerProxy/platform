@@ -1,3 +1,4 @@
+mod app_upstream;
 mod forward_auth;
 mod revision;
 mod trusted_ca;
@@ -16,6 +17,10 @@ use crate::models::{
     ValidatedProxyConfig,
 };
 
+pub(crate) use app_upstream::{
+    app_upstream_address_allowed, app_upstream_denied_networks, app_upstream_host_allowed,
+    diagnostic_upstream_address_allowed,
+};
 use forward_auth::has_valid_forward_auth;
 pub(crate) use forward_auth::parse_forward_auth_endpoint;
 pub(crate) use revision::is_revision;
@@ -107,6 +112,13 @@ pub(crate) fn validate_proxy_config(
             || !is_valid_forward_host(&host.forward_host)
             || host.forward_port == 0
             || !has_valid_upstream_pool(host)
+            || (host.app_owned
+                && (!app_upstream_host_allowed(&host.forward_host)
+                    || host.upstream_pool.as_ref().is_some_and(|pool| {
+                        pool.members
+                            .iter()
+                            .any(|member| !app_upstream_host_allowed(&member.host))
+                    })))
             || !has_valid_http_settings(&host.http_settings)
             || !has_valid_response_cache(host.response_cache.as_ref())
             || host.http_settings.send_timeout_seconds.is_some()
@@ -563,7 +575,7 @@ pub(crate) fn is_canonical_domain(value: &str) -> bool {
         && value.split('.').all(is_dns_label)
 }
 
-fn is_valid_forward_host(value: &str) -> bool {
+pub(crate) fn is_valid_forward_host(value: &str) -> bool {
     if value.is_empty() || value.len() > 253 || value != value.trim() {
         return false;
     }

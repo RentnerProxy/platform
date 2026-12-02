@@ -945,6 +945,15 @@ test('failover uses canonical v9 while preserving v7 and v8 payload hashes', () 
     const base = { domains: ['www.demo.test', 'demo.test'] }
     const legacy = snapshot(base)
     const pooled = snapshot({ ...base, upstreamPool: { policy: 'round_robin', members } })
+    const appOwned = snapshot({
+        ...base,
+        upstreamPool: { policy: 'round_robin', members },
+        appOwned: true,
+    })
+    expect(appOwned.version).toBe(10)
+    expect(appOwned.revision).toBe(
+        'sha256:79f8c66c96a5dba66ecd573c58bf91c7510914d46cbf766248dcfd0871dc521a',
+    )
     expect(legacy.version).toBe(7)
     expect(legacy.revision).toBe(
         'sha256:7b3e586f596ea7a1ffacad33824b96234e23802d12f3741e73025bf8a23a4a06',

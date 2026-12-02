@@ -28,6 +28,7 @@ pub(super) struct SnapshotVersions {
     pub(super) base: u8,
     pub(super) upstream_pool: u8,
     pub(super) failover: u8,
+    pub(super) app_owned: u8,
 }
 
 #[derive(Deserialize)]

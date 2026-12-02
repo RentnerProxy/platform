@@ -388,6 +388,10 @@ pub(super) struct HeaderOps {
 #[derive(Serialize)]
 pub(super) struct HttpTransport {
     pub(super) protocol: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) allowed_upstreams: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) denied_networks: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) keep_alive: Option<KeepAlive>,
     #[serde(skip_serializing_if = "Option::is_none")]

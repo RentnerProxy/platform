@@ -1,0 +1,1 @@
+ALTER TABLE "rentnerproxy"."app_runtime_operation_requests" ADD COLUMN "actor_key" varchar(36) DEFAULT 'legacy' NOT NULL;

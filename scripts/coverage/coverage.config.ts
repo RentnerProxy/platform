@@ -15,6 +15,7 @@ export const rustCoverageGroupNames = [
 export const goCoverageGroupNames = [
     'all',
     '.github/scripts/ci',
+    'core/caddy-modules/pinnedhttp',
     'core/caddy-modules/responsecache',
     'core/caddy-modules/upstreamobserver',
     'docker/tooling/buildinfo',

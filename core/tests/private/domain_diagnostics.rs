@@ -120,6 +120,7 @@ impl Fixture {
             upstream_tls: None,
             access_policy: None,
             upstream_pool: None,
+            app_owned: false,
         };
         *runtime.active_configuration.lock().await = Some(ValidatedProxyConfig {
             default_site: DefaultSite::default(),
@@ -615,7 +616,10 @@ async fn dns_owner_provenance_rebinding_and_pinned_backend_are_bounded() {
         "::ffff:192.0.0.1",
         "::ffff:192.0.2.1",
     ] {
-        assert!(!upstream::allowed(ip.parse().unwrap()), "unsafe {ip}");
+        assert!(
+            !crate::proxy::diagnostic_upstream_address_allowed(ip.parse().unwrap()),
+            "unsafe {ip}"
+        );
     }
     for ip in [
         "127.0.0.1",
@@ -632,7 +636,7 @@ async fn dns_owner_provenance_rebinding_and_pinned_backend_are_bounded() {
         "::1",
     ] {
         assert!(
-            upstream::allowed(ip.parse().unwrap()),
+            crate::proxy::diagnostic_upstream_address_allowed(ip.parse().unwrap()),
             "configured unicast {ip}"
         );
     }
@@ -1884,6 +1888,38 @@ fn app_request(fixture: &Fixture, installation: &str) -> Request {
     request
 }
 
+#[tokio::test]
+async fn app_upstreams_require_nonlocal_unicast_addresses() {
+    for host in [
+        "localhost",
+        "localhost.localhost",
+        "127.0.0.1",
+        "127.0.0.23",
+        "::1",
+        "::ffff:127.0.0.1",
+        "0.0.0.0",
+        "::",
+        "169.254.169.254",
+        "fe80::1",
+    ] {
+        assert_eq!(validate_app_upstream(host).await, Some(false), "{host}");
+    }
+    let peer = "10.77.88.99".parse().unwrap();
+    assert!(app_upstream::allowed("backend.internal", &[peer]));
+    assert!(!app_upstream::allowed(
+        "backend.internal",
+        &[peer, Ipv4Addr::LOCALHOST.into()]
+    ));
+    assert!(!app_upstream::allowed("localhost", &[peer]));
+    // UDP connect selects the source interface without transmitting a datagram.
+    // A runtime without a default route may have only loopback interfaces.
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    if socket.connect("198.51.100.73:9").is_ok() {
+        let appliance = socket.local_addr().unwrap().ip();
+        assert!(!app_upstream::allowed("appliance.internal", &[appliance]));
+    }
+}
+
 #[test]
 fn installation_id_is_strict_and_only_valid_for_upstream_only_proxy_probes() {
     let base = json!({"hostType":"proxy","hostId":HOST,"domain":DOMAIN,"expectedRevision":revision(),"upstreamOnly":true});
@@ -1961,12 +1997,30 @@ async fn app_probes_use_their_own_admission_and_never_block_other_classes() {
     let fixture = Fixture::new(http.port).await;
     let dns = DnsFixture::normal().await;
     let runtime = fixture.runtime.clone();
-    let resolver = dns.resolver();
+    fixture
+        .runtime
+        .active_configuration
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .proxy_hosts[0]
+        .forward_host = BACKEND.into();
+    let resolving = Arc::new(Notify::new());
+    let pending_dns = DnsFixture::new_filtered({
+        let resolving = resolving.clone();
+        move |_| {
+            resolving.notify_one();
+            None
+        }
+    })
+    .await;
+    let resolver = pending_dns.resolver();
     let app = tokio::spawn({
         let request = app_request(&fixture, INSTALLATION);
         async move { runtime.diagnose_domain_inner(request, Some(resolver)).await }
     });
-    timeout(Duration::from_secs(2), http.started.notified())
+    timeout(Duration::from_secs(2), resolving.notified())
         .await
         .unwrap();
     assert_eq!(fixture.runtime.app_admission.available_global(), 127);
@@ -1996,7 +2050,7 @@ async fn app_probes_use_their_own_admission_and_never_block_other_classes() {
             .await
             .unwrap();
     }
-    assert_eq!(http.requests.lock().await.len(), 3);
+    assert_eq!(http.requests.lock().await.len(), 2);
     assert_eq!(fixture.runtime.monitoring_admission.available_permits(), 63);
     assert_eq!(fixture.runtime.diagnostics_admission.available_permits(), 1);
     assert_eq!(fixture.runtime.app_admission.available_global(), 127);
@@ -2048,7 +2102,7 @@ async fn exhausted_app_bucket_is_rate_limited_over_http_and_releases_everything(
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(body, json!({"error":"rate_limited"}));
     tokio::time::resume();
-    // Another installation has its own bucket.
+    // Another installation has its own bucket; its admitted app probe rejects the local fixture.
     payload["installationId"] = json!("0198d98a-0000-7000-8000-0000000005a2");
     let (status, body) = call(
         fixture.router(true),
@@ -2057,7 +2111,7 @@ async fn exhausted_app_bucket_is_rate_limited_over_http_and_releases_everything(
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["stages"]["upstream"]["code"], "upstream_responded");
+    assert_eq!(body["stages"]["upstream"]["code"], "upstream_unreachable");
     assert_eq!(fixture.runtime.app_admission.available_global(), 128);
     assert_eq!(fixture.runtime.monitoring_admission.available_permits(), 64);
     assert!(
@@ -2069,7 +2123,7 @@ async fn exhausted_app_bucket_is_rate_limited_over_http_and_releases_everything(
             .unwrap()
             .is_empty()
     );
-    assert_eq!(http.requests.lock().await.len(), 1);
+    assert!(http.requests.lock().await.is_empty());
 }
 
 #[tokio::test]

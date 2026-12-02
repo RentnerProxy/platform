@@ -12,6 +12,7 @@ import (
 func TestRootRegistersEveryShippedModule(t *testing.T) {
 	for _, id := range []string{
 		"http.handlers.rentnerproxy_response_cache",
+		"http.reverse_proxy.transport.rentnerproxy_pinned_http",
 		"http.handlers.rentnerproxy_upstream",
 		"admin.api.rentnerproxy",
 	} {
