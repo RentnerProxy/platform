@@ -11,7 +11,7 @@ SELECT format('CREATE ROLE %I', :'migration_role') WHERE NOT EXISTS
     (SELECT FROM pg_roles WHERE rolname = :'migration_role')
 \gexec
 \getenv app_password RENTNERPROXY_APP_DATABASE_PASSWORD
-ALTER ROLE :"role" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 4 PASSWORD :'app_password';
+ALTER ROLE :"role" WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 4 PASSWORD :'app_password';
 \unset app_password
 ALTER ROLE :"migration_role" WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
 -- An interrupted data migration may have left the runtime role able to assume the schema owner.
@@ -22,5 +22,8 @@ SELECT format('CREATE DATABASE %I OWNER postgres', :'role') WHERE NOT EXISTS
 REVOKE ALL ON DATABASE :"role" FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"role" TO :"role";
 ALTER ROLE :"role" IN DATABASE :"role" SET search_path TO app;
+ALTER ROLE :"role" IN DATABASE :"role" SET temp_file_limit TO '64MB';
+ALTER ROLE :"role" IN DATABASE :"role" SET track_activities TO on;
 ALTER ROLE :"role" IN DATABASE :"role" SET statement_timeout TO '10s';
 ALTER ROLE :"role" IN DATABASE :"role" SET idle_in_transaction_session_timeout TO '15s';
+ALTER ROLE :"role" LOGIN;

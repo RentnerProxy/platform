@@ -1,6 +1,7 @@
 mod catalog;
 mod control;
 mod crash_log;
+mod database_watchdog;
 mod gateway;
 mod journal;
 mod lifecycle;
@@ -318,6 +319,9 @@ impl Manager {
     }
 
     async fn fence_with(&mut self, id: &str, mode: StopMode) -> io::Result<File> {
+        if self.is_draining(id) {
+            self.settle_exit(id).await?;
+        }
         let mut slot = self.journal.slot(id)?.clone();
         if let Some(mut live) = self.running.remove(id) {
             live.exited()?;
@@ -422,6 +426,7 @@ impl Manager {
             })
             .await?;
         let data = package.manifest.get("data").map(read_data).transpose()?;
+        let database = data.is_some();
         // Every approval path already checked its grants. Recheck the set that this generation
         // would publish against the verified manifest before anything changes.
         if grants.is_some_and(|grants| !grants::within(&package.manifest, grants, id)) {
@@ -539,21 +544,31 @@ impl Manager {
             slot.migrating = Some((&release).into());
             self.journal.save(id, slot.clone())?;
             // A failed step leaves the data untouched, so the fallback can restart the old release.
+            let _database_migration = database_watchdog::exempt_migration(slot.uid)?;
             self.during(
                 Operation::Launch(id),
                 migration::apply(slot.uid, &package.directory, steps),
             )
             .await?;
         }
+        if database {
+            self.during(
+                Operation::Launch(id),
+                database_watchdog::require_available(),
+            )
+            .await?;
+        }
         slot.written = data;
         self.journal.save(id, slot.clone())?;
         let crash_logs = self.ui.crash_logs.clone();
-        let mut live = self
-            .during(
+        let mut live = database_watchdog::guard_launch(
+            database,
+            self.during(
                 Operation::Launch(id),
                 Running::launch(id, &slot, &package, &writer, renewal, crash_logs),
-            )
-            .await?;
+            ),
+        )
+        .await?;
         if live.exited()? {
             let _ = live.stop(StopMode::Immediate, None).await;
             return Err(bad("App or lease expired before activation"));
@@ -563,7 +578,12 @@ impl Manager {
             slot.grants_uncertain = Some(true);
             self.journal.save(id, slot.clone())?;
         }
-        let activated = live.activate(&self.gateway, &who).await;
+        let activated =
+            database_watchdog::guard_launch(database, live.activate(&self.gateway, &who)).await;
+        if database && database_watchdog::degraded() {
+            let _ = live.stop(StopMode::Immediate, None).await;
+            return Err(bad("App database session watchdog unavailable"));
+        }
         if live.exited()? {
             let _ = live.stop(StopMode::Immediate, None).await;
             return Err(bad("App exited during activation"));
@@ -960,8 +980,12 @@ impl Manager {
             .chain(&pending[..start])
             .take(8usize.saturating_sub(self.drains.len()));
         let mut dead = Vec::new();
+        let database_outage = database_watchdog::degraded();
         for (id, live) in &mut self.running {
-            if Some(id.as_str()) != busy && live.exited()? {
+            // An upgrade can still be preparing a package while its old DB-backed generation runs.
+            if (database_outage && self.journal.slot(id)?.written.is_some())
+                || (Some(id.as_str()) != busy && live.exited()?)
+            {
                 dead.push(id.clone());
             }
         }
@@ -1499,9 +1523,15 @@ async fn boot(mut arguments: impl Iterator<Item = String>) -> io::Result<()> {
         draining: HashMap::new(),
     };
     portable_backup::require_ready_to_start()?;
+    let mut database_watchdog =
+        tokio_util::task::AbortOnDropHandle::new(tokio::spawn(database_watchdog::serve()));
     let result = tokio::select! {
         biased;
         _ = crate::shutdown::wait_for_shutdown() => Ok(()),
+        result = &mut database_watchdog => match result {
+            Ok(()) => Err(bad("App database session watchdog stopped")),
+            Err(error) => Err(io::Error::other(error)),
+        },
         result = manager.serve(&catalog, &mut installations) => result,
         () = async move {
             let result = match ui::bind() {

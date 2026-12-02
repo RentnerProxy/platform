@@ -49,8 +49,9 @@ SELECT (SELECT count(*) FROM expected) = (SELECT count(*) FROM pairs)
         SELECT FROM pairs p JOIN pg_db_role_setting s ON
             s.setdatabase = p.db_oid OR s.setrole IN (p.app_oid, p.owner_oid)
         WHERE NOT (s.setdatabase = p.db_oid AND s.setrole = p.app_oid
-            AND cardinality(s.setconfig) = 3
-            AND s.setconfig @> ARRAY['search_path=app', 'statement_timeout=10s', 'idle_in_transaction_session_timeout=15s'])
+            AND s.setconfig @> ARRAY['search_path=app', 'statement_timeout=10s', 'idle_in_transaction_session_timeout=15s']
+            AND (cardinality(s.setconfig) = 3 OR (cardinality(s.setconfig) = 5
+                AND s.setconfig @> ARRAY['temp_file_limit=64MB', 'track_activities=on'])))
    )
    AND NOT EXISTS (
         SELECT FROM pairs p WHERE NOT EXISTS (

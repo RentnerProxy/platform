@@ -25,6 +25,7 @@ use tokio::{
 use super::{
     LAUNCH_TIMEOUT, LaunchConfig,
     filesystem::{retain_inherited_lock, set_close_on_exec},
+    resources::{Resources, app_rlimits},
 };
 
 const MAX_WATCHDOG_REQUEST_BYTES: usize = 24_576;
@@ -244,7 +245,7 @@ impl Watchdog {
             .env_remove(crate::config::CONTROLLER_TOKEN_FILE_ENV)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .process_group(0);
         // SAFETY: The broker holds the borrowed files across spawn; only this
         // forked child's descriptor flags change, using nonallocating syscalls.
@@ -319,9 +320,17 @@ pub(super) fn take_stderr(fd: Option<RawFd>) -> io::Result<Option<File>> {
 }
 
 /// Run the isolated process-group owner for one native app generation.
-#[tokio::main(flavor = "current_thread")]
-pub async fn run_app_watchdog() -> ExitCode {
-    if let Err(error) = supervise_app_group().await {
+pub fn run_app_watchdog() -> ExitCode {
+    let status = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .and_then(|runtime| {
+            let status = runtime.block_on(supervise_app_group());
+            // The watchdog process exits here even if a background usage scan is in a syscall.
+            runtime.shutdown_timeout(Duration::ZERO);
+            status
+        });
+    if let Err(error) = status {
         eprintln!("Native app watchdog stopped: {error}");
         return ExitCode::FAILURE;
     }
@@ -342,8 +351,24 @@ async fn supervise_app_group() -> io::Result<()> {
     if manager.revocation_pending()? {
         return Ok(());
     }
+    let mut resources = Resources::prepare(&launch.config)
+        .map_err(|error| io::Error::other(format!("App resource admission failed: {error}")))?;
     launch.deadline.require_live()?;
-    let mut child = start_child(&launch.config, launch.deadline, stderr)?;
+    if manager.revocation_pending()? {
+        return Ok(());
+    }
+    let mut child = match start_child(&launch.config, launch.deadline, stderr.as_ref(), &resources)
+    {
+        Err(error) if resources.fall_back_from_attach(&error) => {
+            if manager.revocation_pending()? {
+                return Ok(());
+            }
+            launch.deadline.require_live()?;
+            start_child(&launch.config, launch.deadline, stderr.as_ref(), &resources)?
+        }
+        result => result?,
+    };
+    drop(stderr);
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("App child has no process ID"))?;
@@ -356,9 +381,12 @@ async fn supervise_app_group() -> io::Result<()> {
         .await??;
         observe_exit(pid).await
     };
+    let usage = resources.watch(pid);
+    tokio::pin!(usage);
     let (mode, child_exited) = tokio::select! {
         biased;
         mode = manager.stop_request() => (mode, Ok(false)),
+        result = &mut usage => (StopMode::Immediate, result.map(|()| false)),
         result = bootstrap => (StopMode::Immediate, result.map(|()| true)),
     };
     let grace = mode.drain_time(launch.config.drain_timeout());
@@ -366,6 +394,7 @@ async fn supervise_app_group() -> io::Result<()> {
         signal_group(pid, libc::SIGTERM)?;
         tokio::select! {
             _ = manager.stop_request() => {},
+            _ = &mut usage => {},
             _ = timeout(grace, observe_group_exit(pid)) => {},
         }
     }
@@ -401,7 +430,8 @@ async fn reap_descendants() -> io::Result<()> {
 fn start_child(
     config: &LaunchConfig,
     deadline: LaunchDeadline,
-    stderr: Option<File>,
+    stderr: Option<&File>,
+    resources: &Resources,
 ) -> io::Result<Child> {
     let mut command = Command::new(&config.executable);
     command
@@ -410,7 +440,12 @@ fn start_child(
         .env("RENTNERPROXY_APP_BOOTSTRAP_FD", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(stderr.map_or_else(Stdio::null, Stdio::from))
+        .stderr(
+            stderr
+                .map(File::try_clone)
+                .transpose()?
+                .map_or_else(Stdio::null, Stdio::from),
+        )
         .kill_on_drop(true)
         .process_group(0);
     if let Some(path) = &config.database_url_file {
@@ -418,11 +453,14 @@ fn start_child(
     }
     let (gid, uid, parent) = (config.gid, config.uid, std::process::id());
     let process_limit = libc::rlim_t::from(config.process_limit.unwrap_or(64));
+    let resources = resources.child();
     // SAFETY: Only async-signal-safe direct syscalls and stack-only setup run
     // between fork and exec. The child is single-threaded and owns its FD table.
     unsafe {
         command.as_std_mut().pre_exec(move || {
+            resources.place()?;
             restrict_child(uid, gid, parent, process_limit)?;
+            resources.scope_sockets()?;
             deadline.require_live()
         });
     }
@@ -566,6 +604,7 @@ pub(crate) fn restrict_child(
     if unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &processes) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    app_rlimits()?;
     // SAFETY: umask only affects the child process.
     unsafe { libc::umask(0o077) };
     restrict_sockets()
@@ -577,6 +616,7 @@ fn restrict_sockets() -> io::Result<()> {
     const NR: u32 = 0;
     const ARCH: u32 = 4;
     const ARG0: u32 = 16;
+    const ARG1: u32 = 24;
     #[cfg(target_arch = "x86_64")]
     const NATIVE_ARCH: u32 = 0xc000_003e;
     #[cfg(target_arch = "aarch64")]
@@ -591,6 +631,13 @@ fn restrict_sockets() -> io::Result<()> {
         // Reject compatibility-ABI syscall numbers before interpreting any args.
         jump(libc::BPF_JGE, 0x4000_0000, 0, 1),
         ret(DENY),
+        jump(libc::BPF_JEQ, libc::SYS_prctl as u32, 0, 6),
+        load(ARG0),
+        jump(libc::BPF_JEQ, libc::PR_SET_DUMPABLE as u32, 0, 3),
+        load(ARG1),
+        jump(libc::BPF_JEQ, 0, 1, 0),
+        ret(DENY),
+        ret(libc::SECCOMP_RET_ALLOW),
         jump(libc::BPF_JEQ, libc::SYS_io_uring_setup as u32, 7, 0),
         jump(libc::BPF_JEQ, libc::SYS_setsid as u32, 6, 0),
         jump(libc::BPF_JEQ, libc::SYS_setpgid as u32, 5, 0),
