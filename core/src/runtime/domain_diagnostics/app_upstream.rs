@@ -23,16 +23,16 @@ fn all_nonlocal(addresses: &[IpAddr]) -> bool {
         let mut nonlocal = true;
         while let Some(interface) = current.as_ref() {
             current = interface.ifa_next;
-            let Some(address) = interface.ifa_addr.as_ref() else {
+            let Some(address) = std::ptr::NonNull::new(interface.ifa_addr) else {
                 continue;
             };
-            let ip = match i32::from(address.sa_family) {
+            let ip = match i32::from(address.as_ref().sa_family) {
                 libc::AF_INET => {
-                    let v4 = &*interface.ifa_addr.cast::<libc::sockaddr_in>();
+                    let v4 = address.cast::<libc::sockaddr_in>().as_ref();
                     IpAddr::from(v4.sin_addr.s_addr.to_ne_bytes())
                 }
                 libc::AF_INET6 => {
-                    let v6 = &*interface.ifa_addr.cast::<libc::sockaddr_in6>();
+                    let v6 = address.cast::<libc::sockaddr_in6>().as_ref();
                     IpAddr::from(v6.sin6_addr.s6_addr).to_canonical()
                 }
                 _ => continue,

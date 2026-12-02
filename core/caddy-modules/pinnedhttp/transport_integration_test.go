@@ -62,6 +62,12 @@ func TestTransportResolvesEachNewDialAndUsesOnlyPermittedNumericAddresses(t *tes
 	if calls != 0 {
 		t.Fatal("provisioning must not perform DNS lookups")
 	}
+	if _, err := transport.Transport.DialContext(t.Context(), "udp", member); err == nil || err.Error() != "unapproved HTTP upstream" {
+		t.Fatalf("unexpected dial for a non-TCP upstream: %v", err)
+	}
+	if calls != 0 {
+		t.Fatal("unapproved dials must not perform DNS lookups")
+	}
 	// A cancelled dial reports the chosen remote endpoint without opening a socket.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

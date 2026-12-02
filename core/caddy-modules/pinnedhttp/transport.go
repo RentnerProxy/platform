@@ -106,22 +106,27 @@ func (t *Transport) Provision(ctx caddy.Context) error {
 		}
 		// The TLS handshake and pool retain the selected hostname. Only the
 		// socket dial sees an approved numeric endpoint.
-		end, _ := deadline.Deadline()
-		for i, ip := range approved {
-			var conn net.Conn
-			attempt, finish := context.WithTimeout(deadline, time.Until(end)/time.Duration(len(approved)-i))
-			conn, err = dial(socketContext{attempt}, network, net.JoinHostPort(ip.Unmap().String(), port))
-			finish()
-			if err == nil {
-				return conn, nil
-			}
-			if deadline.Err() != nil {
-				break
-			}
-		}
-		return nil, err
+		return dialApproved(deadline, dial, network, port, approved)
 	}
 	return nil
+}
+
+func dialApproved(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), network, port string, approved []netip.Addr) (net.Conn, error) {
+	end, _ := ctx.Deadline()
+	var err error
+	for i, ip := range approved {
+		attempt, finish := context.WithTimeout(ctx, time.Until(end)/time.Duration(len(approved)-i))
+		var conn net.Conn
+		conn, err = dial(socketContext{attempt}, network, net.JoinHostPort(ip.Unmap().String(), port))
+		finish()
+		if err == nil {
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, err
 }
 
 func allowedName(host string) bool {

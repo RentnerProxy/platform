@@ -420,6 +420,40 @@ async fn proxy_endpoints_require_configured_authentication() {
 }
 
 #[tokio::test]
+async fn app_upstream_validation_requires_one_bounded_address() {
+    let router = test_app(default_token()).await;
+    let path = "/internal/v1/proxy/app-upstream/validate";
+    let reply = router
+        .clone()
+        .oneshot(request_with_method(
+            "POST",
+            path,
+            Body::from(r#"{"address":"localhost"}"#),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(reply.into_body(), 128).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        serde_json::json!({"allowed": false})
+    );
+    for input in [
+        r#"{"address":1}"#.to_owned(),
+        r#"{"address":"localhost","extra":false}"#.to_owned(),
+        r#"{"address":"localhost","address":"localhost"}"#.to_owned(),
+        " ".repeat(4097),
+    ] {
+        let reply = router
+            .clone()
+            .oneshot(request_with_method("POST", path, Body::from(input)))
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+}
+
+#[tokio::test]
 async fn source_endpoints_are_authenticated_and_preview_is_pure() {
     let token = Config::from_values(
         None,
@@ -1167,6 +1201,7 @@ async fn privileged_endpoints_fail_closed_when_no_controller_token_is_configured
         ("GET", "/internal/v1/proxy/status"),
         ("PUT", "/internal/v1/proxy/config"),
         ("POST", "/internal/v1/proxy/config/preview"),
+        ("POST", "/internal/v1/proxy/app-upstream/validate"),
         ("POST", "/internal/v1/crowdsec/console/enroll"),
         ("PUT", "/internal/v1/crowdsec/config"),
     ] {
