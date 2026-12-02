@@ -262,6 +262,9 @@ impl Installer {
         let pins = previous.as_ref().map_or(&initial, |floor| &floor.pins);
         let floor = previous.as_ref().map(|floor| &floor.catalog);
         let catalog = next.verify(pins, now, floor)?.current()?;
+        if let Some(previous) = &previous {
+            next.preserve_root_history(&previous.roots)?;
+        }
         next.chain_start_sha256 = pins.history_digest();
         next.accepted_at = now.unix_timestamp();
         write_checkpoint(&self.config.store_directory, &next)?;
@@ -348,11 +351,25 @@ impl Installer {
             previous.as_ref().map(|floor| &floor.catalog),
         )?
         .current()?;
+        if let Some(previous) = &previous {
+            next.preserve_root_history(&previous.roots)?;
+        }
         Ok((next, catalog))
     }
 }
 
 impl Checkpoint {
+    fn preserve_root_history(&self, roots: &BTreeMap<String, String>) -> io::Result<()> {
+        // Checkpoint entries use canonical base64, so equality preserves the original bytes.
+        if roots
+            .iter()
+            .any(|(path, entry)| self.files.get(path) != Some(entry))
+        {
+            return Err(invalid("Root history differs from trusted checkpoint"));
+        }
+        Ok(())
+    }
+
     fn accepted_time(&self) -> io::Result<OffsetDateTime> {
         OffsetDateTime::from_unix_timestamp(self.accepted_at).map_err(io::Error::other)
     }
@@ -457,4 +474,35 @@ fn write_checkpoint(directory: &Path, checkpoint: &Checkpoint) -> io::Result<()>
     file.persist(directory.join(CHECKPOINT))
         .map_err(|error| error.error)?;
     filesystem::sync_directory(directory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkpoint_preserves_each_accepted_root_entry() {
+        let intermediate = "metadata/2.root.json";
+        let roots = BTreeMap::from([
+            ("metadata/1.root.json".to_owned(), STANDARD.encode(b"one")),
+            (intermediate.to_owned(), STANDARD.encode(b"two")),
+            ("metadata/3.root.json".to_owned(), STANDARD.encode(b"three")),
+        ]);
+        let mut next = Checkpoint {
+            accepted_at: 0,
+            pin_sha256: String::new(),
+            chain_start_sha256: None,
+            files: roots.clone(),
+        };
+        next.files
+            .insert("metadata/4.root.json".to_owned(), STANDARD.encode(b"four"));
+        next.preserve_root_history(&roots).unwrap();
+
+        next.files
+            .insert(intermediate.to_owned(), STANDARD.encode(b"two\n"));
+        assert!(next.preserve_root_history(&roots).is_err());
+
+        next.files.remove(intermediate);
+        assert!(next.preserve_root_history(&roots).is_err());
+    }
 }
