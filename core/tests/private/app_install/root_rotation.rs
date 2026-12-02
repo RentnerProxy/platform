@@ -211,10 +211,11 @@ fn recovery_of_a_newer_v2_archive_retains_the_destinations_root_history() {
         any(target_arch = "x86_64", target_arch = "aarch64")
     )))]
     let restored = {
-        let (_, floor) = destination.checkpoint().unwrap().unwrap();
-        source
-            .reanchor_recovery_checkpoint(&destination, Some(&floor))
+        let (_, archived) = source.checkpoint().unwrap().unwrap();
+        let (_, retained) = source
+            .select_recovery_catalog(archived, &destination)
             .unwrap();
+        assert!(retained.is_none());
         source_store.path()
     };
     let saved: Value =
@@ -225,6 +226,72 @@ fn recovery_of_a_newer_v2_archive_retains_the_destinations_root_history() {
     let (_, catalog) = reopened.checkpoint().unwrap().unwrap();
     assert_eq!(catalog.catalog_bytes(), expected.catalog_bytes());
     assert!(manager(restored).checkpoint().is_err());
+}
+
+#[test]
+fn recovery_advances_a_local_checkpoint_to_the_new_bundled_root() {
+    let store = tempfile::tempdir().unwrap();
+    let source_store = tempfile::tempdir().unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let (release, _) = package(fixture.path());
+    let initial = bootstrap_catalog(PIN, &keys(), now()).unwrap();
+    refresh(&manager(store.path()), &initial, now()).unwrap();
+    let path = store.path().join(CHECKPOINT);
+    let local = fs::read(&path).unwrap();
+
+    let root = signed_successor("2028-11-01T00:00:00Z");
+    let destination = with_pin(store.path(), &root);
+    let source = with_pin(source_store.path(), &root);
+    let archive_path = source_store.path().join(CHECKPOINT);
+    let mut files = rotation(&initial, &root);
+    refresh(&manager(source_store.path()), &files, now()).unwrap();
+    assert!(destination.checkpoint().is_err());
+    let (_, archived) = source.checkpoint().unwrap().unwrap();
+    assert!(
+        source
+            .select_recovery_catalog(archived, &destination)
+            .is_err()
+    );
+    assert_eq!(fs::read(path).unwrap(), local);
+
+    files.extend(update(&files, document(release), &Files::new()));
+    refresh(&manager(source_store.path()), &files, now()).unwrap();
+    let archived: Value = serde_json::from_slice(&fs::read(&archive_path).unwrap()).unwrap();
+    assert_eq!(
+        archived["files"]["metadata/1.root.json"],
+        STANDARD.encode(PIN)
+    );
+    assert_eq!(archived["files"][ROOT_TWO], STANDARD.encode(&root));
+
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    let restored = {
+        let target = destination.prepare_recovery(&archive_path).unwrap();
+        assert!(!target.listings().unwrap()[0].omits(ID, VERSION, 2));
+        target.publish().unwrap();
+        store.path()
+    };
+    #[cfg(not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
+    let restored = {
+        let (_, archived) = source.checkpoint().unwrap().unwrap();
+        let (catalog, retained) = source
+            .select_recovery_catalog(archived, &destination)
+            .unwrap();
+        assert!(retained.is_none());
+        let current: Value = serde_json::from_slice(catalog.catalog_bytes()).unwrap();
+        assert_eq!(current["revision"], 2);
+        source_store.path()
+    };
+    let saved: Value =
+        serde_json::from_slice(&fs::read(restored.join(CHECKPOINT)).unwrap()).unwrap();
+    assert_eq!(saved["pinSha256"], digest(&root));
+    assert_eq!(saved["chainStartSha256"], digest(PIN));
+    assert!(with_pin(restored, &root).checkpoint().unwrap().is_some());
 }
 
 #[test]

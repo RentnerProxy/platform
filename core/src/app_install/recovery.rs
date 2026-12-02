@@ -91,38 +91,6 @@ fn checked_checkpoint(installer: &Installer) -> io::Result<Option<TrustedPackage
         .transpose()
 }
 
-fn select_recovery_catalog(
-    staged: &Installer,
-    archived: TrustedPackageCatalog,
-    destination: &Installer,
-) -> io::Result<(TrustedPackageCatalog, Option<Value>)> {
-    let Some(floor) = checked_checkpoint(destination)? else {
-        return Ok((
-            staged.reanchor_recovery_checkpoint(destination, None)?,
-            None,
-        ));
-    };
-    let archived_document = parse_json(archived.catalog_bytes())?;
-    let destination_document = parse_json(floor.catalog_bytes())?;
-    let archived_revision = catalog_revision(&archived_document)?;
-    let destination_revision = catalog_revision(&destination_document)?;
-    if archived_revision == destination_revision
-        && archived.catalog_bytes() != floor.catalog_bytes()
-    {
-        return Err(invalid(
-            "Recovery catalog reuses a different accepted revision",
-        ));
-    }
-    if archived_revision <= destination_revision {
-        return Ok((archived, Some(destination_document)));
-    }
-
-    // Advance an older checkpoint only when the archived TUF history extends its
-    // root and online role floors and carries every already accepted revocation.
-    let authenticated = staged.reanchor_recovery_checkpoint(destination, Some(&floor))?;
-    Ok((authenticated, None))
-}
-
 fn recover_recorded(
     installer: &Installer,
     catalog: &TrustedPackageCatalog,
@@ -182,7 +150,7 @@ impl Installer {
         materialize(checkpoint, &store.join(CHECKPOINT), CHECKPOINT_LIMIT)?;
         let archived = checked_checkpoint(&staged)?
             .ok_or_else(|| invalid("Missing archived catalog checkpoint"))?;
-        let (catalog, retained_catalog) = select_recovery_catalog(&staged, archived, self)?;
+        let (catalog, retained_catalog) = staged.select_recovery_catalog(archived, self)?;
         Ok(RecoveryTarget {
             installer: self,
             _lock: lock,

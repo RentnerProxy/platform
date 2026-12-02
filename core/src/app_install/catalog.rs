@@ -9,6 +9,15 @@ use time::OffsetDateTime;
 
 use super::{Installer, filesystem, transport};
 
+#[cfg(any(
+    test,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+use super::catalog_revision;
+
 const METADATA_BUDGET: usize = 64 * 1024 * 1024;
 const MAX_FILES: usize = 5300;
 pub(super) const ROOT_LIMIT: usize = 512 * 1024;
@@ -31,6 +40,14 @@ struct CatalogFloor<'a> {
     catalog: TrustedPackageCatalog,
     pins: RootPins<'a>,
     roots: BTreeMap<String, String>,
+    #[cfg(any(
+        test,
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    ))]
+    configured_seen: bool,
 }
 
 struct RootPins<'a> {
@@ -183,16 +200,58 @@ impl Installer {
             any(target_arch = "x86_64", target_arch = "aarch64")
         )
     ))]
-    pub(super) fn reanchor_recovery_checkpoint(
+    pub(super) fn select_recovery_catalog(
         &self,
+        archived: TrustedPackageCatalog,
         destination: &Installer,
-        floor: Option<&TrustedPackageCatalog>,
+    ) -> io::Result<(TrustedPackageCatalog, Option<Value>)> {
+        // The archive has already authenticated the configured pin. The local floor may
+        // still be anchored to the pin from before the upgrade.
+        let (_, destination_floor) = destination.previous(OffsetDateTime::now_utc)?;
+        let Some(floor) = destination_floor else {
+            return Ok((self.reanchor_recovery_checkpoint(None)?, None));
+        };
+        let archived_document = parse_json(archived.catalog_bytes())?;
+        let destination_document = parse_json(floor.catalog.catalog_bytes())?;
+        let archived_revision = catalog_revision(&archived_document)?;
+        let destination_revision = catalog_revision(&destination_document)?;
+        if archived_revision == destination_revision
+            && archived.catalog_bytes() != floor.catalog.catalog_bytes()
+        {
+            return Err(invalid(
+                "Recovery catalog reuses a different accepted revision",
+            ));
+        }
+        if archived_revision <= destination_revision {
+            if !floor.configured_seen {
+                return Err(invalid(UNVERIFIED_ROOT));
+            }
+            return Ok((archived, Some(destination_document)));
+        }
+
+        // A newer archive must extend the local root and online role floors and
+        // carry every already accepted revocation.
+        let authenticated = self.reanchor_recovery_checkpoint(Some(&floor))?;
+        Ok((authenticated, None))
+    }
+
+    #[cfg(any(
+        test,
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    ))]
+    fn reanchor_recovery_checkpoint(
+        &self,
+        destination: Option<&CatalogFloor<'_>>,
     ) -> io::Result<TrustedPackageCatalog> {
         let mut checkpoint = self
             .read_checkpoint()?
             .ok_or_else(|| invalid("Missing archived catalog checkpoint"))?;
         let pins = checkpoint.pins(&self.pinned_root)?;
         let at = checkpoint.accepted_time()?;
+        let floor = destination.map(|floor| &floor.catalog);
         let verified = checkpoint.verify(&pins, at, floor)?;
         if !verified.configured_seen {
             return Err(invalid(UNVERIFIED_ROOT));
@@ -202,9 +261,8 @@ impl Installer {
             .into_iter()
             .filter_map(|path| checkpoint.files.remove(&path).map(|bytes| (path, bytes)))
             .collect();
-        let (_, destination) = destination.previous(OffsetDateTime::now_utc)?;
         let mut start = pins.start();
-        if let Some(destination) = &destination {
+        if let Some(destination) = destination {
             if signed_root_version(destination.pins.start())? < signed_root_version(start)? {
                 start = destination.pins.start();
             }
@@ -299,6 +357,14 @@ impl Installer {
                 catalog: verified.catalog,
                 pins,
                 roots,
+                #[cfg(any(
+                    test,
+                    all(
+                        target_os = "linux",
+                        any(target_arch = "x86_64", target_arch = "aarch64")
+                    )
+                ))]
+                configured_seen: verified.configured_seen,
             }),
         ))
     }
