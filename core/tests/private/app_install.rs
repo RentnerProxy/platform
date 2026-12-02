@@ -1096,7 +1096,7 @@ fn signed_package_preparation_enforces_ui_limits_for_fresh_and_cached_trees() {
         let destination = packages.join(archive_hash);
         assert!(!destination.exists());
 
-        // Recreate a receipt and tree produced under the previous admission rules.
+        // Even a current receipt must not skip the host's UI checks.
         let checked = execute(
             "validate-package",
             json!({
@@ -1113,7 +1113,7 @@ fn signed_package_preparation_enforces_ui_limits_for_fresh_and_cached_trees() {
             "linkage": checked["linkage"],
         })).unwrap();
         receipt
-            .persist(packages.join(format!(".verified-v1-{archive_hash}.json")))
+            .persist(packages.join(format!(".verified-v2-{archive_hash}.json")))
             .unwrap();
         let error = installer.recover(ID, VERSION, archive_hash).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -1249,7 +1249,7 @@ fn signed_package_stages_and_recovers_offline_with_exact_identities() {
     assert_eq!(fs::read(&file).unwrap(), fixture_elf());
     assert!(installer.recover(ID, VERSION, "incorrect").is_err());
     let offline = manager(store.path());
-    let receipt = packages.join(format!(".verified-v1-{archive_hash}.json"));
+    let receipt = packages.join(format!(".verified-v2-{archive_hash}.json"));
     assert!(receipt.is_file());
     #[cfg(unix)]
     let package_mtime = {
@@ -1272,10 +1272,15 @@ fn signed_package_stages_and_recovers_offline_with_exact_identities() {
         fs::metadata(&packages).unwrap().modified().unwrap(),
         package_mtime
     );
-    fs::remove_file(&receipt).unwrap();
-    offline
-        .recover(ID, VERSION, &staged.archive_sha256)
-        .unwrap();
+    let previous_receipt = packages.join(format!(".verified-v1-{archive_hash}.json"));
+    fs::rename(&receipt, &previous_receipt).unwrap();
+    assert_eq!(
+        offline
+            .recover(ID, VERSION, &staged.archive_sha256)
+            .unwrap()
+            .directory,
+        staged.directory
+    );
     assert!(receipt.is_file());
     #[cfg(unix)]
     {
