@@ -1,11 +1,12 @@
 // oxlint-disable-next-line import/no-unassigned-import -- Keeps database snapshot reads behind the server boundary.
 import '@tanstack/react-start/server-only'
 
-import { asc, eq, inArray } from 'drizzle-orm'
+import { asc, eq, inArray, sql } from 'drizzle-orm'
 
 import {
     accessPolicyBasicAuthAccounts,
     accessPolicies,
+    appRuntimeOwnedProxyHosts,
     hostDomains,
     proxyHosts,
     redirectHosts,
@@ -33,6 +34,8 @@ import { proxyHostRoutingColumns } from '@/server/Admin/ProxyHostManagement/prox
 
 const runtimeHostColumns = {
     ...proxyHostRoutingColumns,
+    appOwned: sql<boolean>`exists (select 1 from ${appRuntimeOwnedProxyHosts}
+        where ${appRuntimeOwnedProxyHosts.proxyHostId} = ${proxyHosts.id})`,
     domain: hostDomains.domain,
     accessPolicyMode: accessPolicies.mode,
     accessPolicyCombination: accessPolicies.combination,
@@ -132,6 +135,7 @@ export async function readProxyRuntimeSnapshot(
                     : forwardAuthInputSchema.parse(row.accessPolicyForwardAuth)
             host = {
                 id: row.id,
+                ...(row.appOwned ? { appOwned: true } : {}),
                 domains: [],
                 forwardScheme: row.forwardScheme,
                 forwardHost: row.forwardHost,
@@ -272,6 +276,7 @@ export async function readProxyRuntimeHost(
         first.accessPolicyId === null ? [] : (basicAuthAccounts.get(first.accessPolicyId) ?? [])
     return {
         id: first.id,
+        ...(first.appOwned ? { appOwned: true } : {}),
         ...(responseCache ? { responseCache } : {}),
         domains: rows.flatMap((row) => (row.domain === null ? [] : [row.domain])),
         forwardScheme: first.forwardScheme,

@@ -21,6 +21,63 @@ async fn restart(settings: &RuntimeSettings) -> (Arc<ProxyRuntime>, Arc<FakeCadd
 }
 
 #[tokio::test]
+async fn recovery_keeps_app_admin_and_redirect_routes_without_resolving_app_dns() {
+    let (runtime, settings) = runtime(Some(FakeCaddy::new()));
+    runtime.initialize().await;
+    let mut app = host(HOST_ID, &["app.demo.test"], "http", "missing.invalid", 4000);
+    app.app_owned = true;
+    let admin = host(
+        "00000000-0000-0000-0000-000000000001",
+        &["admin.demo.test"],
+        "http",
+        "127.0.0.1",
+        4001,
+    );
+    let mut desired = request(vec![app.clone(), admin]);
+    desired.redirect_hosts.push(crate::models::RedirectHost {
+        id: "00000000-0000-0000-0000-000000000002".to_owned(),
+        domains: vec!["redirect.demo.test".to_owned()],
+        destination: "https://destination.demo.test/".to_owned(),
+        status_code: 302,
+        preserve_request_uri: false,
+        certificate_id: None,
+    });
+    desired.revision = crate::proxy::revision_for_configuration_with_redirects(
+        &desired.proxy_hosts,
+        &desired.redirect_hosts,
+        &desired.http_settings,
+        &desired.trusted_cas,
+    );
+    runtime
+        .apply(validate_proxy_config(desired).unwrap())
+        .await
+        .unwrap();
+    let confirmed = runtime.active_config().await.unwrap();
+    assert!(confirmed.0.contains("rentnerproxy_pinned_http"));
+    for route in ["app.demo.test", "admin.demo.test", "redirect.demo.test"] {
+        assert!(confirmed.0.contains(route));
+    }
+    let snapshot = std::fs::read(settings.state_dir.join(SNAPSHOT)).unwrap();
+    let request_in_storage: ProxyConfigRequest = serde_json::from_slice(&snapshot).unwrap();
+    assert_eq!(request_in_storage.revision, confirmed.1.clone().unwrap());
+    assert_eq!(
+        request_in_storage.proxy_hosts[0].forward_host,
+        "missing.invalid"
+    );
+    app.forward_host = "127.0.0.1".to_owned();
+    assert!(validate_proxy_config(request(vec![app])).is_err());
+    runtime.shutdown().await;
+    let (recovered, _) = restart(&settings).await;
+    assert_eq!(recovered.active_config().await.unwrap(), confirmed);
+    assert_eq!(
+        std::fs::read(settings.state_dir.join(SNAPSHOT)).unwrap(),
+        snapshot
+    );
+    recovered.shutdown().await;
+    std::fs::remove_dir_all(&settings.state_dir).unwrap();
+}
+
+#[tokio::test]
 async fn snapshot_write_failure_never_loads_or_acknowledges_new_policy() {
     for fault in [
         RecoveryWriteFault::BeforeSnapshotWrite,

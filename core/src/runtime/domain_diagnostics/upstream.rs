@@ -1,5 +1,6 @@
 use super::{Code, Stage, Status};
 use crate::models::{ProxyHost, TrustedCa};
+use crate::proxy::diagnostic_upstream_address_allowed;
 use reqwest::{Certificate, Client, redirect::Policy};
 use std::{
     io::Read,
@@ -8,38 +9,6 @@ use std::{
 };
 use tokio::time::{Instant, timeout_at};
 
-pub(super) fn allowed(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !ip.is_unspecified()
-                && !ip.is_multicast()
-                && !ip.is_broadcast()
-                && !ip.is_link_local()
-                && a != 0
-                && a < 224
-                && ip.octets() != [100, 100, 100, 200]
-                && ip.octets() != [168, 63, 129, 16]
-                && !(a == 192 && b == 0 && matches!(c, 0 | 2))
-        }
-        IpAddr::V6(ip) => {
-            if let Some(v4) = ip.to_ipv4_mapped() {
-                return allowed(IpAddr::V4(v4));
-            }
-            let segments = ip.segments();
-            !ip.is_unspecified()
-                && !ip.is_multicast()
-                && !ip.is_unicast_link_local()
-                && ip
-                    != "fd00:ec2::254"
-                        .parse::<std::net::Ipv6Addr>()
-                        .expect("constant IPv6")
-                && segments[0] != 0x2002
-                && !(segments[0] == 0x2001 && segments[1] == 0)
-                && !(segments[0] == 0x64 && (segments[1] == 0xff9b))
-        }
-    }
-}
 // WHATWG URL parsing accepts numeric/hex/short IPv4 spellings that Rust's DNS
 // validation treats as labels. They must not bypass the pinned DNS override.
 fn transport_name(name: &str) -> bool {
@@ -127,6 +96,7 @@ pub(super) async fn probe(
     host: &ProxyHost,
     domain: &str,
     addresses: &[IpAddr],
+    class: super::Class,
     cas: &[TrustedCa],
     system_ca: &Path,
     deadline: Instant,
@@ -149,7 +119,16 @@ pub(super) async fn probe(
     } else {
         Stage::new(Status::NotApplicable, Code::HttpUpstream)
     };
-    if addresses.is_empty() || addresses.iter().any(|ip| !allowed(*ip)) {
+    let permitted = if class == super::Class::App || host.app_owned {
+        super::app_upstream::allowed(&host.forward_host, addresses)
+    } else {
+        !addresses.is_empty()
+            && addresses
+                .iter()
+                .copied()
+                .all(diagnostic_upstream_address_allowed)
+    };
+    if !permitted {
         return (
             Stage::new(Status::Failed, Code::UpstreamUnreachable).elapsed(start),
             initial_tls,

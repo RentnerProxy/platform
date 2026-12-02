@@ -596,6 +596,8 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     let broker_path = &offline.entry.broker_socket;
     fs::create_dir_all(broker_path.parent().unwrap()).unwrap();
     fs::write(broker_path, "not a broker").unwrap();
+    // Let the cached result for the earlier missing socket expire before probing the file.
+    tokio::time::sleep(LEASE_RETRY_DELAY).await;
     client.get("/v1/apps/offline/1/metadata").await.assert(503);
     *broker.lease.lock().unwrap() = StatusCode::INTERNAL_SERVER_ERROR;
     if let Some(deadline) = demo.entry.cached_lease().unwrap() {

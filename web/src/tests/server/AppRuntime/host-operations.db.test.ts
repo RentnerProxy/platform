@@ -1,19 +1,28 @@
 import { randomUUID } from 'node:crypto'
 import { expect, mock, spyOn, test } from 'bun:test'
 import { and, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
     appRuntimeEvents,
     appRuntimeGenerations,
     appRuntimeGrants,
     appRuntimeInstallations,
+    appRuntimeOperationRequests,
     appRuntimeOperations,
     appRuntimeOwnedProxyHosts,
     auditEvents,
     hostDomains,
+    permissions,
     proxyHosts,
+    rolePermissions,
+    roles,
+    sessions,
     systemSettings,
+    userRoles,
+    users,
 } from '@/db/schema.ts'
 import { getPageErrorDetails } from '@/lib/Errors/pageError.ts'
+import { issueAppRuntimeDelegationInTransaction } from '@/server/AppRuntime/authority.server.ts'
 import {
     listAppProxyHosts,
     manageOwnedHosts,
@@ -37,6 +46,8 @@ import type {
 import type { AppOperation } from '@/server/AppRuntime/Types/operations.types.ts'
 import type { ProxyRuntimeMutationStatus } from '@/lib/ProxyRuntime/Types/proxy-runtime.types.ts'
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
+import { createOpaqueToken, hashOpaqueToken } from '@/server/Auth/Core/tokens.server.ts'
+import * as appUpstreamController from '@/server/Controller/app-upstream.server.ts'
 import * as diagnosticsController from '@/server/Controller/domain-diagnostics.server.ts'
 import type { controllerRequest } from '@/server/Controller/transport.server.ts'
 import { getDatabaseUrl } from '@/server/env.server.ts'
@@ -45,6 +56,7 @@ import {
     PROXY_RUNTIME_SETTINGS_KEY,
 } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import { getProxyRuntimeSnapshotService } from '@/server/ProxyRuntime/proxy-runtime.service.ts'
+import { readProxyRuntimeHost } from '@/server/ProxyRuntime/proxy-runtime-data.ts'
 import * as limiter from '@/server/Valkey/rate-limiter.service.ts'
 import { domainDiagnosticsFixture } from '@/tests/lib/RuntimeDiagnostics/domain-diagnostics.fixture.ts'
 
@@ -110,6 +122,145 @@ async function waitForReleasedClaim(operationId: string): Promise<void> {
     }
     expect(claim?.token).toBeNull()
 }
+
+integrationTest('app operation receipts are scoped to the authenticated actor', async () => {
+    const db = getAuthDatabase()
+    const [database] = await db.execute<{ name: string }>(sql`select current_database() as name`)
+    if (database?.name !== 'rentnerproxy_upstream_test')
+        throw new Error('App proxy operations require the dedicated integration database')
+    const installationId = randomUUID()
+    const identity = { appId: 'fixture.receipts', installationId, generation: 1, uid: 59_973 }
+    const firstUser = randomUUID()
+    const secondUser = randomUUID()
+    const userIds = [firstUser, secondUser]
+    const roleId = randomUUID()
+    const change = {
+        action: 'upsert',
+        hostId: 'owned-host',
+        expectedRevision: null,
+        hostname: `app-${installationId}.example.test`,
+        upstream: { scheme: 'http', address: 'upstream.example.test', port: 8080 },
+    } as const
+    const validate = spyOn(
+        appUpstreamController,
+        'validateControllerAppUpstream',
+    ).mockResolvedValue(true)
+    try {
+        await install(identity, [
+            { capability: manageOwnedHosts, resourceId: change.hostId, allowService: true },
+        ])
+        const [first, second, refreshed] = await db.transaction(async (transaction) => {
+            const platformPermissions = await transaction
+                .select({ id: permissions.id })
+                .from(permissions)
+                .where(
+                    inArray(permissions.key, [
+                        PERMISSIONS.APP_ACCESS,
+                        PERMISSIONS.PROXY_HOSTS_CREATE,
+                    ]),
+                )
+            await transaction
+                .insert(roles)
+                .values({ id: roleId, key: roleId, name: 'Receipt test' })
+            await transaction
+                .insert(rolePermissions)
+                .values(platformPermissions.map(({ id }) => ({ roleId, permissionId: id })))
+            await transaction.insert(users).values(
+                userIds.map((id) => ({
+                    id,
+                    displayName: 'Receipt test',
+                    email: `runtime-${id}@integration.invalid`,
+                    status: 'active' as const,
+                })),
+            )
+            await transaction
+                .insert(userRoles)
+                .values(userIds.map((userId) => ({ userId, roleId })))
+            const expiresAt = new Date(Date.now() + 60_000)
+            const delegate = async (userId: string) => {
+                const id = randomUUID()
+                await transaction.insert(sessions).values({
+                    id,
+                    userId,
+                    oidcProof: null,
+                    expiresAt,
+                    tokenHash: await hashOpaqueToken(createOpaqueToken()),
+                })
+                const delegation = await issueAppRuntimeDelegationInTransaction(
+                    transaction,
+                    identity,
+                    id,
+                )
+                return { identity, delegation }
+            }
+            return [
+                await delegate(firstUser),
+                await delegate(secondUser),
+                await delegate(firstUser),
+            ] as const
+        })
+        const service = { identity }
+        const key = 'shared-change'
+        const firstReceipt = await updateAppOwnedProxyHost(first, change, key, 'r1')
+        const secondReceipt = await updateAppOwnedProxyHost(second, change, key, 'r2')
+        const serviceReceipt = await updateAppOwnedProxyHost(service, change, key, 'r3')
+        expect(new Set([firstReceipt.id, secondReceipt.id, serviceReceipt.id]).size).toBe(3)
+        expect(await updateAppOwnedProxyHost(refreshed, change, key, 'r4')).toEqual(firstReceipt)
+
+        const legacyKey = 'legacy-service-change'
+        const legacyServiceReceipt = await updateAppOwnedProxyHost(service, change, legacyKey, 'r5')
+        await db
+            .update(appRuntimeOperationRequests)
+            .set({ actorKey: 'legacy' })
+            .where(
+                inArray(appRuntimeOperationRequests.operationId, [
+                    firstReceipt.id,
+                    legacyServiceReceipt.id,
+                ]),
+            )
+        expect(await updateAppOwnedProxyHost(refreshed, change, key, 'r6')).toEqual(firstReceipt)
+        expect(await updateAppOwnedProxyHost(second, change, key, 'r7')).toEqual(secondReceipt)
+        expect(await updateAppOwnedProxyHost(service, change, legacyKey, 'r8')).toEqual(
+            legacyServiceReceipt,
+        )
+
+        const cancelledFirst = await cancelAppOperation(
+            first,
+            firstReceipt.id,
+            'shared-cancel',
+            'r9',
+        )
+        const cancelledSecond = await cancelAppOperation(
+            second,
+            secondReceipt.id,
+            'shared-cancel',
+            'r10',
+        )
+        expect(cancelledFirst).toEqual({ id: firstReceipt.id, status: 'cancelled' })
+        expect(cancelledSecond).toEqual({ id: secondReceipt.id, status: 'cancelled' })
+        expect(
+            await cancelAppOperation(refreshed, firstReceipt.id, 'shared-cancel', 'r11'),
+        ).toEqual(cancelledFirst)
+    } finally {
+        validate.mockRestore()
+        await db.transaction(async (transaction) => {
+            await transaction.delete(users).where(inArray(users.id, userIds))
+            await transaction
+                .delete(appRuntimeEvents)
+                .where(eq(appRuntimeEvents.installationId, installationId))
+            await transaction
+                .delete(appRuntimeGrants)
+                .where(eq(appRuntimeGrants.installationId, installationId))
+            await transaction
+                .delete(appRuntimeGenerations)
+                .where(eq(appRuntimeGenerations.installationId, installationId))
+            await transaction
+                .delete(appRuntimeInstallations)
+                .where(eq(appRuntimeInstallations.id, installationId))
+            await transaction.delete(roles).where(eq(roles.id, roleId))
+        })
+    }
+})
 
 integrationTest(
     'app proxy operations fence ownership, cancellation, and duplicate replay across worker restart',
@@ -205,6 +356,10 @@ integrationTest(
         if (foreignPending)
             throw new Error('Unexpected queued app operation in dedicated test database')
 
+        const validate = spyOn(
+            appUpstreamController,
+            'validateControllerAppUpstream',
+        ).mockResolvedValue(true)
         try {
             await install(owner.identity, [acceptedGrant, cancelGrant])
             await install(foreign.identity, [acceptedGrant])
@@ -216,6 +371,12 @@ integrationTest(
                     'r1',
                 ),
             ).rejects.toMatchObject({ code: 'forbidden' })
+            validate.mockResolvedValueOnce(false)
+            await expect(
+                updateAppOwnedProxyHost(owner, change, 'declined-target', 'r1'),
+            ).rejects.toMatchObject({
+                code: 'invalidHostConfiguration',
+            })
             const accepted = await updateAppOwnedProxyHost(owner, change, 'owned-change', 'r2')
             expect(accepted.status).toBe('accepted')
             const cancelledRead = new Error('Cancelled read')
@@ -311,6 +472,14 @@ integrationTest(
             if (result.status !== 'succeeded' || result.result?.action !== 'upsert')
                 throw new Error('Expected durable owned host result')
             const { platformHostId, revision } = result.result.host
+            const preview = await db.transaction((transaction) =>
+                readProxyRuntimeHost(transaction, platformHostId),
+            )
+            expect(preview?.appOwned).toBe(true)
+            const desired = await getProxyRuntimeSnapshotService()
+            expect(desired.proxyHosts.find((host) => host.id === platformHostId)?.appOwned).toBe(
+                true,
+            )
             const ownership = await db
                 .select()
                 .from(appRuntimeOwnedProxyHosts)
@@ -501,6 +670,7 @@ integrationTest(
                 await restoringWorker.stop()
             }
         } finally {
+            validate.mockRestore()
             releaseSettingsLock()
             await settingsBlocker
             await firstWorker.stop()

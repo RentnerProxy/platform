@@ -4,6 +4,7 @@
 package caddymodules
 
 import (
+	_ "github.com/RentnerProxy/platform/core/caddy-modules/pinnedhttp"
 	_ "github.com/RentnerProxy/platform/core/caddy-modules/responsecache"
 	_ "github.com/RentnerProxy/platform/core/caddy-modules/upstreamobserver"
 )

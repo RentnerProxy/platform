@@ -178,6 +178,7 @@ const runtimeHostSchema = z
         forceHttps: z.boolean().default(false),
         upstreamTls: runtimeUpstreamTlsSchema.optional(),
         accessPolicy: runtimeAccessPolicySchema.optional(),
+        appOwned: z.literal(true).optional(),
     })
     .refine(
         (host) => !host.forceHttps || !!host.certificateId,
@@ -326,6 +327,7 @@ export function createProxyRuntimeSnapshot(
                     : {},
                 normalizedAccessPolicy ? { accessPolicy: normalizedAccessPolicy } : {},
                 host.upstreamPool ? { upstreamPool: host.upstreamPool } : {},
+                host.appOwned ? { appOwned: true as const } : {},
             )
         })
         .toSorted((left, right) => compareAscii(left.id, right.id))
@@ -392,11 +394,13 @@ export function createProxyRuntimeSnapshot(
     })
     const normalizedDefaultSite = defaultSiteSettingsSchema.parse(defaultSite)
     const snapshot = {
-        version: (proxyHosts.some((host) => host.upstreamPool?.failover !== undefined)
-            ? snapshotLayout.versions.failover
-            : proxyHosts.some((host) => host.upstreamPool !== undefined)
-              ? snapshotLayout.versions.upstreamPool
-              : snapshotLayout.versions.base) as ProxyRuntimeSnapshot['version'],
+        version: (proxyHosts.some((host) => host.appOwned)
+            ? snapshotLayout.versions.appOwned
+            : proxyHosts.some((host) => host.upstreamPool?.failover !== undefined)
+              ? snapshotLayout.versions.failover
+              : proxyHosts.some((host) => host.upstreamPool !== undefined)
+                ? snapshotLayout.versions.upstreamPool
+                : snapshotLayout.versions.base) as ProxyRuntimeSnapshot['version'],
         proxyHosts,
         redirectHosts,
         httpSettings: normalizedSettings,

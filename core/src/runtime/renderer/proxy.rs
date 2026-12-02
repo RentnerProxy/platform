@@ -47,6 +47,8 @@ pub(super) fn reverse_proxy(
     );
     let mut transport = HttpTransport {
         protocol: "http".to_owned(),
+        allowed_upstreams: Vec::new(),
+        denied_networks: Vec::new(),
         keep_alive: None,
         dial_timeout: None,
         read_timeout: None,
@@ -136,6 +138,14 @@ pub(super) fn reverse_proxy(
                 .collect()
         },
     );
+    if host.is_some_and(|host| host.app_owned) {
+        transport.protocol = "rentnerproxy_pinned_http".to_owned();
+        transport.allowed_upstreams = upstreams
+            .iter()
+            .map(|upstream| upstream.dial.clone())
+            .collect();
+        transport.denied_networks = crate::proxy::app_upstream_denied_networks();
+    }
     Ok(ReverseProxy {
         upstreams,
         load_balancing: pool.map(|pool| LoadBalancing {

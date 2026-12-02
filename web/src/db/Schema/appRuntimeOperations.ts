@@ -76,13 +76,14 @@ export const appRuntimeOperationRequests = rentnerProxySchema.table(
     {
         installationId: varchar('installation_id', { length: 64 }).notNull(),
         keyHash: varchar('key_hash', { length: 64 }).notNull(),
+        actorKey: varchar('actor_key', { length: 36 }).notNull().default('legacy'),
         payloadHash: varchar('payload_hash', { length: 64 }).notNull(),
         operationId: uuid('operation_id')
             .notNull()
             .references(() => appRuntimeOperations.id, { onDelete: 'cascade' }),
     },
     (table) => [
-        primaryKey({ columns: [table.installationId, table.keyHash] }),
+        primaryKey({ columns: [table.installationId, table.keyHash, table.actorKey] }),
         index('app_runtime_operation_requests_operation_idx').on(table.operationId),
     ],
 )

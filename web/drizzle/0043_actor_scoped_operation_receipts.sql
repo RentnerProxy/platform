@@ -1,0 +1,2 @@
+ALTER TABLE "rentnerproxy"."app_runtime_operation_requests" DROP CONSTRAINT "app_runtime_operation_requests_installation_id_key_hash_pk";--> statement-breakpoint
+ALTER TABLE "rentnerproxy"."app_runtime_operation_requests" ADD CONSTRAINT "app_runtime_operation_requests_installation_id_key_hash_actor_key_pk" PRIMARY KEY("installation_id","key_hash","actor_key");
