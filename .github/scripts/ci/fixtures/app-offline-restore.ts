@@ -9,12 +9,18 @@ import { promisify } from 'node:util'
 import { waitForSmoke } from '../../../../scripts/smoke/wait.ts'
 import { PORTABLE_APP_BACKUP_VERSION } from '../../../../web/src/config/compatibility.config.ts'
 import {
+    catalogInstallInputSchema,
     catalogInstallSchema,
     catalogSnapshotSchema,
     type CatalogSnapshot,
 } from '../../../../web/src/lib/AppCatalog/contract.ts'
+import {
+    grantApproval,
+    grantDraft,
+    grantDraftComplete,
+} from '../../../../web/src/lib/AppCatalog/grantApproval.ts'
 
-const appId = 'rentnerproxy.greeting'
+const appId = 'rentnerproxy.monitoring'
 const managerSocket = '/run/rentnerproxy/app-ui/web.sock'
 const webUser = '10002:10002'
 const repositoryRoot = resolve(import.meta.dir, '../../../..')
@@ -156,17 +162,17 @@ function newestRelease(entries: CatalogSnapshot['entries']) {
         return a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!
     })
     const release = releases.at(-1)
-    assert.ok(release, 'the signed catalog offers an installable Greeting release')
-    return { appId, version: release.version, archiveSha256: release.archiveSha256 }
+    assert.ok(release, 'the signed catalog offers an installable Monitoring release')
+    return release
 }
 
 async function runningRelease(container: string, installationId: string) {
     let installation: CatalogSnapshot['installations'][number] | undefined
-    await waitFor('the running Greeting installation', 180_000, async () => {
+    await waitFor('the running Monitoring installation', 180_000, async () => {
         installation = (await snapshot(container)).installations.find(
             (entry) => entry.installationId === installationId,
         )
-        assert.notEqual(installation?.state, 'recoveryRequired', 'Greeting requires recovery')
+        assert.notEqual(installation?.state, 'recoveryRequired', 'Monitoring requires recovery')
         return installation?.state === 'running'
     })
     assert.ok(installation)
@@ -230,7 +236,7 @@ try {
     const offline = await createTarget(root, 'offline', true)
     targets.push(source, offline)
 
-    // Install the signed Greeting the same way the administration does, from the live catalog.
+    // Install signed Monitoring from the live catalog using the normal grant approval contract.
     await source.compose(['up', '--detach'], 300_000)
     let container = await healthyAppliance(source)
     let catalogState: CatalogSnapshot | undefined
@@ -238,13 +244,19 @@ try {
         catalogState = await snapshot(container)
         return catalogState.state === 'ready'
     })
-    const release = newestRelease(catalogState!.entries)
-    const submitted = catalogInstallSchema.parse(await catalog(container, release))
-    assert.notEqual(submitted.status, 'failed', 'the manager accepts the Greeting installation')
+    const { version, archiveSha256, grants, permissionKeys } = newestRelease(catalogState!.entries)
+    const release = { appId, version, archiveSha256 }
+    // The disposable appliance starts with no proxy hosts to select for Monitoring.
+    const draft = grantDraft(grants, permissionKeys)
+    for (const item of draft) item.allHosts = item.allHostsAvailable
+    assert.ok(grantDraftComplete(draft), 'the Monitoring grant approval is complete')
+    const request = catalogInstallInputSchema.parse({ ...release, approval: grantApproval(draft) })
+    const submitted = catalogInstallSchema.parse(await catalog(container, request))
+    assert.notEqual(submitted.status, 'failed', 'the manager accepts the Monitoring installation')
     let installationId = ''
-    await waitFor('the Greeting installation', 300_000, async () => {
+    await waitFor('the Monitoring installation', 300_000, async () => {
         const install = (await snapshot(container)).install
-        assert.notEqual(install?.status, 'failed', 'the Greeting installation failed')
+        assert.notEqual(install?.status, 'failed', 'the Monitoring installation failed')
         if (install?.status === 'installed') installationId = install.installationId
         return installationId !== ''
     })
@@ -256,7 +268,7 @@ try {
         "SELECT datname FROM pg_database WHERE datname ~ '^rp_app_[0-9]+$';",
     )
     const uid = Number(/^rp_app_(\d+)$/u.exec(databases)?.[1])
-    assert.ok(Number.isSafeInteger(uid), 'Greeting has exactly one app database')
+    assert.ok(Number.isSafeInteger(uid), 'Monitoring has exactly one app database')
     await psql(
         container,
         'rp_app_' + uid,
@@ -306,7 +318,7 @@ try {
     )
     assert.deepEqual(await runningRelease(container, installationId), release)
     assert.equal(await probeNotes(container, uid), 'captured')
-    console.log('Greeting ' + release.version + ' restored and running without a network')
+    console.log('Monitoring ' + release.version + ' restored and running without a network')
 
     // Restoring again replaces the installed app, its data and database in place.
     await psql(
@@ -317,11 +329,11 @@ try {
     container = await restore(offline, backup)
     assert.deepEqual(await runningRelease(container, installationId), release)
     assert.equal(await probeNotes(container, uid), 'captured')
-    console.log('Greeting ' + release.version + ' replaced in place without a network')
+    console.log('Monitoring ' + release.version + ' replaced in place without a network')
 
     await mkdir(output, { recursive: true })
     await writeFile(
-        join(output, 'greeting-offline-restore.json'),
+        join(output, 'monitoring-offline-restore.json'),
         JSON.stringify(
             {
                 platform,
