@@ -16,7 +16,7 @@ use super::{
     lifecycle,
 };
 use crate::app_install::{
-    CatalogEntry, Installer, Source, TargetEnvironment,
+    CatalogEntry, CatalogListing, Installer, Source, TargetEnvironment,
     grants::{self, ApprovedGrant, MAX_GRANTS},
     unreachable_source,
 };
@@ -197,7 +197,7 @@ enum CatalogStatus {
 #[derive(Serialize)]
 struct View<'a> {
     state: CatalogStatus,
-    entries: &'a [CatalogEntry],
+    entries: Vec<&'a CatalogEntry>,
     install: Option<Install>,
     installations: Vec<lifecycle::Installation>,
     lifecycle: Option<Lifecycle>,
@@ -205,7 +205,7 @@ struct View<'a> {
 
 struct State {
     status: CatalogStatus,
-    entries: Option<Arc<[CatalogEntry]>>,
+    listing: Option<Arc<CatalogListing>>,
     install: Option<Install>,
     installations: Arc<[lifecycle::Installation]>,
     /// Apps whose next catalog install reuses an installation ID other than the derived one.
@@ -241,7 +241,7 @@ impl Endpoint {
         let (requests, receiver) = mpsc::channel(1);
         let state = State {
             status: CatalogStatus::Loading,
-            entries: None,
+            listing: None,
             install: None,
             installations: Arc::from([]),
             installation_ids: Arc::default(),
@@ -267,29 +267,42 @@ impl Endpoint {
 
     pub(super) fn view(&self) -> io::Result<Vec<u8>> {
         self.refresh()?;
-        let (status, entries, install, installations, lifecycle) = {
+        let (status, listing, install, installations, lifecycle) = {
             let state = self.state()?;
             (
                 state.status,
-                state.entries.clone(),
+                state.listing.clone(),
                 state.install.clone(),
                 Arc::clone(&state.installations),
                 state.lifecycle.clone(),
             )
         };
-        let entries = entries.as_deref().unwrap_or_default();
+        let entries = listing
+            .as_ref()
+            .map(|catalog| catalog.entries.as_slice())
+            .unwrap_or_default();
+        let withdrawn = |app_id: &str| {
+            listing
+                .as_ref()
+                .is_some_and(|catalog| catalog.withdrawn_apps.contains(app_id))
+        };
         let mut installations = installations.to_vec();
         for installation in &mut installations {
             // A stale listing is still signed; only update offers need a fresh one.
             installation.set_providers(entries);
             installation.set_listed_name(entries);
-            if status == CatalogStatus::Ready {
+            if withdrawn(installation.app_id()) {
+                installation.mark_withdrawn_by_maintainer();
+            } else if status == CatalogStatus::Ready {
                 installation.set_update(entries);
             }
         }
         Ok(serde_json::to_vec(&View {
             state: status,
-            entries,
+            entries: entries
+                .iter()
+                .filter(|entry| !withdrawn(&entry.app_id))
+                .collect(),
             install,
             installations,
             lifecycle,
@@ -335,14 +348,14 @@ impl Endpoint {
             }
             state.next_refresh = None;
             state.status = CatalogStatus::Loading;
-            state.entries.is_none()
+            state.listing.is_none()
         };
         let endpoint = self.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("app-catalog-refresh".into())
             .spawn(move || {
-                let entries = endpoint.load_catalog(load_checkpoint);
-                if let Err(error) = endpoint.finish_refresh(entries) {
+                let listing = endpoint.load_catalog(load_checkpoint);
+                if let Err(error) = endpoint.finish_refresh(listing) {
                     eprintln!("Application catalog state unavailable: {error}");
                 }
             })
@@ -352,27 +365,42 @@ impl Endpoint {
         Ok(())
     }
 
-    fn load_catalog(&self, load_checkpoint: bool) -> io::Result<Vec<CatalogEntry>> {
+    fn load_catalog(&self, load_checkpoint: bool) -> io::Result<CatalogListing> {
         let installer = Installer::open_appliance(self.config.as_deref())?;
-        if load_checkpoint && let Some(entries) = installer.browse_cached()? {
-            self.state()?.entries = Some(entries.into());
-            self.refreshed.notify_one();
+        if load_checkpoint {
+            self.load_cached_catalog(&installer)?;
         }
-        installer.browse_latest()
+        let latest = installer.browse_latest();
+        // Staging may have accepted a newer checkpoint since the last listing.
+        if latest.is_err()
+            && !load_checkpoint
+            && let Err(error) = self.load_cached_catalog(&installer)
+        {
+            eprintln!("Could not load the accepted application catalog: {error}");
+        }
+        latest
     }
 
-    fn finish_refresh(&self, entries: io::Result<Vec<CatalogEntry>>) -> io::Result<()> {
+    fn load_cached_catalog(&self, installer: &Installer) -> io::Result<()> {
+        if let Some(listing) = installer.browse_cached()? {
+            self.state()?.listing = Some(Arc::new(listing));
+            self.refreshed.notify_one();
+        }
+        Ok(())
+    }
+
+    fn finish_refresh(&self, listing: io::Result<CatalogListing>) -> io::Result<()> {
         let mut state = self.state()?;
         state.next_refresh = Some(Instant::now() + REFRESH_INTERVAL);
-        state.status = match entries {
-            Ok(entries) => {
-                state.entries = Some(entries.into());
+        state.status = match listing {
+            Ok(listing) => {
+                state.listing = Some(Arc::new(listing));
                 self.refreshed.notify_one();
                 CatalogStatus::Ready
             }
             Err(error) => {
                 eprintln!("Could not refresh the application catalog: {error}");
-                if state.entries.is_some() {
+                if state.listing.is_some() {
                     CatalogStatus::Stale
                 } else {
                     CatalogStatus::Unavailable
@@ -400,8 +428,12 @@ impl Endpoint {
                 Err(Failure::Conflict)
             };
         }
-        let entries = state.entries.as_deref().ok_or(Failure::Unavailable)?;
-        let entry = entries
+        let listing = state.listing.as_deref().ok_or(Failure::Unavailable)?;
+        if listing.withdrawn_apps.contains(&selection.app_id) {
+            return Err(Failure::Conflict);
+        }
+        let entry = listing
+            .entries
             .iter()
             .find(|entry| {
                 entry.is_available()
@@ -500,7 +532,12 @@ impl Endpoint {
             .cloned()
             .ok_or(Failure::Conflict)?;
         let entries = if state.status == CatalogStatus::Ready {
-            state.entries.as_deref().unwrap_or_default()
+            state
+                .listing
+                .as_deref()
+                .filter(|listing| !listing.withdrawn_apps.contains(current.app_id()))
+                .map(|listing| listing.entries.as_slice())
+                .unwrap_or_default()
         } else {
             &[]
         };

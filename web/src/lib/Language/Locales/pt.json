@@ -325,7 +325,9 @@
                 "revokedAppStopped": "A permissão foi revogada, mas a aplicação em execução não conseguiu aplicar a alteração, por isso foi parada. Tente novamente a ativação para a iniciar com as permissões restantes."
             },
             "updateRequiresApproval": "A versão {{version}} pede permissões adicionais. Reveja-as antes de atualizar.",
-            "reviewUpdate": "Rever a atualização para {{version}}"
+            "reviewUpdate": "Rever a atualização para {{version}}",
+            "withdrawnByMaintainer": "Retirada por quem a mantém",
+            "withdrawalDescription": "A retirada mantém as instalações locais. As atualizações através do catálogo de aplicações terminaram."
         },
         "status": {
             "loading": "A carregar o catálogo de aplicações…",

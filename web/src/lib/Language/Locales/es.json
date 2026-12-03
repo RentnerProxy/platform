@@ -325,7 +325,9 @@
                 "revokedAppStopped": "El permiso se revocó, pero la aplicación en ejecución no pudo aplicar el cambio, así que se detuvo. Reintenta la activación para iniciarla con los permisos restantes."
             },
             "updateRequiresApproval": "La versión {{version}} solicita permisos adicionales. Revísalos antes de actualizar.",
-            "reviewUpdate": "Revisar la actualización a {{version}}"
+            "reviewUpdate": "Revisar la actualización a {{version}}",
+            "withdrawnByMaintainer": "Retirada por el responsable de mantenimiento",
+            "withdrawalDescription": "La retirada conserva las instalaciones locales. Ya no se ofrecen actualizaciones a través del catálogo de aplicaciones."
         },
         "status": {
             "loading": "Cargando el catálogo de aplicaciones…",

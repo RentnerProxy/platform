@@ -325,7 +325,9 @@
                 "revokedAppStopped": "L’autorisation a été révoquée, mais l’application en cours n’a pas pu appliquer la modification ; elle a donc été arrêtée. Relancez l’activation pour la démarrer avec les autorisations restantes."
             },
             "updateRequiresApproval": "La version {{version}} demande des autorisations supplémentaires. Vérifiez-les avant la mise à jour.",
-            "reviewUpdate": "Vérifier la mise à jour vers {{version}}"
+            "reviewUpdate": "Vérifier la mise à jour vers {{version}}",
+            "withdrawnByMaintainer": "Retirée par l’équipe de maintenance",
+            "withdrawalDescription": "Le retrait conserve les installations locales. Les mises à jour via le catalogue d’applications ont pris fin."
         },
         "status": {
             "loading": "Chargement du catalogue d’applications…",

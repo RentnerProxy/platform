@@ -327,7 +327,9 @@
                 "revokedAppStopped": "Uprawnienie zostało cofnięte, ale działająca aplikacja nie mogła zastosować zmiany, więc została zatrzymana. Ponów aktywację, aby uruchomić ją z pozostałymi uprawnieniami."
             },
             "updateRequiresApproval": "Wersja {{version}} żąda dodatkowych uprawnień. Sprawdź je przed aktualizacją.",
-            "reviewUpdate": "Sprawdź aktualizację do {{version}}"
+            "reviewUpdate": "Sprawdź aktualizację do {{version}}",
+            "withdrawnByMaintainer": "Wycofana przez opiekuna aplikacji",
+            "withdrawalDescription": "Wycofanie zachowuje lokalne instalacje. Aktualizacje za pośrednictwem katalogu aplikacji zostały zakończone."
         },
         "status": {
             "loading": "Wczytywanie katalogu aplikacji…",

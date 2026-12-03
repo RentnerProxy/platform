@@ -325,7 +325,9 @@
                 "revokedAppStopped": "L’autorizzazione è stata revocata, ma l’app in esecuzione non ha potuto applicare la modifica ed è stata quindi arrestata. Riprova l’attivazione per avviarla con le autorizzazioni rimanenti."
             },
             "updateRequiresApproval": "La versione {{version}} richiede autorizzazioni aggiuntive. Controllale prima di aggiornare.",
-            "reviewUpdate": "Controlla l’aggiornamento a {{version}}"
+            "reviewUpdate": "Controlla l’aggiornamento a {{version}}",
+            "withdrawnByMaintainer": "Ritirata da chi la mantiene",
+            "withdrawalDescription": "Il ritiro mantiene le installazioni locali. Gli aggiornamenti tramite il catalogo delle app sono terminati."
         },
         "status": {
             "loading": "Caricamento del catalogo delle app…",

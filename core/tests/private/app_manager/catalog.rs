@@ -32,8 +32,17 @@ pub(in crate::app_manager) fn listing(
     entries: Vec<CatalogEntry>,
 ) -> (Endpoint, mpsc::Receiver<Request>) {
     let (endpoint, requests) = Endpoint::new(None);
-    endpoint.finish_refresh(Ok(entries)).unwrap();
+    publish_listing(&endpoint, entries);
     (endpoint, requests)
+}
+
+fn publish_listing(endpoint: &Endpoint, entries: Vec<CatalogEntry>) {
+    endpoint
+        .finish_refresh(Ok(CatalogListing {
+            entries,
+            ..CatalogListing::default()
+        }))
+        .unwrap();
 }
 
 #[test]
@@ -45,17 +54,13 @@ fn accepts_only_listed_packages_and_coalesces_identical_requests() {
         Err(Failure::Unavailable)
     ));
 
-    endpoint
-        .finish_refresh(Ok(vec![entry(&selection, "grantsRequired")]))
-        .unwrap();
+    publish_listing(&endpoint, vec![entry(&selection, "grantsRequired")]);
     assert!(matches!(
         endpoint.submit(selection.clone()),
         Err(Failure::Conflict)
     ));
 
-    endpoint
-        .finish_refresh(Ok(vec![entry(&selection, "available")]))
-        .unwrap();
+    publish_listing(&endpoint, vec![entry(&selection, "available")]);
     let mismatched = Selection {
         archive_sha256: "b".repeat(64),
         ..selection.clone()
@@ -114,9 +119,7 @@ fn approving(selection: &Selection, approval: serde_json::Value) -> Selection {
 fn installs_need_an_exact_approval_that_receipts_never_repeat() {
     let (endpoint, mut requests) = Endpoint::new(None);
     let plain = greeting();
-    endpoint
-        .finish_refresh(Ok(vec![requesting(&plain)]))
-        .unwrap();
+    publish_listing(&endpoint, vec![requesting(&plain)]);
     let exact = json!([
         {"capability": {"id": "app.provider.register", "scope": "providerProfiles"},
          "resourceId": "monitoring", "allowService": false, "permissionKey": "view"},
@@ -230,9 +233,7 @@ fn preflight_and_staging_use_the_same_installation_id() {
     // An approval that names the reused installation passes the preflight only once the
     // manager published the ID that staging will use.
     let (endpoint, _requests) = Endpoint::new(None);
-    endpoint
-        .finish_refresh(Ok(vec![requesting(&selection)]))
-        .unwrap();
+    publish_listing(&endpoint, vec![requesting(&selection)]);
     let approval = approving(
         &selection,
         json!([
@@ -327,15 +328,13 @@ fn failed_refresh_keeps_the_last_verified_listing_and_allows_recovery() {
     assert_eq!(view()["state"], "unavailable");
     assert_eq!(view()["entries"], json!([]));
 
-    endpoint
-        .finish_refresh(Ok(vec![entry(&greeting(), "available")]))
-        .unwrap();
+    publish_listing(&endpoint, vec![entry(&greeting(), "available")]);
     let listing = view()["entries"].clone();
     fail();
     assert_eq!(view()["state"], "stale");
     assert_eq!(view()["entries"], listing);
 
-    endpoint.finish_refresh(Ok(vec![])).unwrap();
+    publish_listing(&endpoint, vec![]);
     assert_eq!(view()["state"], "ready");
     assert_eq!(view()["entries"], json!([]));
 }
