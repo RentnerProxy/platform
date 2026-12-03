@@ -127,6 +127,7 @@ const installationSchema = installedReleaseSchema.extend({
         'purging',
     ]),
     recoveryError: z.literal('uiPackageUnavailable').optional(),
+    withdrawnByMaintainer: z.literal(true).optional(),
     /** Display name from the verified manifest of the installed release, when known. */
     name: displayText(80).nullable(),
     providers: appProviderProfilesSchema.nullable(),

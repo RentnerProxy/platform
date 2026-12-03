@@ -107,7 +107,10 @@ fn recover_recorded(
         catalog,
         id,
         version,
-        PackageSource::Recorded(digest),
+        PackageSource::Recorded {
+            archive_sha256: digest,
+            for_activation: false,
+        },
         |_| Err(invalid("Verified recovery archive is missing")),
     )
 }

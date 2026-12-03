@@ -323,7 +323,9 @@
                 "revokedAppStopped": "Die Berechtigung wurde entzogen, aber die laufende App konnte die Änderung nicht übernehmen und wurde deshalb gestoppt. Versuche die Aktivierung erneut, um sie mit den verbliebenen Berechtigungen zu starten."
             },
             "updateRequiresApproval": "Version {{version}} fordert zusätzliche Berechtigungen an. Prüfe sie vor dem Update.",
-            "reviewUpdate": "Update auf {{version}} prüfen"
+            "reviewUpdate": "Update auf {{version}} prüfen",
+            "withdrawnByMaintainer": "Vom Entwickler zurückgezogen",
+            "withdrawalDescription": "Der Rückzug lässt lokale Installationen bestehen. Updates über den App-Katalog enden."
         },
         "status": {
             "loading": "App-Katalog wird geladen …",

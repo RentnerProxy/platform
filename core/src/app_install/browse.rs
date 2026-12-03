@@ -1,4 +1,4 @@
-use std::{fs, io};
+use std::{collections::BTreeSet, fs, io};
 
 use rentnerproxy_app_catalog::TrustedPackageCatalog;
 use rentnerproxy_artifacts::{invalid, parse_json};
@@ -9,8 +9,14 @@ use time::OffsetDateTime;
 use super::{
     Installer, StagedPackage,
     grants::{self, RequestedGrant},
-    invalid_contract, transport,
+    invalid_contract, maintainer_withdrawals, transport,
 };
+
+#[derive(Default)]
+pub(crate) struct CatalogListing {
+    pub(crate) entries: Vec<CatalogEntry>,
+    pub(crate) withdrawn_apps: BTreeSet<String>,
+}
 
 #[derive(Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
@@ -57,19 +63,19 @@ impl CatalogEntry {
 }
 
 impl Installer {
-    pub(crate) fn browse_cached(&self) -> io::Result<Option<Vec<CatalogEntry>>> {
+    pub(crate) fn browse_cached(&self) -> io::Result<Option<CatalogListing>> {
         self.checkpoint()?
-            .map(|(_, catalog)| self.catalog_entries(&catalog))
+            .map(|(_, catalog)| self.catalog_listing(&catalog))
             .transpose()
     }
 
-    pub(crate) fn browse_latest(&self) -> io::Result<Vec<CatalogEntry>> {
+    pub(crate) fn browse_latest(&self) -> io::Result<CatalogListing> {
         let http = transport::Http::new(&self.config.repository_url)?;
         let catalog = self.refresh_in_background(
             |path, limit| http.metadata(path, limit),
             OffsetDateTime::now_utc,
         )?;
-        self.catalog_entries(&catalog)
+        self.catalog_listing(&catalog)
     }
 
     /// Stage the exact listed release. `gate` decides from the freshly signed manifest whether
@@ -84,10 +90,10 @@ impl Installer {
         self.stage_catalog(app_id, version, Some(archive_sha256), gate)
     }
 
-    pub(super) fn catalog_entries(
+    pub(super) fn catalog_listing(
         &self,
         trusted: &TrustedPackageCatalog,
-    ) -> io::Result<Vec<CatalogEntry>> {
+    ) -> io::Result<CatalogListing> {
         let document = parse_json(trusted.catalog_bytes())?;
         let catalog = self
             .contracts
@@ -129,7 +135,12 @@ impl Installer {
                     .archive_cached(archive_sha256, package["archive"]["sizeBytes"].as_u64()),
             });
         }
-        Ok(entries)
+        Ok(CatalogListing {
+            entries,
+            withdrawn_apps: maintainer_withdrawals(&document)
+                .map(str::to_owned)
+                .collect(),
+        })
     }
 }
 

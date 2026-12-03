@@ -3,7 +3,8 @@
 //! One fresh appliance state walks through expired trust metadata, unreachable release
 //! assets, unreachable distribution, an expired metadata successor during an offered update,
 //! a signed release that requests a new capability, the authentic update with coalesced
-//! retries and generation-bound UI and API calls, and a restart without any network.
+//! retries and generation-bound UI and API calls, an offline restart, and a signed app
+//! withdrawal that keeps the installed app running across another offline restart.
 //! Marketplace and GitHub API endpoints stay blocked throughout.
 
 use super::distribution::{
@@ -18,6 +19,7 @@ use std::collections::BTreeMap;
 use time::OffsetDateTime;
 
 const ESCALATED_VERSION: &str = "1.0.2";
+const WITHDRAWAL_VERSION: &str = "0.0.0-rentnerproxy-withdrawal.1";
 const CHECKPOINT: &str = "catalog-checkpoint.json";
 
 fn bump_revision(catalog: &mut Value) {
@@ -27,6 +29,18 @@ fn bump_revision(catalog: &mut Value) {
 
 fn next_revision(catalog: &[u8]) -> Vec<u8> {
     let mut catalog: Value = serde_json::from_slice(catalog).unwrap();
+    bump_revision(&mut catalog);
+    serde_json::to_vec(&catalog).unwrap()
+}
+
+fn withdrawn_catalog(current: &[u8]) -> Vec<u8> {
+    let mut catalog: Value = serde_json::from_slice(current).unwrap();
+    catalog["revocations"].as_array_mut().unwrap().push(json!({
+        "appId": APP_ID,
+        "version": WITHDRAWAL_VERSION,
+        "reason": "withdrawn",
+        "revokedAt": "2026-11-22T15:37:00.000Z",
+    }));
     bump_revision(&mut catalog);
     serde_json::to_vec(&catalog).unwrap()
 }
@@ -150,6 +164,16 @@ async fn refused_submission(path: &str, request: &Value) -> u16 {
     let (status, body) = send_ui("POST", path, Some(request)).await;
     assert_eq!(status, 409, "{path} {request}: {body}");
     status
+}
+
+fn withdrawn_installation<'a>(view: &'a Value, id: &str, release: &PublishedSnapshot) -> &'a Value {
+    assert!(versions(view).is_empty(), "{view}");
+    let row = running_installation(view, id);
+    assert_eq!(row["withdrawnByMaintainer"], true, "{row}");
+    assert_eq!(row["version"], release.version, "{row}");
+    assert_eq!(row["archiveSha256"], release.archive_sha256, "{row}");
+    assert_eq!(row["update"], Value::Null, "{row}");
+    row
 }
 
 /// The authority fixture records the generation of the last grant publication and rejects
@@ -647,18 +671,9 @@ async fn privileged_published_greeting_distribution_gates() {
     let (status, _) = refused_escalation(&ready, &installation_id, store, &escalated_target).await;
     escalation_refusals.push(status);
 
-    // No request carried credentials, and no asset of the escalated release was requested.
-    let requests = hosts.requests();
-    assert!(requests.iter().all(Served::anonymous), "{requests:?}");
-    assert!(
-        requests
-            .iter()
-            .all(|request| !escalated_paths.contains(&request.path)),
-        "{requests:?}"
-    );
-
-    // 8. Without any network, the installed app and the cached listing keep working.
-    hosts.stop();
+    // 8. Without reachable metadata or release assets, the app and cached listing work.
+    hosts.set_metadata_available(false);
+    hosts.set_releases_available(false);
     halt(&mut manager).await;
     manager = start_manager(&controller, config, token, Some(&installation_id)).await;
     let offline = wait_catalog_state("stale").await;
@@ -698,8 +713,98 @@ async fn privileged_published_greeting_distribution_gates() {
     let (status, _) =
         refused_escalation(&offline, &installation_id, store, &escalated_target).await;
     escalation_refusals.push(status);
+
+    // 9. Roll back to 1.0.0 so there is an actual update offer to remove on withdrawal.
+    post_lifecycle(&lifecycle_request(
+        "rollback",
+        restarted,
+        Some(&restarted["previous"]),
+    ))
+    .await;
+    let rolled_back = wait_lifecycle("rollback", "succeeded").await;
+    let rolled_back = running_installation(&rolled_back, &installation_id);
+    assert_eq!(rolled_back["version"], first.version);
+    hosts.set_metadata_available(true);
+    hosts.set_releases_available(true);
+    halt(&mut manager).await;
+    manager = start_manager(&controller, config, token, Some(&installation_id)).await;
+    let before_withdrawal = wait_catalog_state("ready").await;
+    let before_withdrawal = running_installation(&before_withdrawal, &installation_id);
+    assert_eq!(before_withdrawal["update"], offered);
+    let previous_checkpoint = fs::read(&checkpoint).unwrap();
+
+    // Keep every release in the new catalog, so the signed app marker itself hides them.
+    let catalog = withdrawn_catalog(&escalated_bytes);
+    let signed = fixture.repository.publish(&catalog, now).clone();
+    let since = hosts.requests().len();
+    hosts.serve_metadata(signed);
+    halt(&mut manager).await;
+    manager = start_manager(&controller, config, token, Some(&installation_id)).await;
+    let withdrawn = wait_catalog_state("ready").await;
+    let withdrawn = withdrawn_installation(&withdrawn, &installation_id, first);
+    let withdrawn_generation = withdrawn["generation"].as_u64().unwrap();
+    let withdrawal_checkpoint = fs::read(&checkpoint).unwrap();
+    assert_ne!(withdrawal_checkpoint, previous_checkpoint);
+    let requests = hosts.requests_since(since);
+    assert!(metadata_refreshed(&requests, true), "{requests:?}");
+    assert!(release_requests(&requests).is_empty(), "{requests:?}");
+    let refused_withdrawn_update = refused_submission(
+        "/v1/catalog/lifecycle",
+        &lifecycle_request("update", withdrawn, Some(&offered)),
+    )
+    .await;
+
+    // 10. Only the authenticated checkpoint and local app stores are available on restart.
+    hosts.stop();
+    halt(&mut manager).await;
+    manager = start_manager(&controller, config, token, Some(&installation_id)).await;
+    let offline_withdrawal = wait_catalog_state("stale").await;
+    let restored = withdrawn_installation(&offline_withdrawal, &installation_id, first);
+    let restored_generation = restored["generation"].as_u64().unwrap();
+    assert_eq!(restored_generation, withdrawn_generation + 1);
+    assert_eq!(fs::read(&checkpoint).unwrap(), withdrawal_checkpoint);
+    assert_eq!(
+        read_greeting(&installation_id, restored_generation).await,
+        PERSISTED_GREETING
+    );
+    let (_, restored_ui) = served_ui(
+        &installation_id,
+        restored_generation,
+        store,
+        &first.archive_sha256,
+    )
+    .await;
+    assert_eq!(restored_ui, previous_ui);
+
+    // With no installed row left, the cached catalog still refuses fresh installations.
+    post_lifecycle(&lifecycle_request("uninstall", restored, None)).await;
+    let removed = wait_lifecycle("uninstall", "succeeded").await;
+    let removed = removed["installations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["installationId"] == installation_id)
+        .expect("Greeting installation retains its data after uninstall");
+    post_lifecycle(&lifecycle_request("purge", removed, None)).await;
+    let purged = wait_lifecycle("purge", "succeeded").await;
+    assert_eq!(purged["installations"], json!([]));
+    let mut refused_withdrawn_installs = Vec::new();
+    for release in [first, second] {
+        refused_withdrawn_installs
+            .push(refused_submission("/v1/catalog/install", &selection(release)).await);
+    }
     halt(&mut manager).await;
     authority.kill().await.unwrap();
+
+    // No request carried credentials, and no asset of the escalated release was requested.
+    let requests = hosts.requests();
+    assert!(requests.iter().all(Served::anonymous), "{requests:?}");
+    assert!(
+        requests
+            .iter()
+            .all(|request| !escalated_paths.contains(&request.path)),
+        "{requests:?}"
+    );
     // Count once the manager has stopped, including connections still queued at the
     // listener, so the assertion and the report use the same final value.
     let marketplace_attempts = hosts.finish();
@@ -757,6 +862,16 @@ async fn privileged_published_greeting_distribution_gates() {
         "offlineRestart": {
             "listing": offline["state"],
             "generation": restarted_generation,
+            "greetingVerified": true,
+            "uiVerified": true,
+        },
+        "maintainerWithdrawal": {
+            "version": first.version,
+            "revocationVersion": WITHDRAWAL_VERSION,
+            "withdrawnByMaintainer": restored["withdrawnByMaintainer"],
+            "updateRefusal": refused_withdrawn_update,
+            "freshInstallRefusals": refused_withdrawn_installs,
+            "generations": {"withdrawn": withdrawn_generation, "restoredOffline": restored_generation},
             "greetingVerified": true,
             "uiVerified": true,
         },

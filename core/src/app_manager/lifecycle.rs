@@ -156,6 +156,8 @@ pub(super) struct Installation {
     state: InstallationState,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery_error: Option<RecoveryError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    withdrawn_by_maintainer: Option<bool>,
     /// Display name from the verified manifest of this exact release, when the running
     /// generation loaded it or the signed listing still names it.
     name: Option<String>,
@@ -282,6 +284,7 @@ impl Installation {
             recovery_error: slot
                 .recovery_error
                 .filter(|_| matches!(state, State::RecoveryRequired | State::Interrupted)),
+            withdrawn_by_maintainer: None,
             name: None,
             providers: None,
             grants,
@@ -326,6 +329,14 @@ impl Installation {
 
     pub(super) fn id(&self) -> &str {
         &self.installation_id
+    }
+
+    pub(super) fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    pub(super) fn mark_withdrawn_by_maintainer(&mut self) {
+        self.withdrawn_by_maintainer = Some(true);
     }
 
     /// Keep the display name of the manifest that the running generation verified and loaded.

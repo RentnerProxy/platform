@@ -494,7 +494,7 @@ fn target_check_reads_installed_manifests_from_the_accepted_catalog() {
     );
     files.extend(next);
     let catalog = refresh(&installer, &files, now()).unwrap();
-    let entries = installer.catalog_entries(&catalog).unwrap();
+    let entries = installer.catalog_listing(&catalog).unwrap().entries;
     assert_eq!(entries[0].providers, ["monitoring", "dns"]);
     assert_eq!(
         serde_json::to_value(&entries).unwrap()[0]["providers"],
@@ -744,8 +744,9 @@ fn engine_capability_changes_are_preflighted_for_engine_providers() {
     let catalog = refresh(&installer, &files, now()).unwrap();
     let availability = |installer: &Installer, version: &str| {
         installer
-            .catalog_entries(&catalog)
+            .catalog_listing(&catalog)
             .unwrap()
+            .entries
             .into_iter()
             .find(|entry| entry.version == version)
             .map(|entry| serde_json::to_value(entry).unwrap()["availability"].clone())
@@ -1122,6 +1123,70 @@ fn signed_package_preparation_enforces_ui_limits_for_fresh_and_cached_trees() {
 }
 
 #[test]
+fn maintainer_withdrawal_keeps_verified_recovery_until_a_security_revocation() {
+    let store = tempfile::tempdir().unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let installer = manager(store.path());
+    let mut files = bootstrap_catalog(PIN, &keys(), now()).unwrap();
+    let (release, archive) = package(fixture.path());
+    let mut document =
+        json!({"formatVersion":1,"revision":2,"releases":[release],"revocations":[]});
+    files.extend(update(&files, document.clone(), &Files::new()));
+    let catalog = refresh(&installer, &files, now()).unwrap();
+    let staged = installer
+        .prepare(&catalog, ID, VERSION, PackageSource::Catalog(None), |_| {
+            Ok(archive.as_slice())
+        })
+        .unwrap();
+    let archive_hash = &staged.archive_sha256;
+
+    document["revision"] = 3.into();
+    document["revocations"] = json!([{
+        "appId": ID, "version": super::MAINTAINER_WITHDRAWAL_VERSION,
+        "revokedAt": "2026-11-01T12:00:00.000Z", "reason": "withdrawn"
+    }]);
+    files.extend(update(&files, document.clone(), &Files::new()));
+    let withdrawn = refresh(&installer, &files, now()).unwrap();
+    assert_eq!(
+        installer
+            .prepare::<io::Empty>(
+                &withdrawn,
+                ID,
+                VERSION,
+                PackageSource::Catalog(None),
+                |_| { panic!("a withdrawn app must not reach the download boundary") }
+            )
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        installer
+            .recover_recorded(ID, VERSION, archive_hash, true)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        installer
+            .recover(ID, VERSION, archive_hash)
+            .unwrap()
+            .directory,
+        staged.directory
+    );
+
+    document["revision"] = 4.into();
+    document["releases"] = json!([]);
+    document["revocations"].as_array_mut().unwrap().push(json!({
+        "appId": ID, "version": VERSION,
+        "revokedAt": "2026-11-01T12:01:00.000Z", "reason": "security"
+    }));
+    files.extend(update(&files, document, &Files::new()));
+    refresh(&installer, &files, now()).unwrap();
+    assert!(installer.recover(ID, VERSION, archive_hash).is_err());
+}
+
+#[test]
 fn signed_package_stages_and_recovers_offline_with_exact_identities() {
     let store = tempfile::tempdir().unwrap();
     let fixture = tempfile::tempdir().unwrap();
@@ -1146,7 +1211,8 @@ fn signed_package_stages_and_recovers_offline_with_exact_identities() {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     {
-        let entries = serde_json::to_value(installer.catalog_entries(&catalog).unwrap()).unwrap();
+        let entries =
+            serde_json::to_value(installer.catalog_listing(&catalog).unwrap().entries).unwrap();
         assert_eq!(entries.as_array().unwrap().len(), 1);
         assert_eq!(entries[0]["appId"], ID);
         assert_eq!(entries[0]["version"], VERSION);
@@ -1183,7 +1249,8 @@ fn signed_package_stages_and_recovers_offline_with_exact_identities() {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     {
-        let entries = serde_json::to_value(installer.catalog_entries(&catalog).unwrap()).unwrap();
+        let entries =
+            serde_json::to_value(installer.catalog_listing(&catalog).unwrap().entries).unwrap();
         assert_eq!(entries[0]["availability"], "incompatible");
         assert_eq!(entries[0]["cached"], false);
     }
@@ -1241,7 +1308,8 @@ fn signed_package_stages_and_recovers_offline_with_exact_identities() {
     ))]
     {
         // The verified archive is now in the store, so installing needs no package download.
-        let entries = serde_json::to_value(installer.catalog_entries(&catalog).unwrap()).unwrap();
+        let entries =
+            serde_json::to_value(installer.catalog_listing(&catalog).unwrap().entries).unwrap();
         assert_eq!(entries[0]["cached"], true);
     }
     assert_eq!(staged.manifest["resources"]["memoryMiB"], json!(128.0));

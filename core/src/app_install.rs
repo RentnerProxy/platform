@@ -48,7 +48,7 @@ use std::{
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-pub(crate) use browse::CatalogEntry;
+pub(crate) use browse::{CatalogEntry, CatalogListing};
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -133,7 +133,24 @@ pub struct StagedPackage {
 #[derive(Clone, Copy)]
 enum PackageSource<'a> {
     Catalog(Option<&'a str>),
-    Recorded(&'a str),
+    Recorded {
+        archive_sha256: &'a str,
+        for_activation: bool,
+    },
+}
+
+// Marketplace reserves this v1 revocation identity for app-wide maintainer withdrawals.
+const MAINTAINER_WITHDRAWAL_VERSION: &str = "0.0.0-rentnerproxy-withdrawal.1";
+
+fn maintainer_withdrawals(document: &Value) -> impl Iterator<Item = &str> {
+    document["revocations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            entry["version"] == MAINTAINER_WITHDRAWAL_VERSION && entry["reason"] == "withdrawn"
+        })
+        .filter_map(|entry| entry["appId"].as_str())
 }
 
 impl Installer {
@@ -229,6 +246,16 @@ impl Installer {
         version: &str,
         archive_sha256: &str,
     ) -> io::Result<StagedPackage> {
+        self.recover_recorded(app_id, version, archive_sha256, false)
+    }
+
+    pub(crate) fn recover_recorded(
+        &self,
+        app_id: &str,
+        version: &str,
+        archive_sha256: &str,
+        for_activation: bool,
+    ) -> io::Result<StagedPackage> {
         let _lock = self.lock()?;
         let (_, catalog) = self
             .checkpoint()?
@@ -237,7 +264,10 @@ impl Installer {
             &catalog,
             app_id,
             version,
-            PackageSource::Recorded(archive_sha256),
+            PackageSource::Recorded {
+                archive_sha256,
+                for_activation,
+            },
             |_| Err(invalid("Verified archive is missing")),
         )
     }
@@ -266,9 +296,23 @@ impl Installer {
     ) -> io::Result<StagedPackage> {
         let document = parse_json(trusted.catalog_bytes())?;
         let (package, catalog_revision) = self.signed_package(&document, app_id, version)?;
+        if matches!(
+            source,
+            PackageSource::Catalog(_)
+                | PackageSource::Recorded {
+                    for_activation: true,
+                    ..
+                }
+        ) && maintainer_withdrawals(&document).any(|withdrawn| withdrawn == app_id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Application was withdrawn from the catalog",
+            ));
+        }
         let expected_hash = match source {
             PackageSource::Catalog(hash) => hash,
-            PackageSource::Recorded(hash) => Some(hash),
+            PackageSource::Recorded { archive_sha256, .. } => Some(archive_sha256),
         };
         if expected_hash.is_some_and(|hash| hash != package.archive_sha256()) {
             return Err(invalid("Package identity differs from the signed catalog"));

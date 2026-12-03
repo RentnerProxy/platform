@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
     APP_CATALOG_INSTALL_PATH,
     APP_CATALOG_LIFECYCLE_PATH,
+    catalogSnapshotSchema,
     type CatalogInstall,
     type CatalogInstallation,
     type CatalogLifecycleInput,
@@ -902,6 +903,47 @@ test.each([
     } finally {
         await unmount()
         post.mockRestore()
+    }
+})
+
+test.each([
+    ['running', 'Active', 'Deactivate'],
+    ['disabled', 'Inactive', 'Reactivate'],
+    ['recoveryRequired', 'Recovery needed', 'Retry activation'],
+] as const)('shows a withdrawn %s app and its local action', async (state, status, action) => {
+    snapshot = catalogSnapshotSchema.parse({
+        ...ready,
+        entries: [
+            { ...ready.entries[0]!, appId: 'example.discoverable', name: 'Discoverable app' },
+        ],
+        installations: [
+            { ...current, state, name: 'Greeting', withdrawnByMaintainer: true },
+            { ...current, appId: 'example.local', installationId: 'local', name: 'Local app' },
+        ],
+    })
+    apps = []
+    const { container, button, unmount } = await mountCatalog()
+    try {
+        await waitFor(() => button('Install')?.disabled === false)
+        const cards = [...container.querySelectorAll('li')]
+        const card = (name: string) =>
+            cards.find((item) => item.querySelector('h3')?.textContent === name)
+        const badge = 'Withdrawn by maintainer'
+        const withdrawn = card('Greeting')
+        expect(withdrawn?.textContent).toContain(badge)
+        expect(withdrawn?.textContent).toContain(status)
+        expect(withdrawn?.textContent).toContain(
+            'The withdrawal leaves local installations in place. Updates through the app catalog have ended.',
+        )
+        expect(
+            [...(withdrawn?.querySelectorAll('button') ?? [])].find(
+                (candidate) => candidate.textContent === action,
+            )?.disabled,
+        ).toBe(false)
+        expect(card('Local app')?.textContent).not.toContain(badge)
+        expect(card('Discoverable app')?.textContent).not.toContain(badge)
+    } finally {
+        await unmount()
     }
 })
 
