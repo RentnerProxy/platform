@@ -219,7 +219,7 @@ jobs:
                       ${{ runner.temp }}/app-runtime-reference/greeting-migrations.json
                       ${{ runner.temp }}/app-runtime-reference/greeting-grants.json
                       ${{ runner.temp }}/app-runtime-reference/greeting-recovery.json
-                      ${{ runner.temp }}/app-runtime-reference/greeting-offline-restore.json
+                      ${{ runner.temp }}/app-runtime-reference/monitoring-offline-restore.json
 
     remote-ui:
         name: Remote UI browser fixture
