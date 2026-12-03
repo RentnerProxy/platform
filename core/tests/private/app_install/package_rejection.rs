@@ -351,7 +351,7 @@ fn release_without_this_target_never_reaches_the_download_boundary() {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     {
-        let entries = fixture.installer.catalog_entries(&catalog).unwrap();
+        let entries = fixture.installer.catalog_listing(&catalog).unwrap().entries;
         assert!(entries.is_empty());
     }
     let error = fixture

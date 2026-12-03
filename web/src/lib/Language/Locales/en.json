@@ -323,7 +323,9 @@
                 "revokedAppStopped": "The access was revoked, but the running app could not apply the change, so it was stopped. Retry activation to start it with its remaining access."
             },
             "updateRequiresApproval": "Version {{version}} requests additional access. Review it before updating.",
-            "reviewUpdate": "Review update to {{version}}"
+            "reviewUpdate": "Review update to {{version}}",
+            "withdrawnByMaintainer": "Withdrawn by maintainer",
+            "withdrawalDescription": "The withdrawal leaves local installations in place. Updates through the app catalog have ended."
         },
         "status": {
             "loading": "Loading the app catalog…",

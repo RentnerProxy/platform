@@ -43,6 +43,11 @@ export default function InstalledAppCard({
     } = app
     const displayState =
         installation.state === 'interrupted' ? 'recoveryRequired' : installation.state
+    const showWithdrawal =
+        installation.withdrawnByMaintainer &&
+        (installation.state === 'running' ||
+            installation.state === 'disabled' ||
+            installation.state === 'recoveryRequired')
 
     return (
         <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border border-border bg-surface-subtle p-4 sm:p-5">
@@ -58,12 +63,22 @@ export default function InstalledAppCard({
                         >
                             {t(`appCatalog.management.states.${displayState}`)}
                         </span>
+                        {showWithdrawal ? (
+                            <span className="rounded-full bg-warning-text/10 px-2.5 py-1 text-xs font-semibold text-warning-text">
+                                {t('appCatalog.management.withdrawnByMaintainer')}
+                            </span>
+                        ) : null}
                     </div>
                     <p className="mt-1 text-sm wrap-anywhere text-muted">
                         {publisher
                             ? t('appCatalog.release', { publisher, version: installation.version })
                             : t('appCatalog.management.version', { version: installation.version })}
                     </p>
+                    {showWithdrawal ? (
+                        <p className="mt-1 text-sm wrap-anywhere text-muted">
+                            {t('appCatalog.management.withdrawalDescription')}
+                        </p>
+                    ) : null}
                     {canManage && installation.recoveryError ? (
                         <p className="mt-1 text-sm wrap-anywhere text-warning-text">
                             {t(`appCatalog.management.errors.${installation.recoveryError}`)}

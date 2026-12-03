@@ -90,7 +90,10 @@ enum PackageRequest {
     Current,
     /// An exact listed archive, which the gate admits from its freshly signed manifest.
     Selected(String, Gate),
-    Recorded(Release),
+    Recorded {
+        release: Release,
+        for_activation: bool,
+    },
 }
 
 /// The grants a launch publishes.
@@ -164,7 +167,10 @@ impl Manager {
                                 gate(manifest).map(drop)
                             })?
                         }
-                        PackageRequest::Recorded(record) => recover(&installer, &app, &record)?,
+                        PackageRequest::Recorded {
+                            release,
+                            for_activation,
+                        } => recover(&installer, &app, &release, for_activation)?,
                     };
                     if package.manifest["id"] != app
                         || package.manifest["version"] != version
@@ -408,7 +414,10 @@ impl Manager {
                         config.clone(),
                         slot.app_id.clone(),
                         release.version.clone(),
-                        PackageRequest::Recorded(release.clone()),
+                        PackageRequest::Recorded {
+                            release: release.clone(),
+                            for_activation: policy == DataPolicy::Migrate,
+                        },
                     )
                     .await;
                     if result
@@ -753,7 +762,10 @@ impl Manager {
                     self.config.clone(),
                     slot.app_id.clone(),
                     target.version.clone(),
-                    PackageRequest::Recorded(target.clone()),
+                    PackageRequest::Recorded {
+                        release: target.clone(),
+                        for_activation: true,
+                    },
                 );
                 let package = self
                     .during(Operation::Launch(&installation_id), download)
@@ -1314,8 +1326,14 @@ impl Manager {
     }
 }
 
-fn recover(installer: &Installer, app: &str, record: &Release) -> io::Result<StagedPackage> {
-    let package = installer.recover(app, &record.version, &record.archive_sha256)?;
+fn recover(
+    installer: &Installer,
+    app: &str,
+    record: &Release,
+    for_activation: bool,
+) -> io::Result<StagedPackage> {
+    let package =
+        installer.recover_recorded(app, &record.version, &record.archive_sha256, for_activation)?;
     verify_recovered_release(&package, app, record)?;
     Ok(package)
 }
