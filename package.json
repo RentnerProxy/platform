@@ -79,9 +79,9 @@
         "fast-png": "8.0.0",
         "i18next": "27.2.10",
         "i18next-resources-to-backend": "1.3.0",
-        "lucide-react": "1.84.0",
+        "lucide-react": "1.85.0",
         "mmdb-lib": "3.0.5",
-        "nodemailer": "10.6.1",
+        "nodemailer": "10.6.2",
         "openid-client": "6.9.1",
         "otpauth": "9.6.0",
         "react": "19.3.1",
@@ -106,12 +106,12 @@
         "drizzle-kit": "0.31.11",
         "fast-check": "4.11.0",
         "happy-dom": "21.0.4",
-        "knip": "6.49.0",
-        "oxlint": "1.95.0",
+        "knip": "6.50.0",
+        "oxlint": "1.96.0",
         "oxlint-tsgolint": "7.0.2009",
         "rolldown": "1.3.4",
         "tailwindcss": "4.3.5",
-        "vite": "8.4.0"
+        "vite": "8.4.1"
     },
     "overrides": {
         "@esbuild-kit/core-utils": {
