@@ -71,3 +71,40 @@ fn retirement_keeps_inherited_generation_locks_and_retries_older_artifacts() {
     assert!(identity.is_file());
     assert!(external.is_file());
 }
+
+#[test]
+fn retirement_preserves_unmarked_generations_and_rejects_linked_locks() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let scratch = tempfile::tempdir_in("/run").unwrap();
+    let app_root = scratch.path();
+    let uid = 20_017;
+    let parent = app_root.join(uid.to_string());
+    retry_lock(|| create_checked_directory(&parent, uid, 0o710));
+
+    let dir = parent.join("1");
+    DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let unmarked = parent.join(".1.lock");
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&unmarked)
+        .unwrap();
+    retire_generation_locks(app_root, uid, 1).unwrap();
+    assert!(dir.is_dir());
+    assert!(unmarked.is_file());
+
+    fs::remove_dir(&dir).unwrap();
+    retire_generation_locks(app_root, uid, 1).unwrap();
+    assert!(!unmarked.exists());
+
+    let guard = app_root.join("unrelated");
+    fs::write(&guard, b"preserve").unwrap();
+    let linked = parent.join(".2.lock");
+    unix_fs::symlink(&guard, &linked).unwrap();
+    assert!(retire_generation_locks(app_root, uid, 2).is_err());
+    assert!(linked.is_symlink());
+    assert_eq!(fs::read(guard).unwrap(), b"preserve");
+}
