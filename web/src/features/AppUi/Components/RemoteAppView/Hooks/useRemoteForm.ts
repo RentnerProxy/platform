@@ -69,16 +69,18 @@ export function useRemoteFieldBinding<Value extends RemoteFormValue>({
 
     useLayoutEffect(
         () =>
-            formId === undefined ? undefined : forms.registerField(formId, entry.id, name, rule),
-        [entry.id, formId, forms, name, rule],
+            formId === undefined
+                ? undefined
+                : forms.registerField(formId, entry.id, name, rule, !readOnly && !disabled),
+        [disabled, entry.id, formId, forms, name, readOnly, rule],
     )
 
     const setValue = useCallback(
         (value: Value) => {
             if (formId === undefined) setLocal(value)
-            else forms.setValue(formId, name, value)
+            else forms.setValue(formId, name, value, rule.kind)
         },
-        [formId, forms, name],
+        [formId, forms, name, rule.kind],
     )
     const submit = useCallback(() => {
         if (formId !== undefined) forms.submit(formId)
