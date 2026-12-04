@@ -84,7 +84,7 @@ export const openAppUiHandler = createServerFn({ method: 'POST' })
             if (data.native && !presentation) throw uiProblems.missing
             return {
                 ok: true,
-                ...(await appUiFrameSource(app, session.id, session.expiresAt, origin)),
+                ...(await appUiFrameSource(app, session.id, session.expiresAt, origin, signal)),
                 ...(presentation && {
                     native: {
                         presentation,

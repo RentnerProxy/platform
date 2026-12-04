@@ -230,6 +230,8 @@ RUN apk upgrade --no-cache \
     && useradd --uid 10002 --gid rentnerproxy-web --no-create-home --shell /sbin/nologin rentnerproxy-web \
     && groupadd --gid 10003 crowdsec \
     && useradd --uid 10003 --gid crowdsec --no-create-home --shell /sbin/nologin crowdsec \
+    && groupadd --gid 10004 rentnerproxy-ingress \
+    && useradd --uid 10004 --gid rentnerproxy-ingress --no-create-home --shell /sbin/nologin rentnerproxy-ingress \
     && install -d -m 0711 -o root -g root /var/lib/rentnerproxy \
     && install -d -m 0700 -o postgres -g postgres /var/lib/rentnerproxy/postgres-data \
     && install -d -m 0710 -o rentnerproxy -g crowdsec /var/lib/rentnerproxy/proxy \
@@ -271,7 +273,7 @@ COPY docker/licenses/Valkey-NOTICE /usr/share/licenses/valkey/NOTICE
 COPY --from=valkey-runtime /usr/local/bin/valkey-server /usr/local/bin/valkey-cli /opt/rentnerproxy/valkey/bin/
 COPY docker/production/entrypoint.sh /usr/local/bin/rentnerproxy-production
 COPY docker/production/apps/provision.sh /usr/local/bin/rentnerproxy-provision-app
-COPY docker/production/apps/pg_hba.conf docker/production/apps/pg_ident.conf /usr/local/etc/rentnerproxy/
+COPY docker/production/apps/pg_hba.conf docker/production/apps/pg_ident.conf docker/production/apps/ui-authority.sql /usr/local/etc/rentnerproxy/
 COPY docker/production/apps/catalog/ /usr/share/rentnerproxy/app-catalog/
 COPY docker/production/verify-platform.sh /tmp/verify-platform.sh
 COPY docker/production/backups/supervisor.sh /usr/local/lib/rentnerproxy-backups.sh

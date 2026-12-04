@@ -64,7 +64,10 @@ impl Consumers {
         match self {
             Self::Web => uid == 10_002,
             Self::Backup { preserve_web } => {
-                uid == 10_001 || uid == 10_003 || (!preserve_web && uid == 10_002) || is_app(uid)
+                uid == 10_001
+                    || uid == 10_003
+                    || (!preserve_web && matches!(uid, 10_002 | 10_004))
+                    || is_app(uid)
             }
         }
     }

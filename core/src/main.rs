@@ -85,6 +85,15 @@ async fn run_command(
     command: Option<String>,
     mut arguments: impl Iterator<Item = String>,
 ) -> ExitCode {
+    if command.as_deref() == Some("--management-ingress") {
+        if arguments.next().is_some() {
+            return ExitCode::FAILURE;
+        }
+        #[cfg(target_os = "linux")]
+        return rentnerproxy_controller::run_management_ingress().await;
+        #[cfg(not(target_os = "linux"))]
+        return ExitCode::FAILURE;
+    }
     if let Some(app_command @ ("--app-manager" | "--app-control")) = command.as_deref() {
         #[cfg(all(
             target_os = "linux",

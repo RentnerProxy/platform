@@ -3,7 +3,7 @@ export interface EncryptedSecret {
     readonly iv: Uint8Array
 }
 
-export type AppEncryptionPurpose = 'stored-secret' | 'event-cursor' | 'frame-rpc' | 'frame-asset'
+export type AppEncryptionPurpose = 'stored-secret' | 'event-cursor'
 
 export interface AppEncryptionKeyring {
     readonly legacy: CryptoKey

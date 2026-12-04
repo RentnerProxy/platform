@@ -9,7 +9,6 @@ import {
     type ResolvedAppExtensions,
 } from '@/lib/AppUi/extensions.ts'
 import { readExistingProxyHostIdsInTransaction } from '@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts'
-import { sameAppRuntimeCapability } from '../authority-policy.server.ts'
 import {
     isAppRuntimeAuthorized,
     qualifyAppRuntimePermission,
@@ -19,10 +18,9 @@ import {
 import { readHosts } from '../hosts.server.ts'
 import { appRuntimeTransaction } from '../services.server.ts'
 import { AppRuntimeAuthorityError } from '../Types/authority.types.ts'
-import { runAppUiOperation } from './access.server.ts'
 import {
     appUiEnabled,
-    nativeAppUiPolicy,
+    nativeAppUiCall,
     nativeAppUis,
     type NativeAppUi,
 } from './transport.server.ts'
@@ -132,27 +130,14 @@ async function readColumn(
         operationId: column.operation,
     }
     try {
-        const policy = await nativeAppUiPolicy(binding, deadline)
-        const { results } = policy
-        // A column operation answers per host, so the platform can drop every cell the user's
-        // grants do not cover, even if the app returns more.
-        if (
-            policy.resource ||
-            !results ||
-            results.listField !== 'cells' ||
-            results.resourceIdField !== 'proxyHostId' ||
-            !sameAppRuntimeCapability(results.capability, readHosts)
-        )
-            return { id: column.id, status: 'unavailable' }
-        const answer = await runAppUiOperation(
-            sessionId,
-            app,
-            policy,
+        const answer = await nativeAppUiCall(
             {
                 ...binding,
                 idempotencyKey: crypto.randomUUID(),
                 payload: { proxyHostIds: coveredHostIds },
             },
+            sessionId,
+            { kind: 'hostTable' },
             deadline,
         )
         const cells = Array.isArray(answer.cells) ? answer.cells : []

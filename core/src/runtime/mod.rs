@@ -44,6 +44,11 @@ pub(crate) use certificates::{
 #[cfg(test)]
 pub(crate) use certificates::{CertificateEnvironment, CertificateSource, CertificateStatus};
 pub(crate) use crowdsec::CrowdSecError;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) use dns::encryption::encryption_key_from_environment;
 pub(crate) use engine::{CaddyProcess, EngineEnvironment, EngineError, EngineFuture, ProxyEngine};
 pub(crate) use recovery_health::RecoveryStatus;
 use renderer::RenderSettings;

@@ -12,7 +12,7 @@ use rentnerproxy_app_catalog::{
     read_catalog, update_catalog,
 };
 use rentnerproxy_app_contracts::Contracts;
-use rentnerproxy_app_pipeline::package::execute;
+use rentnerproxy_app_pipeline::package::{PackageExtensionError, execute};
 use rentnerproxy_artifacts::digest;
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -1083,6 +1083,21 @@ fn signed_package_preparation_enforces_ui_limits_for_fresh_and_cached_trees() {
             let staged = fresh.unwrap();
             assert_eq!(
                 installer
+                    .prepare::<io::Empty>(
+                        &catalog,
+                        ID,
+                        VERSION,
+                        PackageSource::Catalog(None),
+                        |_| {
+                            panic!("a verified catalog package must not require another download")
+                        }
+                    )
+                    .unwrap()
+                    .directory,
+                staged.directory
+            );
+            assert_eq!(
+                installer
                     .recover(ID, VERSION, archive_hash)
                     .unwrap()
                     .directory,
@@ -1106,19 +1121,158 @@ fn signed_package_preparation_enforces_ui_limits_for_fresh_and_cached_trees() {
             }),
         )
         .unwrap();
-        super::filesystem::sync_tree(&destination).unwrap();
-        let receipt = tempfile::NamedTempFile::new_in(&packages).unwrap();
-        serde_json::to_writer(receipt.as_file(), &json!({
-            "archive": package["archive"], "manifestSha256": package["manifestSha256"],
-            "target": TARGET, "treeSha256": super::filesystem::tree_digest(&destination).unwrap(),
-            "linkage": checked["linkage"],
-        })).unwrap();
-        receipt
-            .persist(packages.join(format!(".verified-v2-{archive_hash}.json")))
-            .unwrap();
+        write_fixture_receipt(&destination, package, &checked["linkage"]);
         let error = installer.recover(ID, VERSION, archive_hash).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert_eq!(error.to_string(), expected);
+    }
+}
+
+fn write_fixture_receipt(destination: &Path, package: &Value, linkage: &Value) {
+    super::filesystem::sync_tree(destination).unwrap();
+    let packages = destination.parent().unwrap();
+    let archive_hash = package["archive"]["sha256"].as_str().unwrap();
+    let receipt = tempfile::NamedTempFile::new_in(packages).unwrap();
+    serde_json::to_writer(
+        receipt.as_file(),
+        &json!({
+            "archive": package["archive"], "manifestSha256": package["manifestSha256"],
+            "target": TARGET, "treeSha256": super::filesystem::tree_digest(destination).unwrap(),
+            "linkage": linkage,
+        }),
+    )
+    .unwrap();
+    receipt
+        .persist(packages.join(format!(".verified-v2-{archive_hash}.json")))
+        .unwrap();
+}
+
+#[test]
+fn cached_catalog_packages_enforce_fresh_extension_and_result_contracts() {
+    let empty_api = |version: &str| json!({"openapi":version, "info":{"title":"Probe","version":"1"}, "paths":{}});
+    let page = |id: &str, title: Value, entry: &str| {
+        json!({
+            "target":"app.page", "id":id, "title":title, "entry":entry,
+            "navigation":{"group":"operations", "icon":"activity"},
+        })
+    };
+    let with_pages = |extensions| {
+        let mut api = empty_api("3.1.0");
+        api["x-rentnerproxy-extensions"] = json!({"version":"1.0.0", "extensions":extensions});
+        api
+    };
+    let admitted = with_pages(vec![page("fixture", json!("Fixture"), "overview")]);
+    let undeclared = with_pages(vec![page("fixture", json!("Fixture"), "undeclared")]);
+    let oversized = with_pages(
+        (0..24)
+            .map(|index| {
+                let id = format!("fixture-{index}");
+                let title = json!({"en":"🚀".repeat(60), "de":"🚀".repeat(60)});
+                page(id.as_str(), title, "overview")
+            })
+            .collect::<Vec<_>>(),
+    );
+    let mut unfilterable = empty_api("3.0.3");
+    unfilterable["paths"] = json!({"/app/v1/api/list-hosts":{"post":{
+        "x-rentnerproxy-access":{"permissionKey":"view", "results":{
+            "capability":{"id":"proxy.hosts.read.v1", "scope":"proxyHosts"},
+            "listField":"hosts", "resourceIdField":"proxyHostId",
+        }},
+    }}});
+
+    for (api, has_ui, expected) in [
+        (admitted, true, None),
+        (undeclared, true, Some("undeclaredRoute")),
+        (oversized, true, Some("extensionSizeLimit")),
+        (unfilterable, false, Some("unfilterableResults")),
+    ] {
+        let store = tempfile::tempdir().unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let installer = manager(store.path());
+        let mut files = bootstrap_catalog(PIN, &keys(), now()).unwrap();
+        refresh(&installer, &files, now()).unwrap();
+        let mut manifest = manifest();
+        manifest["requires"]["platformApi"] = json!(">=1.1.0 <2.0.0");
+        let assets = if has_ui {
+            manifest["ui"] = json!({"entrypoint":"ui/index.html", "slots":["navigation"]});
+            manifest["requires"]["uiBridge"] = json!(">=1.0.0 <2.0.0");
+            vec![("ui/index.html", 0o644, b"<h1>Fixture</h1>".to_vec())]
+        } else {
+            Vec::new()
+        };
+        let (release, archive) = archive_with_openapi(
+            fixture.path(),
+            manifest.clone(),
+            fixture_elf(),
+            api.clone(),
+            assets.clone(),
+        );
+        let package = &release["packages"][0];
+        let archive_hash = package["archive"]["sha256"].as_str().unwrap();
+        files.extend(update(
+            &files,
+            json!({"formatVersion":1,"revision":2,"releases":[release],"revocations":[]}),
+            &Files::new(),
+        ));
+        let catalog = refresh(&installer, &files, now()).unwrap();
+        let fresh = installer.prepare(&catalog, ID, VERSION, PackageSource::Catalog(None), |_| {
+            Ok(archive.as_slice())
+        });
+        let source = PackageSource::Catalog(Some(archive_hash));
+        let reuse = || {
+            installer.prepare::<io::Empty>(&catalog, ID, VERSION, source, |_| {
+                panic!("a signed cached archive must not require another download")
+            })
+        };
+        let Some(expected) = expected else {
+            assert_eq!(reuse().unwrap().directory, fresh.unwrap().directory);
+            continue;
+        };
+
+        // Model a protected receipt from an installer that accepted the signed archive's document.
+        let clean = tempfile::tempdir().unwrap();
+        archive_with_openapi(
+            clean.path(),
+            manifest.clone(),
+            fixture_elf(),
+            empty_api(api["openapi"].as_str().unwrap()),
+            assets,
+        );
+        let destination = store.path().join("packages").join(archive_hash);
+        assert!(!destination.exists());
+        let checked = execute(
+            "validate-package",
+            json!({
+                "archivePath":clean.path().join("fixture.tar"), "outputDirectory":destination,
+                "target":TARGET, "source":manifest["source"],
+            }),
+        )
+        .unwrap();
+        fs::write(
+            destination.join("api/openapi.json"),
+            serde_json::to_vec(&api).unwrap(),
+        )
+        .unwrap();
+        write_fixture_receipt(&destination, package, &checked["linkage"]);
+
+        for failure in [fresh, reuse()] {
+            let error = failure.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            let details = error
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<PackageExtensionError>()
+                .unwrap();
+            assert_eq!(details.document, "api/openapi.json");
+            assert_eq!(details.issue.code, expected);
+        }
+        assert_eq!(
+            installer
+                .recover(ID, VERSION, archive_hash)
+                .unwrap()
+                .directory,
+            destination
+        );
     }
 }
 

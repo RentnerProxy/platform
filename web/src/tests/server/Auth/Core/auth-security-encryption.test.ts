@@ -7,13 +7,12 @@ import { fileURLToPath } from 'node:url'
 import {
     decryptSecret,
     encryptSecret,
-    getCachedAppEncryptionRoot,
     initializeAppEncryption,
 } from '@/server/Auth/Core/encryption.server.ts'
 
 const root = Buffer.alloc(32, 7)
 const prefix = Buffer.from('5250534502', 'hex')
-const purposes = ['stored-secret', 'event-cursor', 'frame-rpc', 'frame-asset'] as const
+const purposes = ['stored-secret', 'event-cursor'] as const
 
 describe('authentication secret encryption', () => {
     beforeAll(async () => {
@@ -124,12 +123,10 @@ describe('authentication secret encryption', () => {
         ])
     })
 
-    test('protects the process root from caller mutation and reinitialization', async () => {
-        const exposed = getCachedAppEncryptionRoot()
-        expect(exposed).toEqual(new Uint8Array(root))
-        exposed?.fill(0)
+    test('keeps the initialized keyring when a caller attempts reinitialization', async () => {
+        const saved = await encryptSecret('persisted', 'context')
         await initializeAppEncryption(Buffer.alloc(32, 8))
-        expect(getCachedAppEncryptionRoot()).toEqual(new Uint8Array(root))
+        expect(await decryptSecret(saved, 'context')).toBe('persisted')
     })
 
     test.each(['startup', 'lazy', 'startup-import-failure', 'lazy-derive-failure'])(
@@ -152,7 +149,6 @@ describe('authentication secret encryption', () => {
                         import {
                             decryptSecret,
                             encryptSecret,
-                            getCachedAppEncryptionRoot,
                             initializeAppEncryption,
                         } from './server/Auth/Core/encryption.server.ts'
 
@@ -162,7 +158,6 @@ describe('authentication secret encryption', () => {
                         const derives = spyOn(crypto.subtle, 'deriveKey')
                         delete process.env.APP_ENCRYPTION_KEY
                         delete process.env.APP_ENCRYPTION_KEY_FILE
-                        assert.equal(getCachedAppEncryptionRoot(), null)
                         await assert.rejects(encryptSecret('secret', 'context'), {
                             code: 'service_unavailable',
                         })
@@ -181,13 +176,11 @@ describe('authentication secret encryption', () => {
                         }
                         if (mode === 'lazy-derive-failure') {
                             derives.mockRejectedValue(new Error('synthetic derive failure'))
-                            assert.deepEqual(getCachedAppEncryptionRoot(), new Uint8Array(key))
-                            await Bun.sleep(0)
                             await assert.rejects(encryptSecret('secret', 'context'), {
                                 code: 'service_unavailable',
                             })
                             assert.equal(imports.mock.calls.length, 2)
-                            assert.equal(derives.mock.calls.length, 4)
+                            assert.equal(derives.mock.calls.length, 2)
                             process.exit(0)
                         }
                         if (mode === 'startup') {
@@ -203,11 +196,10 @@ describe('authentication secret encryption', () => {
                             encryptSecret('cursor', 'context', 'event-cursor'),
                         ])
                         if (mode === 'lazy') unlinkSync(keyFile)
-                        assert.deepEqual(getCachedAppEncryptionRoot(), new Uint8Array(key))
                         assert.equal(await decryptSecret(stored, 'context'), 'secret')
                         assert.equal(await decryptSecret(cursor, 'context', 'event-cursor'), 'cursor')
                         assert.equal(imports.mock.calls.length, 2)
-                        assert.equal(derives.mock.calls.length, 4)
+                        assert.equal(derives.mock.calls.length, 2)
                     `,
                         mode,
                         keyFile,

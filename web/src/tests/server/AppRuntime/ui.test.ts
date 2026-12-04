@@ -63,6 +63,92 @@ function jsonResponse(body: BodyInit): Response {
     return new Response(body, { headers: { 'Content-Type': 'application/json' } })
 }
 
+function fixtureFrameToken(): string {
+    return (
+        Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString('base64url') +
+        '.' +
+        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
+    )
+}
+
+function nativeFrameFixture() {
+    const grants = new Map<
+        string,
+        {
+            use: 'asset' | 'rpc'
+            origin: string
+            sessionId: string
+            expiresAt: number
+            assetLease: { id: string; bootstrapExpiresAt: number }
+        }
+    >()
+    const fetchFrame = async (
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+    ) => {
+        expect(init).toMatchObject({ method: 'POST', unix: '/run/rentnerproxy/app-ui/web.sock' })
+        const path = new URL(String(input)).pathname
+        if (path === '/v1/frames/mint') {
+            const body = JSON.parse(String(init?.body)) as {
+                installationId: string
+                generation: number
+                sessionId: string
+                expiresAt: number
+                origin: string
+            }
+            expect(body).toMatchObject({
+                installationId: app.installationId,
+                generation: app.generation,
+            })
+            if (body.expiresAt <= Date.now()) return new Response(null, { status: 400 })
+            const assetToken = fixtureFrameToken()
+            const frameToken = fixtureFrameToken()
+            const grant = {
+                origin: body.origin,
+                sessionId: body.sessionId,
+                expiresAt: body.expiresAt,
+                assetLease: {
+                    id: crypto.randomUUID(),
+                    bootstrapExpiresAt: Math.min(
+                        body.expiresAt,
+                        Date.now() + APP_UI_ASSET_LEASE_MS,
+                    ),
+                },
+            }
+            grants.set(assetToken, { ...grant, use: 'asset' })
+            grants.set(frameToken, { ...grant, use: 'rpc' })
+            return Response.json({ document: 'index.html', assetToken, frameToken })
+        }
+        expect(path).toBe('/v1/frames/open')
+        const body = JSON.parse(String(init?.body)) as {
+            use: string
+            origin: string
+            token: string
+        }
+        const grant = grants.get(body.token)
+        if (
+            !grant ||
+            grant.use !== body.use ||
+            grant.origin !== body.origin ||
+            grant.expiresAt <= Date.now()
+        )
+            return new Response(null, { status: 404 })
+        return Response.json({
+            appId: app.appId,
+            installationId: app.installationId,
+            generation: app.generation,
+            uid: app.uid,
+            document: 'index.html',
+            sessionId: grant.sessionId,
+            expiresAt: grant.expiresAt,
+            assetLease: grant.assetLease,
+        })
+    }
+    return spyOn(globalThis, 'fetch').mockImplementation(
+        Object.assign(fetchFrame, { preconnect: globalThis.fetch.preconnect }),
+    )
+}
+
 describe('app UI asset boundary', () => {
     test('claims only installed asset frames in the parent policy', () => {
         const headers = getAdminUiSecurityHeaders('https', undefined, origin)
@@ -113,26 +199,31 @@ describe('app UI asset boundary', () => {
     })
 
     test('binds an encrypted document URL to its origin, destination and session', async () => {
-        const previous = process.env.APP_ENCRYPTION_KEY
-        process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 24).toString('base64')
+        const nativeFetch = nativeFrameFixture()
         try {
             const sessionId = crypto.randomUUID()
             const expiry = new Date(Date.now() + 60 * 60_000)
-            const { src, frameToken } = await appUiFrameSource(app, sessionId, expiry, origin)
+            const signal = AbortSignal.timeout(1_000)
+            const { src, frameToken } = await appUiFrameSource(
+                app,
+                sessionId,
+                expiry,
+                origin,
+                signal,
+            )
             expect(src).not.toContain(sessionId)
             expect(src).not.toContain(frameToken)
             expect(src).toEndWith('/index.html')
             const url = new URL(src, origin)
             const assetToken = url.pathname.split('/')[2] ?? ''
-            const signal = AbortSignal.timeout(1_000)
             await expect(
-                requireAppUiFrameGrant(frameToken, app, sessionId, origin),
+                requireAppUiFrameGrant(frameToken, app, sessionId, origin, signal),
             ).resolves.toMatchObject({ sessionId, expiresAt: expiry.getTime() })
             await expect(
-                requireAppUiFrameGrant(frameToken, app, crypto.randomUUID(), origin),
+                requireAppUiFrameGrant(frameToken, app, crypto.randomUUID(), origin, signal),
             ).rejects.toMatchObject({ code: 'frameRevoked', status: 401 })
             await expect(
-                requireAppUiFrameGrant(assetToken, app, sessionId, origin),
+                requireAppUiFrameGrant(assetToken, app, sessionId, origin, signal),
             ).rejects.toMatchObject({ code: 'frameRevoked', status: 401 })
             await expect(
                 requireAppUiFrameGrant(
@@ -140,6 +231,7 @@ describe('app UI asset boundary', () => {
                     { ...app, generation: app.generation + 1 },
                     sessionId,
                     origin,
+                    signal,
                 ),
             ).rejects.toMatchObject({ code: 'frameRevoked', status: 401 })
             await expect(
@@ -158,28 +250,16 @@ describe('app UI asset boundary', () => {
             await expect(
                 serveAppUiAsset(embedded, url, origin, signal, differentSession),
             ).rejects.toMatchObject({ status: 403 })
-            const expired = new URL(
-                (await appUiFrameSource(app, sessionId, new Date(0), origin)).src,
-                origin,
-            )
             await expect(
-                serveAppUiAsset(
-                    new Request(expired, { headers: iframe }),
-                    expired,
-                    origin,
-                    signal,
-                    differentSession,
-                ),
-            ).rejects.toMatchObject({ status: 404 })
+                appUiFrameSource(app, sessionId, new Date(0), origin, signal),
+            ).rejects.toMatchObject({ status: 400 })
         } finally {
-            if (previous === undefined) delete process.env.APP_ENCRYPTION_KEY
-            else process.env.APP_ENCRYPTION_KEY = previous
+            nativeFetch.mockRestore()
         }
     })
 
     test('preserves deferred assets on a renewed open frame and expires an unopened URL', async () => {
-        const previous = process.env.APP_ENCRYPTION_KEY
-        process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 24).toString('base64')
+        const nativeFetch = nativeFrameFixture()
         let now = Date.UTC(2030, 0, 1)
         const clock = spyOn(Date, 'now').mockImplementation(() => now)
         const leases = new Map<string, number>()
@@ -203,9 +283,15 @@ describe('app UI asset boundary', () => {
         try {
             const sessionId = crypto.randomUUID()
             const sessionExpiresAt = new Date(now + 2 * APP_UI_ASSET_LEASE_MS)
-            const opened = await appUiFrameSource(app, sessionId, sessionExpiresAt, origin)
-            const abandoned = await appUiFrameSource(app, sessionId, sessionExpiresAt, origin)
             const signal = new AbortController().signal
+            const opened = await appUiFrameSource(app, sessionId, sessionExpiresAt, origin, signal)
+            const abandoned = await appUiFrameSource(
+                app,
+                sessionId,
+                sessionExpiresAt,
+                origin,
+                signal,
+            )
             const document = async (src: string) => {
                 const url = new URL(src, origin)
                 return serveAppUiAsset(
@@ -273,8 +359,7 @@ describe('app UI asset boundary', () => {
             override.mockRestore()
             clock.mockRestore()
             client.close()
-            if (previous === undefined) delete process.env.APP_ENCRYPTION_KEY
-            else process.env.APP_ENCRYPTION_KEY = previous
+            nativeFetch.mockRestore()
         }
     })
 

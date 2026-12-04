@@ -29,9 +29,9 @@ function cacheAppEncryption(key: Uint8Array): AppEncryptionState {
         throw unavailable()
     })
     const ready = keyring.then(() => undefined)
-    // Lazy raw-key callers can have no consumer for the crypto initialization promise.
+    // Lazy callers await the keyring directly and need no separate readiness rejection.
     void ready.catch(() => undefined)
-    appEncryption = { root, keyring, ready }
+    appEncryption = { keyring, ready }
     return appEncryption
 }
 
@@ -45,11 +45,6 @@ function getAppEncryptionState(): AppEncryptionState | null {
     if (appEncryption) return appEncryption
     const key = getAppEncryptionKey()
     return key ? cacheAppEncryption(key) : null
-}
-
-export function getCachedAppEncryptionRoot(): Uint8Array | null {
-    const root = getAppEncryptionState()?.root
-    return root ? new Uint8Array(root) : null
 }
 
 async function getKeyring(): Promise<AppEncryptionKeyring> {

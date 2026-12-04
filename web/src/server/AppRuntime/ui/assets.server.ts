@@ -1,103 +1,34 @@
 import '@tanstack/react-start/server-only'
 
-import { z } from 'zod'
 import { APP_UI_ASSET_LEASE_MS } from '@/config/app-ui.config.ts'
 import { appUiAssetHeaders, appUiAssetType } from '@/lib/AppUi/asset-policy.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
-import {
-    decodeBase64Url,
-    decryptSecret,
-    encryptSecret,
-} from '@/server/Auth/Core/encryption.server.ts'
 import { getValkeyClient } from '@/server/Valkey/client.server.ts'
-import { appGenerationSchema, appIdSchema, appRecordId, appUidSchema } from '../contract.ts'
 import { authorizeAppUi } from './access.server.ts'
 import {
-    appUiTokenPattern,
     nativeAppUiAsset,
+    nativeAppUiFrameGrant,
+    nativeAppUiFrameSource,
     uiProblems,
     validUiPackagePath,
     type NativeAppUi,
 } from './transport.server.ts'
-
-const frameGrant = z.strictObject({
-    appId: appIdSchema,
-    installationId: appRecordId,
-    generation: appGenerationSchema,
-    uid: appUidSchema,
-    document: z.string().refine(validUiPackagePath),
-    sessionId: z.uuid(),
-    expiresAt: z.number().int().positive(),
-    assetLease: z.strictObject({ id: z.uuid(), bootstrapExpiresAt: z.number().int() }).optional(),
-})
-
-type FrameGrantUse = 'asset' | 'rpc'
-
-function frameContext(origin: string, use: FrameGrantUse): string {
-    return 'app-ui-frame:' + (use === 'asset' ? 'v2:' : 'v1:') + use + ':' + origin
-}
-
-function framePurpose(use: FrameGrantUse) {
-    return use === 'asset' ? 'frame-asset' : 'frame-rpc'
-}
-
-async function sealFrameGrant(plaintext: string, origin: string, use: FrameGrantUse) {
-    const { iv, ciphertext } = await encryptSecret(
-        plaintext,
-        frameContext(origin, use),
-        framePurpose(use),
-    )
-    return (
-        Buffer.from(iv).toString('base64url') + '.' + Buffer.from(ciphertext).toString('base64url')
-    )
-}
 
 export async function appUiFrameSource(
     app: NativeAppUi,
     sessionId: string,
     sessionExpiresAt: Date,
     origin: string,
+    signal: AbortSignal,
 ) {
-    const { appId, installationId, generation, uid } = app
-    const document = app.entrypoint.slice('ui/'.length)
-    const expiresAt = sessionExpiresAt.getTime()
-    const plaintext = JSON.stringify({
-        appId,
-        installationId,
-        generation,
-        uid,
-        document,
+    const { assetToken, frameToken, document } = await nativeAppUiFrameSource(
+        app,
         sessionId,
-        expiresAt,
-        assetLease: {
-            id: crypto.randomUUID(),
-            bootstrapExpiresAt: Math.min(expiresAt, Date.now() + APP_UI_ASSET_LEASE_MS),
-        },
-    })
-    const [assetToken, frameToken] = await Promise.all([
-        sealFrameGrant(plaintext, origin, 'asset'),
-        sealFrameGrant(plaintext, origin, 'rpc'),
-    ])
+        sessionExpiresAt.getTime(),
+        origin,
+        signal,
+    )
     return { src: APP_UI_PREFIX + assetToken + '/' + document, frameToken }
-}
-
-async function readFrameGrant(token: string, origin: string, use: FrameGrantUse) {
-    const match = appUiTokenPattern.exec(token)
-    if (!match?.[1] || !match[2]) return null
-    const iv = decodeBase64Url(match[1])
-    const ciphertext = decodeBase64Url(match[2])
-    if (!iv || !ciphertext) return null
-    try {
-        const plaintext = await decryptSecret(
-            { iv, ciphertext },
-            frameContext(origin, use),
-            framePurpose(use),
-        )
-        const result = frameGrant.safeParse(JSON.parse(plaintext))
-        return result.success && result.data.expiresAt > Date.now() ? result.data : null
-    } catch {
-        return null
-    }
 }
 
 export async function requireAppUiFrameGrant(
@@ -105,8 +36,9 @@ export async function requireAppUiFrameGrant(
     binding: { installationId: string; generation: number },
     sessionId: string,
     origin: string,
+    signal: AbortSignal,
 ) {
-    const grant = await readFrameGrant(token, origin, 'rpc')
+    const grant = await nativeAppUiFrameGrant(token, origin, 'rpc', signal)
     if (
         !grant ||
         grant.sessionId !== sessionId ||
@@ -129,7 +61,7 @@ export async function renewAppUiAssetLease(
     origin: string,
     signal: AbortSignal,
 ): Promise<boolean> {
-    const grant = await requireAppUiFrameGrant(token, binding, sessionId, origin)
+    const grant = await requireAppUiFrameGrant(token, binding, sessionId, origin, signal)
     if (!grant.assetLease) return false
     await authorizeAppUi(sessionId, grant, signal)
     signal.throwIfAborted()
@@ -155,7 +87,7 @@ export async function serveAppUiAsset(
     const [token, ...parts] = url.pathname.slice(APP_UI_PREFIX.length).split('/')
     const path = parts.join('/')
     if (!token || !validUiPackagePath(path)) throw uiProblems.missing
-    const grant = await readFrameGrant(token, origin, 'asset')
+    const grant = await nativeAppUiFrameGrant(token, origin, 'asset', signal)
     if (!grant?.assetLease) throw uiProblems.missing
     const document = path === grant.document
     const contentType = appUiAssetType(request, path, document)

@@ -42,6 +42,7 @@ setup() {
     declare -gA dependency_health_failures=()
     supervisor_phase=running
     backup_control_directory="$scratch"
+    management_web_socket="$scratch/management/web.sock"
     backup_exporter=fixture-exporter
     backup_recovery_job=''
     backup_maintenance_id=''
@@ -116,13 +117,15 @@ gosu() {
 
 # Keep backup-agent socket health distinct from web liveness and reject readiness-dependent polling.
 curl() {
-    if [[ ${*: -1} == http://localhost/status ]]; then
-        [[ $* == *"--unix-socket $backup_control_directory/agent.sock"* ]] || fail 'backup probe escaped its socket'
-        [[ $fixture_dependency_role != backups ]] || return "$fixture_dependency_failure"
-        return 0
-    fi
-    [[ ${*: -1} == http://127.0.0.1:3000/health/live ]] || fail 'web probe depends on readiness'
-    return "$fixture_live"
+    case "$*" in
+        "--silent --fail --max-time 2 --output /dev/null --unix-socket $backup_control_directory/agent.sock http://localhost/status")
+            [[ $fixture_dependency_role != backups ]] || return "$fixture_dependency_failure" ;;
+        "--silent --fail --max-time 2 --output /dev/null --unix-socket $management_web_socket http://localhost/health/live")
+            return "$fixture_live" ;;
+        '--silent --fail --max-time 2 --output /dev/null http://127.0.0.1:3000/health/live')
+            [[ $fixture_dependency_role != ingress ]] || return "$fixture_dependency_failure" ;;
+        *) fail 'unexpected liveness probe or socket' ;;
+    esac
 }
 
 # Exercise shell admission order on runners without the production controller.
@@ -330,7 +333,7 @@ test_health() (
 # Consecutive misses reset after success, while a RESP error remains unhealthy despite CLI exit success.
 test_dependency_health() (
     local role attempt
-    for role in PostgreSQL Valkey backups; do
+    for role in PostgreSQL Valkey backups ingress; do
         (
             setup
             spawn_web
@@ -387,7 +390,12 @@ test_app_manager_restart() (
         "$production_directory/entrypoint.sh")
     RENTNERPROXY_APP_INSTALLER_CONFIG=fixture
     controller_token_file=fixture
+    controller_app_key_file=fixture-key
     start_child() {
+        if [[ $1 == app-manager ]]; then
+            [[ $* == 'app-manager env APP_ENCRYPTION_KEY_FILE=fixture-key RENTNERPROXY_CONTROLLER_TOKEN_FILE=fixture /usr/local/bin/rentnerproxy-controller --app-manager' ]] \
+                || fail 'app manager launched without its own sealed frame key source'
+        fi
         command sleep 120 &
         cleanup_pids+=("$!")
         child_pids+=("$!")

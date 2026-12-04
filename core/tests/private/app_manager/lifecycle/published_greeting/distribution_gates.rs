@@ -570,6 +570,7 @@ async fn privileged_published_greeting_distribution_gates() {
     )
     .await;
     // Greeting 1.0.0 declares no native view. The platform supplies one for its digests.
+    let old_frame = mint_greeting_frame(&installation_id, old_generation).await;
     let (status, old_metadata) = send_ui(
         "GET",
         &format!("/v1/apps/{installation_id}/{old_generation}/metadata"),
@@ -655,10 +656,12 @@ async fn privileged_published_greeting_distribution_gates() {
         fixture_asset(&format!("{stale_generation}/assets/{ui_entry}"))
             .await
             .0,
-        send_ui(
-            "POST",
-            &format!("{stale_generation}/operations/get-greeting"),
-            Some(&json!({})),
+        invoke_greeting(
+            &installation_id,
+            old_generation,
+            &old_frame,
+            "get-greeting",
+            json!({}),
         )
         .await
         .0,

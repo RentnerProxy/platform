@@ -57,13 +57,15 @@ test('publishes the bounded root journal as allowlisted receipts with latest pro
         phase: phases[index % phases.length]!,
     }))
     await writeMaintenanceProgress(current, history)
-    const snapshot = publish.mock.calls[0]![1] as {
+    const snapshot = publish.mock.calls[1]![1] as {
         maintenance: ManagedBackupMaintenance
         restoreResults: unknown[]
     }
-    expect(publish).toHaveBeenCalledTimes(1)
-    expect(publish.mock.calls[0]![0]).toBe(join('/run/rentnerproxy/maintenance', 'progress.json'))
-    expect(publish.mock.calls[0]![2]).toEqual({ gid: 10002, mode: 0o440 })
+    expect(publish).toHaveBeenCalledTimes(2)
+    expect(publish.mock.calls[0]![0]).toBe(join(storage.controlRoot, 'app-ui-admission.json'))
+    expect(publish.mock.calls[0]![1]).toBe(false)
+    expect(publish.mock.calls[1]![0]).toBe(join('/run/rentnerproxy/maintenance', 'progress.json'))
+    expect(publish.mock.calls[1]![2]).toEqual({ gid: 10002, mode: 0o440 })
     expect(snapshot.maintenance).toEqual(current)
     expect(snapshot.restoreResults).toHaveLength(100)
     for (const entry of snapshot.restoreResults)
@@ -96,4 +98,29 @@ test('publishes the bounded root journal as allowlisted receipts with latest pro
             },
         ],
     })
+    expect(publish).toHaveBeenCalledTimes(1)
+
+    publish.mockClear()
+    await writeMaintenanceProgress(null, [{ ...current, state: 'succeeded', phase: 'complete' }])
+    expect(publish).toHaveBeenCalledTimes(2)
+    expect(publish.mock.calls[0]![0]).toBe(join('/run/rentnerproxy/maintenance', 'progress.json'))
+    expect(publish.mock.calls[1]![0]).toBe(join(storage.controlRoot, 'app-ui-admission.json'))
+    expect(publish.mock.calls[1]![1]).toBe(true)
+
+    await writeMaintenanceProgress(current)
+    const admissionPath = join(storage.controlRoot, 'app-ui-admission.json')
+    publish
+        .mockImplementationOnce(async () => undefined)
+        .mockImplementationOnce(async (path, value) => {
+            expect([path, value]).toEqual([admissionPath, true])
+            throw new Error('admission directory sync failed after rename')
+        })
+    await expect(
+        writeMaintenanceProgress(null, [{ ...current, state: 'succeeded', phase: 'complete' }]),
+    ).rejects.toThrow('admission directory sync failed after rename')
+
+    publish.mockClear()
+    await writeMaintenanceProgress(current)
+    expect(publish.mock.calls[0]?.slice(0, 2)).toEqual([admissionPath, false])
+    expect(publish.mock.calls[1]?.[0]).toBe(join('/run/rentnerproxy/maintenance', 'progress.json'))
 })

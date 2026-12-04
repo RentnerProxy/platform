@@ -20,6 +20,7 @@ readonly controller_app_key_file=/run/rentnerproxy/controller-app-key/value
 readonly controller_token_file=/run/rentnerproxy/controller-token/value
 readonly database_url_file=/run/rentnerproxy/database-url/value
 readonly postgres_password_file=/run/rentnerproxy/postgres/value
+readonly management_web_socket=/run/rentnerproxy/management/web.sock
 readonly valkey_directory=/opt/rentnerproxy/valkey
 
 declare -a child_pids=()
@@ -50,7 +51,7 @@ shutdown_children() {
     # Once apps are fenced, stop web/controller admission and the CrowdSec supervisor together.
     # Its helper and engine cleanup can use the consumer window while state services remain available.
     for index in "${!child_pids[@]}"; do
-        case ${child_names[$index]} in app-manager|web|controller|backup-export|crowdsec-supervisor) ;; *) continue ;; esac
+        case ${child_names[$index]} in app-manager|ingress|web|controller|backup-export|crowdsec-supervisor) ;; *) continue ;; esac
         pid=${child_pids[$index]}
         if kill -0 "$pid" 2>/dev/null; then
             kill -TERM "$pid" 2>/dev/null || true
@@ -60,7 +61,7 @@ shutdown_children() {
     while ((SECONDS < consumer_deadline)); do
         local running=false
         for index in "${!child_pids[@]}"; do
-            case ${child_names[$index]} in app-manager|web|controller|backup-export|crowdsec-supervisor) ;; *) continue ;; esac
+            case ${child_names[$index]} in app-manager|ingress|web|controller|backup-export|crowdsec-supervisor) ;; *) continue ;; esac
             pid=${child_pids[$index]}
             if kill -0 "$pid" 2>/dev/null; then
                 running=true
@@ -72,13 +73,13 @@ shutdown_children() {
     done
 
     for index in "${!child_pids[@]}"; do
-        case ${child_names[$index]} in app-manager|web|controller|backup-export) ;; *) continue ;; esac
+        case ${child_names[$index]} in app-manager|ingress|web|controller|backup-export) ;; *) continue ;; esac
         pid=${child_pids[$index]}
         kill -KILL "$pid" 2>/dev/null || true
     done
     backup_stop_retained_caddy || log 'retained Caddy cleanup could not be confirmed'
     for index in "${!child_pids[@]}"; do
-        case ${child_names[$index]} in app-manager|web|controller|backup-export|crowdsec-supervisor) continue ;; esac
+        case ${child_names[$index]} in app-manager|ingress|web|controller|backup-export|crowdsec-supervisor) continue ;; esac
         kill -TERM "${child_pids[$index]}" 2>/dev/null || true
     done
     while ((SECONDS < deadline)); do
@@ -212,6 +213,19 @@ initialize_layout() {
     install -d -m 0755 -o postgres -g postgres /run/rentnerproxy/app-db
     install -d -m 0700 -o postgres -g postgres /var/run/postgresql
     chmod 00700 /var/run/postgresql
+}
+
+initialize_management_layout() {
+    local directory=${management_web_socket%/*}
+    [[ ! -L $directory && ! -L $directory/web ]] || fatal 'a management socket directory is a symbolic link'
+    install -d -m 0755 -o root -g root "$directory"
+    install -d -m 2750 -o rentnerproxy-web -g rentnerproxy-ingress "$directory/web"
+    if [[ -e $management_web_socket || -L $management_web_socket ]]; then
+        [[ -L $management_web_socket && $(readlink -- "$management_web_socket") == web/web.sock ]] \
+            || fatal 'unsafe management web socket reference'
+    else
+        ln -s -- web/web.sock "$management_web_socket"
+    fi
 }
 
 initialize_controller_app_key() {
@@ -495,9 +509,18 @@ hold_proxy_only() {
 migrate_or_hold_proxy() {
     local status=0
     run_migrations || status=$?
-    ((status == 0)) && return
+    if ((status == 0)); then
+        apply_app_ui_authority
+        return
+    fi
     ((status == database_newer_than_image_status)) && hold_proxy_only
     fatal "database migrations failed with status $status"
+}
+
+apply_app_ui_authority() {
+    gosu postgres psql --no-psqlrc --no-password --host=/var/run/postgresql \
+        --username=postgres --dbname=rentnerproxy --set=ON_ERROR_STOP=1 --single-transaction \
+        --file=/usr/local/etc/rentnerproxy/ui-authority.sql >/dev/null
 }
 
 run_web() {
@@ -505,15 +528,20 @@ run_web() {
     exec env \
         APP_ENCRYPTION_KEY_FILE="$app_key_file" \
         DATABASE_URL_FILE="$database_url_file" \
-        HOST=0.0.0.0 \
         NODE_ENV=production \
-        PORT=3000 \
+        RENTNERPROXY_MANAGEMENT_SOCKET=1 \
         VALKEY_URL=redis://127.0.0.1:6379 \
         RENTNERPROXY_APP_RUNTIME=1 \
         RENTNERPROXY_CONTROLLER_TOKEN_FILE="$controller_token_file" \
         RENTNERPROXY_CONTROLLER_URL=http://127.0.0.1:8081 \
         RENTNERPROXY_TRUST_PROXY_HEADERS="${RENTNERPROXY_TRUST_PROXY_HEADERS:-false}" \
         gosu rentnerproxy-web bun "$app_directory/docker/web/serve.ts"
+}
+
+start_management_ingress() {
+    initialize_management_layout
+    start_child ingress env -i /usr/local/bin/gosu rentnerproxy-ingress \
+        /usr/local/bin/rentnerproxy-controller --management-ingress
 }
 
 # Capture the new child's kernel start time so recovery cannot signal a recycled PID.
@@ -525,7 +553,8 @@ start_web() {
 start_app_manager() {
     app_manager_restart_at=-1
     [[ -n ${RENTNERPROXY_APP_INSTALLER_CONFIG:-} || -f /usr/share/rentnerproxy/app-catalog/root.json ]] || return 0
-    start_child app-manager env RENTNERPROXY_CONTROLLER_TOKEN_FILE="$controller_token_file" \
+    start_child app-manager env APP_ENCRYPTION_KEY_FILE="$controller_app_key_file" \
+        RENTNERPROXY_CONTROLLER_TOKEN_FILE="$controller_token_file" \
         /usr/local/bin/rentnerproxy-controller --app-manager
     app_manager_started_at=$SECONDS
 }
@@ -603,6 +632,7 @@ initialize_postgres_data_directory
 start_postgres
 start_valkey
 migrate_or_hold_proxy
+start_management_ingress
 start_web
 # A persisted schedule may already be queued. Let web finish installing its
 # shutdown handlers before the maintenance loop is allowed to signal it.

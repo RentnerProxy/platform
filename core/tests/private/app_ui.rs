@@ -21,6 +21,19 @@ const INSTALLATION: &str = "/v1/apps/demo/1";
 const OPERATION: &str = "/v1/apps/demo/1/operations/greeting";
 const REQUEST_BODY: &[u8] = br#"{"resourceId":"fixture","name":"Kevin"}"#;
 
+pub(in crate::app_manager) fn fixture_expired_bootstrap_asset_token(
+    mut grant: Value,
+    origin: &str,
+    root: &[u8; 32],
+) -> String {
+    grant["assetLease"]["bootstrapExpiresAt"] = Value::from(1);
+    let grant: frame_tokens::FrameGrant = serde_json::from_value(grant).unwrap();
+    frame_tokens::FrameKeys::from_root(root)
+        .unwrap()
+        .seal(&grant, origin, frame_tokens::FrameUse::Asset)
+        .unwrap()
+}
+
 pub(in crate::app_manager) async fn manager_catalog(
     action: Option<&Value>,
     expected_status: u16,
@@ -308,6 +321,16 @@ impl Client {
     }
 }
 
+async fn invoke_fixture(entry: &Arc<Entry>, body: &[u8]) -> Result<Value, StatusCode> {
+    let payload = json_object(body).ok_or(StatusCode::BAD_REQUEST)?;
+    let key = HeaderValue::from_static("caller-7");
+    protected(
+        entry,
+        entry.invoke("greeting", &key, Bytes::copy_from_slice(body), &payload),
+    )
+    .await
+}
+
 pub(in crate::app_manager) async fn fixture_request(
     method: &str,
     path: &str,
@@ -542,7 +565,12 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     assert!(bind_path(&path).is_err());
     fs::set_permissions(parent, Permissions::from_mode(0o710)).unwrap();
     let listener = bind_path(&path).unwrap();
-    let registry = Registry::default();
+    let registry = Registry {
+        frame_keys: Some(Arc::new(
+            frame_tokens::FrameKeys::from_root(&[24; 32]).unwrap(),
+        )),
+        ..Registry::default()
+    };
     let service = registry.clone();
     let (endpoint, mut requests, release) = catalog::tests::ready_endpoint();
     let _server = Task(tokio::spawn(async move {
@@ -589,8 +617,9 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     assert_eq!(broker.lease_calls.load(Ordering::Acquire), 1);
     assert_confirmed_lease(&client, &demo, &broker).await;
     assert_metadata_and_assets(&client).await;
+    assert_frame_requests(&client).await;
     assert_invalid_requests(&client).await;
-    assert_invocation(&client, &demo, &broker).await;
+    assert_invocation(&demo, &broker).await;
     assert_provider_invocations(&client, &registry, &app_root).await;
 
     let broker_path = &offline.entry.broker_socket;
@@ -629,14 +658,17 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
 
     broker.hold_calls.store(true, Ordering::Release);
     let inflight = tokio::spawn({
-        let client = client.clone();
-        async move { client.post(REQUEST_BODY).await }
+        let entry = Arc::clone(&demo.entry);
+        async move { invoke_fixture(&entry, REQUEST_BODY).await }
     });
     timeout(Duration::from_secs(3), broker.entered.notified())
         .await
         .unwrap();
     drop(demo);
-    inflight.await.unwrap().assert(412);
+    assert_eq!(
+        inflight.await.unwrap().unwrap_err(),
+        StatusCode::PRECONDITION_FAILED
+    );
     broker.release.notify_one();
     client
         .get(&format!("{INSTALLATION}/metadata"))
@@ -933,6 +965,71 @@ async fn assert_catalog_requests(
     assert_eq!(pending.json()["install"]["status"], "installing");
 }
 
+async fn assert_frame_requests(client: &Client) {
+    let origin = "https://appliance.example.test";
+    let session_id = "39def303-0df8-428d-b68e-28310601e96e";
+    let expires_at = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64)
+        + 60_000;
+    let post = |path, data: Value| async move {
+        client
+            .request(
+                "POST",
+                path,
+                "Content-Type: application/json\r\n",
+                &serde_json::to_vec(&data).unwrap(),
+            )
+            .await
+    };
+    let mint = |generation| {
+        value!({
+            "installationId": "demo", "generation": generation,
+            "sessionId": session_id, "expiresAt": expires_at, "origin": origin,
+        })
+    };
+    client
+        .request(
+            "POST",
+            "/v1/frames/mint",
+            "Content-Type: text/plain\r\n",
+            &serde_json::to_vec(&mint(1)).unwrap(),
+        )
+        .await
+        .assert(400);
+    let mut expired = mint(1);
+    expired["expiresAt"] = Value::from(1);
+    post("/v1/frames/mint", expired).await.assert(400);
+    post("/v1/frames/mint", mint(2)).await.assert(412);
+    let source = post("/v1/frames/mint", mint(1)).await;
+    source.assert(200);
+    let source = source.json();
+    assert_eq!(source["document"], "index.html");
+    assert_ne!(source["frameToken"], source["assetToken"]);
+    let mismatched_frame = value!({
+        "sessionId": session_id, "idempotencyKey": "fixture-call",
+        "binding": {"kind": "frame", "token": source["frameToken"], "origin": origin},
+        "payload": {"resourceId": "fixture", "name": "Kevin"},
+    });
+    post("/v1/apps/demo/2/operations/greeting", mismatched_frame)
+        .await
+        .assert(401);
+    for (field, usage) in [("frameToken", "rpc"), ("assetToken", "asset")] {
+        let open = |origin: &str| value!({"token": source[field], "origin": origin, "use": usage});
+        let grant = post("/v1/frames/open", open(origin)).await;
+        grant.assert(200);
+        let grant = grant.json();
+        assert_eq!(grant["sessionId"], session_id);
+        assert_eq!(grant["installationId"], "demo");
+        assert_eq!(grant["expiresAt"], expires_at);
+        assert_eq!(grant["assetLease"]["bootstrapExpiresAt"], expires_at);
+        post("/v1/frames/open", open("https://other.example.test"))
+            .await
+            .assert(404);
+    }
+}
+
 async fn assert_metadata_and_assets(client: &Client) {
     let list = client.get("/v1/apps").await;
     list.assert(200);
@@ -1014,12 +1111,9 @@ async fn assert_invalid_requests(client: &Client) {
         .await
         .assert(404);
     for headers in [
-        "Content-Type: application/json\r\n",
-        "Idempotency-Key: caller-7\r\n",
-        "Content-Type: application/json\r\nIdempotency-Key: spaces invalid\r\n",
-        "Content-Type: application/json\r\nIdempotency-Key: first\r\nIdempotency-Key: duplicate\r\n",
-        "Content-Type: text/plain\r\nIdempotency-Key: caller-7\r\n",
-        "Content-Type: application/json\r\nContent-Type: application/json\r\nIdempotency-Key: caller-7\r\n",
+        "",
+        "Content-Type: text/plain\r\n",
+        "Content-Type: application/json\r\nContent-Type: application/json\r\n",
     ] {
         client
             .request("POST", OPERATION, headers, REQUEST_BODY)
@@ -1031,20 +1125,19 @@ async fn assert_invalid_requests(client: &Client) {
             "POST",
             "/v1/apps/demo/1/operations/absent",
             "Content-Type: application/json\r\nIdempotency-Key: caller-7\r\n",
-            b"{}",
+            br#"{"sessionId":"39def303-0df8-428d-b68e-28310601e96e","idempotencyKey":"test","binding":{"kind":"hostTable"},"payload":{}}"#,
         )
         .await
         .assert(404);
     for body in [
         b"[".as_slice(),
-        br#"{"resourceId":"fixture","resourceId":"fixture","name":"Kevin"}"#.as_slice(),
-        br#"{"name":"Kevin"}"#.as_slice(),
-        br#"{"resourceId":"fixture","name":123}"#.as_slice(),
+        REQUEST_BODY,
+        br#"{"sessionId":"39def303-0df8-428d-b68e-28310601e96e","idempotencyKey":"test","binding":{"kind":"hostTable"},"payload":{"name":"one","name":"two"}}"#.as_slice(),
     ] {
         client.post(body).await.assert(400);
     }
     client
-        .post(&vec![b'x'; MAX_JSON_BYTES + 1])
+        .post(&vec![b'x'; MAX_JSON_BYTES + 4_097])
         .await
         .assert(413);
     let malformed = format!(
@@ -1053,14 +1146,19 @@ async fn assert_invalid_requests(client: &Client) {
     client.raw(malformed.into_bytes()).await.assert(400);
 }
 
-async fn assert_invocation(client: &Client, demo: &Publication, broker: &Broker) {
-    let reply = client.request(
-        "POST", OPERATION,
-        "Content-Type: application/json\r\nIdempotency-Key: caller-7\r\nCookie: ignored\r\nAuthorization: ignored\r\n",
-        REQUEST_BODY,
-    ).await;
-    reply.assert(200);
-    assert_eq!(reply.json(), value!({"greeting": "Gude Kevin"}));
+async fn assert_invocation(demo: &Publication, broker: &Broker) {
+    let entry = &demo.entry;
+    let reply = invoke_fixture(entry, REQUEST_BODY).await.unwrap();
+    assert_eq!(reply, value!({"greeting": "Gude Kevin"}));
+    for body in [
+        br#"{"name":"Kevin"}"#.as_slice(),
+        br#"{"resourceId":"fixture","name":123}"#,
+    ] {
+        assert_eq!(
+            invoke_fixture(entry, body).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+    }
     for (status, expected) in [
         (StatusCode::FORBIDDEN, 412),
         (StatusCode::CONFLICT, 409),
@@ -1072,9 +1170,13 @@ async fn assert_invocation(client: &Client, demo: &Publication, broker: &Broker)
             media: "text/plain",
             body: Bytes::from_static(b"private broker error"),
         };
-        let reply = client.post(REQUEST_BODY).await;
-        reply.assert(expected);
-        assert!(reply.body.is_empty());
+        assert_eq!(
+            invoke_fixture(entry, REQUEST_BODY)
+                .await
+                .unwrap_err()
+                .as_u16(),
+            expected
+        );
     }
     for (media, body) in [
         (
@@ -1099,14 +1201,20 @@ async fn assert_invocation(client: &Client, demo: &Publication, broker: &Broker)
             media,
             body,
         };
-        client.post(REQUEST_BODY).await.assert(502);
+        assert_eq!(
+            invoke_fixture(entry, REQUEST_BODY).await.unwrap_err(),
+            StatusCode::BAD_GATEWAY
+        );
     }
     let held = demo
         .entry
         .operations
         .try_acquire_many(MAX_OPERATIONS_PER_INSTALLATION as u32)
         .unwrap();
-    client.post(REQUEST_BODY).await.assert(429);
+    assert_eq!(
+        invoke_fixture(entry, REQUEST_BODY).await.unwrap_err(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
     drop(held);
     *broker.reply.lock().unwrap() = BrokerReply::success();
 }

@@ -1,75 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { PERMISSIONS } from '@/config/permissions.config.ts'
-import type {
-    AppUiOperationCall,
-    AppUiOperationPolicy,
-} from '@/server/AppRuntime/ui/transport.server.ts'
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test'
+import { SESSION_COOKIE_NAME } from '@/config/auth.config.ts'
+import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 
-const capability = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' } as const
-const identity = {
-    appId: 'rentnerproxy.monitoring',
-    installationId: 'monitoring',
-    generation: 1,
-    uid: 20_001,
-}
-const events: string[] = []
-const forwardedKeys: (string | null)[] = []
-let policy: AppUiOperationPolicy
-let appResult: unknown
-let grants: string[]
-let platformPermissions: string[]
-let afterCall: () => void
-/** The operation permission is revoked as seen by the final, grant-bearing read. */
-let revokedAtFinalRead: boolean
-
-const realAuthority = await import('@/server/AppRuntime/authority.server.ts')
-const realServices = await import('@/server/AppRuntime/services.server.ts')
-const realTransport = await import('@/server/AppRuntime/ui/transport.server.ts')
-const env = await import('@/server/env.server.ts')
-
-void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
-    ...realAuthority,
-    readAppUiActorInTransaction: (_transaction: unknown, sessionId: string) =>
-        Promise.resolve({
-            session: { userId: sessionId === 'other-user-session' ? 'user-b' : 'user-a' },
-        }),
-    readAppUiPrincipalInTransaction: (
-        _transaction: unknown,
-        _identity: unknown,
-        _actor: unknown,
-        includeGrants: boolean,
-    ) => {
-        events.push(`principal:${includeGrants ? 'grants' : 'plain'}`)
-        return Promise.resolve({
-            kind: 'user',
-            identity,
-            expiresAt: new Date(Date.now() + 60_000),
-            appPermissions:
-                includeGrants && revokedAtFinalRead
-                    ? []
-                    : ['app:rentnerproxy.monitoring:monitoring-read'],
-            permissions: platformPermissions,
-            grants: includeGrants
-                ? grants.map((resourceId) => ({ resourceId, capability, allowService: false }))
-                : [],
-        })
-    },
-}))
-void mock.module('@/server/AppRuntime/services.server.ts', () => ({
-    ...realServices,
-    appRuntimeTransaction: (_signal: unknown, run: (transaction: unknown) => unknown) =>
-        Promise.resolve(run({})),
-}))
-void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
-    ...realTransport,
-    appUiEnabled: () => true,
-    nativeAppUi: () => Promise.resolve({ ...identity }),
-    nativeAppUiPolicy: () => Promise.resolve(policy),
-}))
-
-const { executeAppUiCall, runAppUiOperation } =
-    await import('@/server/AppRuntime/ui/access.server.ts')
-
+const origin = 'https://appliance.example.test'
+const callUrl = new URL(APP_UI_PREFIX + 'call', origin)
+const sessionId = '0198d98a-0000-7000-8000-000000000001'
+const otherSessionId = '0198d98a-0000-7000-8000-000000000002'
+const sessionCookie = 'fixture-session-cookie'
 const input = {
     installationId: 'monitoring',
     generation: 1,
@@ -77,100 +14,154 @@ const input = {
     requestId: 'ui-request',
     operationId: 'get-overview',
     idempotencyKey: 'ui-call',
-    payload: {},
+    payload: { cursor: 'next-page' },
 }
-const run = (call = input) =>
-    executeAppUiCall('session', call, identity, AbortSignal.timeout(1_000)) as Promise<unknown>
-const runDirect = (call: AppUiOperationCall, sessionId = 'second-session') =>
-    runAppUiOperation(
-        sessionId,
-        { ...identity, installationId: call.installationId, generation: call.generation },
-        policy,
-        call,
-        AbortSignal.timeout(1_000),
-    )
-const results = { capability, listField: 'hosts', resourceIdField: 'hostId' }
-const page = { hosts: [{ hostId: 'host-a' }, { hostId: 'host-b' }] }
+const result = { hosts: [{ hostId: 'host-a' }], nextCursor: null }
+
+const env = await import('@/server/env.server.ts')
+const sessions = await import('@/server/Auth/Access/sessions.service.ts')
+const realTransport = await import('@/server/AppRuntime/ui/transport.server.ts')
+const lookupSession = mock(async (token: string) =>
+    token === sessionCookie ? { id: sessionId } : null,
+)
+
+void mock.module('@/server/env.server.ts', () => ({ ...env, getPublicOrigin: () => origin }))
+void mock.module('@/server/Auth/Access/sessions.service.ts', () => ({
+    ...sessions,
+    getSessionByTokenService: lookupSession,
+}))
+void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
+    ...realTransport,
+    appUiEnabled: () => true,
+}))
+
+const { serveAppUiHttp } = await import('@/server/AppRuntime/ui/http.server.ts')
+const { nativeAppUiCall } = realTransport
+const fetchCall = mock(
+    async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) =>
+        Response.json(result),
+)
 
 beforeEach(() => {
-    events.length = 0
-    forwardedKeys.length = 0
-    policy = { permissionKey: 'monitoring-read', results }
-    appResult = page
-    grants = ['host-a']
-    platformPermissions = [PERMISSIONS.APP_ACCESS, PERMISSIONS.PROXY_HOSTS_VIEW]
-    afterCall = () => undefined
-    revokedAtFinalRead = false
-    spyOn(env, 'getAppEncryptionKey').mockReturnValue(Buffer.alloc(32, 24))
-    const fetchCall = (_input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
-        events.push('call')
-        forwardedKeys.push(new Headers(init?.headers).get('idempotency-key'))
-        afterCall()
-        return Promise.resolve(Response.json(appResult))
-    }
+    lookupSession.mockClear()
+    fetchCall.mockClear()
+    fetchCall.mockImplementation(async () => Response.json(result))
     spyOn(globalThis, 'fetch').mockImplementation(
         Object.assign(fetchCall, { preconnect: fetch.preconnect }),
     )
 })
 
-afterEach(() => {
-    mock.restore()
+afterEach(() => mock.restore())
+
+function browserCall({
+    site = 'same-origin',
+    requestOrigin = origin,
+    cookie = sessionCookie,
+    body = input,
+}: {
+    site?: string
+    requestOrigin?: string
+    cookie?: string | null
+    body?: object
+} = {}) {
+    return serveAppUiHttp(
+        new Request(callUrl, {
+            method: 'POST',
+            headers: {
+                origin: requestOrigin,
+                'sec-fetch-site': site,
+                ...(cookie === null ? {} : { cookie: `${SESSION_COOKIE_NAME}=${cookie}` }),
+                'content-type': 'application/json',
+            },
+            body: JSON.stringify(body),
+        }),
+        callUrl,
+    )
+}
+
+test('dispatches the authenticated session and frame binding only over the private app UI socket', async () => {
+    const response = await browserCall()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true, payload: result })
+    expect(lookupSession).toHaveBeenCalledWith(sessionCookie)
+    expect(fetchCall).toHaveBeenCalledTimes(1)
+    const [url, options] = fetchCall.mock.calls[0]!
+    expect(url).toBe('http://localhost/v1/apps/monitoring/1/operations/get-overview')
+    expect(options).toMatchObject({
+        method: 'POST',
+        unix: '/run/rentnerproxy/app-ui/web.sock',
+        redirect: 'error',
+    })
+    expect(new Headers(options?.headers)).toEqual(
+        new Headers({ 'Content-Type': 'application/json' }),
+    )
+    expect(JSON.parse(String(options?.body))).toEqual({
+        sessionId,
+        idempotencyKey: input.idempotencyKey,
+        binding: { kind: 'frame', token: input.frameToken, origin },
+        payload: input.payload,
+    })
 })
 
-test('scopes the forwarded key and keeps it stable across call paths and sessions for one user', async () => {
-    await run()
-    await run({ ...input, requestId: 'ui-retry' })
-    const { installationId, generation, operationId, idempotencyKey, payload } = input
-    await runDirect({ installationId, generation, operationId, idempotencyKey, payload })
-    await runDirect(input, 'other-user-session')
-    await runDirect({ ...input, installationId: 'other-installation' })
-    await runDirect({ ...input, generation: 2 })
-    await runDirect({ ...input, operationId: 'get-details' })
-    await runDirect({ ...input, idempotencyKey: 'second-call' })
-
-    const [frameKey, retryKey, directKey, ...differentKeys] = forwardedKeys
-    for (const key of forwardedKeys) expect(key).toMatch(/^[a-f0-9]{64}$/u)
-    expect(frameKey).toBe(retryKey)
-    expect(frameKey).toBe(directKey)
-    expect(new Set([frameKey, ...differentKeys]).size).toBe(6)
+test('passes the client key unchanged for the core to scope across frame and host-table calls', async () => {
+    const signal = AbortSignal.timeout(1_000)
+    await nativeAppUiCall(
+        input,
+        sessionId,
+        { kind: 'frame', token: input.frameToken, origin },
+        signal,
+    )
+    await nativeAppUiCall(input, otherSessionId, { kind: 'hostTable' }, signal)
+    expect(fetchCall.mock.calls.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
+        {
+            sessionId,
+            idempotencyKey: input.idempotencyKey,
+            binding: { kind: 'frame', token: input.frameToken, origin },
+            payload: input.payload,
+        },
+        {
+            sessionId: otherSessionId,
+            idempotencyKey: input.idempotencyKey,
+            binding: { kind: 'hostTable' },
+            payload: input.payload,
+        },
+    ])
+    expect(fetchCall.mock.calls.every(([, options]) => options?.signal === signal)).toBe(true)
 })
 
-describe('executeAppUiCall result filtering', () => {
-    test('filters with a grant-bearing principal read after the app answered', async () => {
-        await expect(run()).resolves.toEqual({ hosts: [{ hostId: 'host-a' }] })
-        expect(events.at(-1)).toBe('principal:grants')
-        expect(events.indexOf('call')).toBeLessThan(events.lastIndexOf('principal:grants'))
-    })
+test.each([{ requestOrigin: 'https://elsewhere.example.test' }, { site: 'cross-site' }])(
+    'rejects a foreign browser call before resolving the session or dispatching it',
+    async (options) => {
+        const response = await browserCall(options)
+        expect(response.status).toBe(403)
+        expect(lookupSession).not.toHaveBeenCalled()
+        expect(fetchCall).not.toHaveBeenCalled()
+    },
+)
 
-    test('returns an empty list without the platform permission', async () => {
-        platformPermissions = [PERMISSIONS.APP_ACCESS]
-        await expect(run()).resolves.toEqual({ hosts: [] })
-    })
+test.each([null, 'unrecognized-cookie'])(
+    'rejects a call without an authenticated session (%s)',
+    async (cookie) => {
+        const response = await browserCall({ cookie })
+        expect(response.status).toBe(401)
+        expect(fetchCall).not.toHaveBeenCalled()
+    },
+)
 
-    test('honors a grant revoked while the app was answering', async () => {
-        grants = ['host-a', 'host-b']
-        afterCall = () => {
-            grants = ['host-b']
-        }
-        await expect(run()).resolves.toEqual({ hosts: [{ hostId: 'host-b' }] })
+test('rejects browser-supplied session and binding fields', async () => {
+    const response = await browserCall({
+        body: { ...input, sessionId: otherSessionId, binding: { kind: 'hostTable' } },
     })
+    expect(response.status).toBe(400)
+    expect(fetchCall).not.toHaveBeenCalled()
+})
 
-    test('withholds the answer when the final read no longer has the operation permission', async () => {
-        revokedAtFinalRead = true
-        await expect(run()).rejects.toMatchObject({ status: 403 })
-        expect(events.at(-1)).toBe('principal:grants')
-    })
-
-    test('fails closed on a result that is not a filterable list', async () => {
-        appResult = { ...page, total: 2 }
-        await expect(run()).rejects.toMatchObject({ code: 'invalidRequest' })
-    })
-
-    test('returns the app result untouched when the policy has no results', async () => {
-        policy = { permissionKey: 'monitoring-read' }
-        appResult = { ...page, total: 99, nested: { anything: [1, 2] } }
-        const answer = await run()
-        expect(answer).toEqual(appResult)
-        expect(events).not.toContain('principal:grants')
+test('returns the core authorization error with the browser request ID', async () => {
+    fetchCall.mockImplementation(async () => new Response(null, { status: 403 }))
+    const response = await browserCall()
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({
+        ok: false,
+        problem: { code: 'scopeDenied', requestId: input.requestId },
     })
 })
