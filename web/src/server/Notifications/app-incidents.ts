@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto'
-import { APP_INCIDENT_LIMITS, NOTIFICATION_SEVERITIES } from '@/config/notifications.config.ts'
+import {
+    APP_INCIDENT_LIMITS,
+    NOTIFICATION_LIMITS,
+    NOTIFICATION_SEVERITIES,
+} from '@/config/notifications.config.ts'
 import type { AppIncidentResolution } from '@/lib/Notifications/Types/notifications.types.ts'
 import {
     cancelHostAvailabilityIncidents,
@@ -7,7 +11,11 @@ import {
     handOverHostAvailabilityIncident,
     recoverContinuedHostAvailabilityIncident,
 } from './host-availability.ts'
-import { appendNotificationIncident, observeNotificationSignals } from './incident-engine.ts'
+import {
+    appendNotificationIncident,
+    observeNotificationSignals,
+    withinStateLimit,
+} from './incident-engine.ts'
 import type {
     AppIncidentChange,
     AppIncidentOutcome,
@@ -49,6 +57,10 @@ function sameResource(left: AppIncidentContext['resource'], right: AppIncidentCo
     return left?.proxyHostId === right?.proxyHostId
 }
 
+function sameCondition(left: AppIncidentContext, right: AppIncidentContext) {
+    return left.categoryId === right.categoryId && sameResource(left.resource, right.resource)
+}
+
 function sameContext(left: AppIncidentContext, right: AppIncidentContext) {
     return (
         left.appId === right.appId &&
@@ -83,6 +95,7 @@ function close(
     now: number,
     resolution: AppIncidentResolution | undefined,
 ) {
+    delete incident.pendingAppChange
     incident.recoveredAt = Math.max(now, incident.observedAt)
     incident.recoveryEvidence = createHash('sha256')
         .update(`${incident.id}:recovered`)
@@ -141,16 +154,9 @@ function open(
             return { state, result: 'unchanged' }
         // A continuation stays bound to the built-in outage it took over: its host and category
         // cannot change, or that outage would lose its end or be announced again.
-        if (
-            current.continuation === true &&
-            (current.app.categoryId !== app.categoryId ||
-                !sameResource(current.app.resource, app.resource))
-        )
+        if (current.continuation === true && !sameCondition(current.app, app))
             return { state, result: 'continuationConflict' }
-        if (
-            current.app.categoryId !== app.categoryId ||
-            !sameResource(current.app.resource, app.resource)
-        ) {
+        if (!sameCondition(current.app, app)) {
             // Another category or host is another condition: the old one ends, the new one begins.
             close(next, current, now, undefined)
             current = undefined
@@ -174,6 +180,7 @@ function open(
             current.observedAt = Math.max(now, current.observedAt)
             if (rises) current.failures = Math.min(Number.MAX_SAFE_INTEGER, current.failures + 1)
             refreshPending(next, current)
+            if (!withinStateLimit(next, 'application')) return { state, result: 'saturated' }
         }
     }
     if (!current) {
@@ -267,7 +274,24 @@ function resolve(
     }
 }
 
-/** Apply what an app asserted about one of its incidents. */
+type PendingChange = NonNullable<NotificationIncident['pendingAppChange']>
+
+function storePending(
+    state: NotificationState,
+    current: AppNotificationIncident,
+    pending?: PendingChange,
+): NotificationState {
+    const updated = { ...current }
+    if (pending) updated.pendingAppChange = pending
+    else delete updated.pendingAppChange
+    return {
+        ...state,
+        incidents: state.incidents.map((incident) => (incident === current ? updated : incident)),
+    }
+}
+
+/** Recovery needs a continuous healthy interval. Other changes share the last applied
+ * observation's fixed deadline, with a single replaceable assertion per open episode. */
 export function observeAppIncident(
     state: NotificationState,
     configuration: NotificationEngineConfiguration,
@@ -275,9 +299,114 @@ export function observeAppIncident(
     now: number,
     makeId: () => string,
 ): AppIncidentOutcome {
-    return change.kind === 'open'
-        ? open(state, configuration, change, now, makeId)
-        : resolve(state, configuration, change, now, makeId)
+    if (!configuration.enabled || configuration.pausedAfterRestore)
+        return change.kind === 'resolve'
+            ? resolve(state, configuration, change, now, makeId)
+            : { state, result: 'unchanged' }
+    const subject = change.kind === 'open' ? change.app : change.subject
+    const current = findOpen(state, subject)
+    if (!current)
+        return change.kind === 'open'
+            ? open(state, configuration, change, now, makeId)
+            : { state, result: 'unchanged' }
+    const pending = current.pendingAppChange
+    const windowMs = APP_INCIDENT_LIMITS.transitionWindowMs
+    if (pending?.kind === 'resolve' && now >= pending.dueAt) {
+        const closed = resolve(state, configuration, { kind: 'resolve', subject }, now, makeId)
+        return change.kind === 'open'
+            ? open(closed.state, configuration, change, now, makeId)
+            : closed
+    }
+
+    let replacement: PendingChange
+    if (change.kind === 'resolve') {
+        if (pending?.kind === 'resolve') return { state, result: 'unchanged' }
+        replacement = { kind: 'resolve', dueAt: Math.max(now, current.observedAt) + windowMs }
+    } else {
+        if (current.continuation && !sameCondition(current.app, change.app))
+            return { state, result: 'continuationConflict' }
+        if (current.severity === change.severity && sameContext(current.app, change.app))
+            return pending
+                ? { state: storePending(state, current), result: 'applied' }
+                : { state, result: 'unchanged' }
+        const dueAt = current.observedAt + windowMs
+        if (now >= dueAt)
+            return open(
+                pending ? storePending(state, current) : state,
+                configuration,
+                change,
+                now,
+                makeId,
+            )
+        if (
+            pending?.kind === 'open' &&
+            pending.severity === change.severity &&
+            pending.continues === change.continues &&
+            sameContext(pending.app, change.app)
+        )
+            return { state, result: 'unchanged' }
+        replacement = { ...change, dueAt }
+    }
+    const next = storePending(state, current, replacement)
+    // Recording a recovery on an existing row only adds its deadline. Legacy states and
+    // platform notices can already occupy the bytes reserved against new app failures.
+    // The standard state limit still leaves room for leases, counters and the eventual close.
+    return withinStateLimit(next, replacement.kind === 'resolve' ? 'platform' : 'application')
+        ? { state: next, result: 'applied' }
+        : { state, result: 'saturated' }
+}
+
+export function nextAppIncidentTransitionAt(state: NotificationState): number | null {
+    let next: number | null = null
+    for (const { pendingAppChange } of state.incidents)
+        if (pendingAppChange && (next === null || pendingAppChange.dueAt < next))
+            next = pendingAppChange.dueAt
+    return next
+}
+
+/** Apply due assertions after the worker reconciles their authority under the runtime lock. */
+export function matureAppIncidents(
+    state: NotificationState,
+    configuration: NotificationEngineConfiguration,
+    now: number,
+    makeId: () => string,
+): NotificationState {
+    if (!configuration.enabled || configuration.pausedAfterRestore) return state
+    let next = state
+    let remaining = NOTIFICATION_LIMITS.deliveriesPerTick
+    for (const incident of state.incidents) {
+        const pending = incident.pendingAppChange
+        if (!pending || pending.dueAt > now || !isOpenAppIncident(incident)) continue
+        const current = findOpen(next, incident.app)
+        if (!current || current.id !== incident.id) continue
+        if (pending.kind === 'resolve') {
+            next = resolve(
+                next,
+                configuration,
+                { kind: 'resolve', subject: current.app },
+                now,
+                makeId,
+            ).state
+        } else {
+            const change = {
+                kind: pending.kind,
+                severity: pending.severity,
+                app: pending.app,
+                ...(pending.continues === undefined ? {} : { continues: pending.continues }),
+            }
+            const outcome = open(storePending(next, current), configuration, change, now, makeId)
+            // A rebind may need another incident slot while an older recovery is owed.
+            next =
+                outcome.result === 'limit' || outcome.result === 'saturated'
+                    ? storePending(next, current, {
+                          ...pending,
+                          dueAt: now + APP_INCIDENT_LIMITS.transitionWindowMs,
+                      })
+                    : outcome.state
+        }
+        if (--remaining === 0) break
+    }
+    return next
 }
 
 /**

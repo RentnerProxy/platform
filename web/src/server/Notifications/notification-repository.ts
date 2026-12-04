@@ -41,11 +41,15 @@ import {
     reconcileAppIncidentsInTransaction,
 } from './app-incidents.repository.ts'
 import { nextNotificationDeliveryAt } from './notification-scheduling.ts'
+import { matureAppIncidents, nextAppIncidentTransitionAt } from './app-incidents.ts'
 import { workerObservability } from '@/server/Foundation/worker-observability.ts'
 
 /** Drop the host availability and app incidents that the application tables no longer support. */
-async function reconcileNotificationState(transaction: AuthTransaction, state: NotificationState) {
-    const now = Date.now()
+async function reconcileNotificationState(
+    transaction: AuthTransaction,
+    state: NotificationState,
+    now: number,
+) {
     return reconcileAppIncidentsInTransaction(
         transaction,
         await reconcileHostAvailabilityInTransaction(transaction, state, now),
@@ -64,8 +68,13 @@ export async function readNextNotificationDeliveryAt(): Promise<number | null> {
             const pending = runtime.engine.deliveries.filter(
                 (delivery) => delivery.status === 'pending' || delivery.status === 'inflight',
             )
+            const deliveryAt = nextNotificationDeliveryAt(runtime.engine, configuration, Date.now())
+            const transitionAt = nextAppIncidentTransitionAt(runtime.engine)
             return {
-                nextDueAt: nextNotificationDeliveryAt(runtime.engine, configuration, Date.now()),
+                nextDueAt:
+                    deliveryAt === null
+                        ? transitionAt
+                        : Math.min(deliveryAt, transitionAt ?? deliveryAt),
                 backlog: pending.length,
                 oldestPendingAt:
                     pending.length > 0
@@ -120,7 +129,7 @@ export async function commitNotificationCollection(
             await lockNotificationConfiguration(transaction),
         )
         const runtime = await lockNotificationRuntime(transaction)
-        const engine = await reconcileNotificationState(transaction, runtime.engine)
+        const engine = await reconcileNotificationState(transaction, runtime.engine, Date.now())
         const committed = commitNotificationCollectedBatch(
             engine === runtime.engine ? runtime : { ...runtime, engine },
             configuration,
@@ -149,8 +158,11 @@ export async function claimNextNotificationDelivery(): Promise<NotificationDeliv
             transaction,
             await lockNotificationConfiguration(transaction),
         )
+        if (!configuration.enabled || configuration.pausedAfterRestore) return null
         const runtime = await lockNotificationRuntime(transaction)
-        const engine = await reconcileNotificationState(transaction, runtime.engine)
+        const now = Date.now()
+        const reconciled = await reconcileNotificationState(transaction, runtime.engine, now)
+        const engine = matureAppIncidents(reconciled, configuration, now, randomUUID)
         const result = claimNotificationDelivery(engine, configuration, Date.now(), randomUUID)
         if (JSON.stringify(runtime.engine) !== JSON.stringify(result.state)) {
             runtime.engine = result.state

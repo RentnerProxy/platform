@@ -10,6 +10,7 @@ export const NOTIFICATION_CATEGORIES = [
 export const APP_INCIDENT_CAPABILITY = 'notifications.incidents.manage.v1'
 /** Bounds of the incidents an app raises; the app contract fixes the text limits. */
 export const APP_INCIDENT_LIMITS = {
+    transitionWindowMs: 30_000,
     title: 80,
     message: 400,
     openPerInstallation: 32,
@@ -35,6 +36,10 @@ export const NOTIFICATION_LIMITS = {
     // monitoring policy. They stay apart from the shared limit the other categories use.
     handoverIncidents: 2_000,
     deliveries: 256,
+    platformDeliveryReserve: 16,
+    // Let several 15-second backup audit passes renew the reservation while the queue drains.
+    backupDeliveryReservationMs: 60_000,
+    platformIncidentReserve: 16,
     payloadBytes: 16_384,
     stateBytes: 4 * 1_024 * 1_024,
     attempts: 8,

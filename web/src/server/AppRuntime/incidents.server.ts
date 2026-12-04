@@ -127,7 +127,8 @@ async function describeChange(
 
 /**
  * Record what an app asserts about one of its incidents. The app states the current condition by
- * its key: open creates or updates, resolved closes, and a repeated state notifies nobody again.
+ * its key. The first failure opens immediately. A later change may be accepted for the worker
+ * to apply after its coalescing deadline. Both forms share the same durable replay receipt.
  * While notifications are off or paused after a restore the platform keeps no incident and still
  * answers, because the app asserts its state again with each observation.
  *
@@ -202,7 +203,7 @@ export async function setAppRuntimeIncidentInTransaction(
             .delete(appRuntimeMessages)
             .where(
                 and(
-                    eq(appRuntimeMessages.installationId, installationId),
+                    scope,
                     lte(
                         appRuntimeMessages.createdAt,
                         new Date(Date.now() - APP_MESSAGE_RETENTION_MS),

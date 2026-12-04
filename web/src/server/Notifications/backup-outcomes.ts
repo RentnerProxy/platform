@@ -16,7 +16,18 @@ export function enqueueBackupOutcomeNotifications(
     makeId: () => string,
 ) {
     let next = structuredClone(state)
+    delete next.backupDeliveryReservation
     let queued = 0
+    const result = (accepted: number) => ({
+        state: next,
+        accepted,
+        queued,
+        changed:
+            queued > 0 ||
+            next.backupDeliveryReservation?.count !== state.backupDeliveryReservation?.count ||
+            next.backupDeliveryReservation?.expiresAt !==
+                state.backupDeliveryReservation?.expiresAt,
+    })
     for (let index = 0; index < events.length; index++) {
         const event = events[index]!
         const success = event.kind === 'succeeded'
@@ -50,8 +61,17 @@ export function enqueueBackupOutcomeNotifications(
         // Preflight the complete fanout before consuming IDs or modifying accepted state.
         const incidentId = placeholder()
         for (const channel of channels) {
-            if (!reserveNotificationDeliverySlot(candidate))
-                return { state: next, accepted: index, queued }
+            if (!reserveNotificationDeliverySlot(candidate, now)) {
+                if (
+                    channels.length > NOTIFICATION_LIMITS.platformDeliveryReserve &&
+                    channels.length <= NOTIFICATION_LIMITS.deliveries
+                )
+                    next.backupDeliveryReservation = {
+                        count: channels.length,
+                        expiresAt: now + NOTIFICATION_LIMITS.backupDeliveryReservationMs,
+                    }
+                return result(index)
+            }
             const id = placeholder()
             const delivery: NotificationQueuedDelivery = {
                 id,
@@ -93,7 +113,7 @@ export function enqueueBackupOutcomeNotifications(
             new TextEncoder().encode(JSON.stringify(candidate)).byteLength >
                 NOTIFICATION_LIMITS.stateBytes - NOTIFICATION_LIMITS.deliveries * 256
         )
-            return { state: next, accepted: index, queued }
+            return result(index)
         const outcomeId = makeId()
         for (const delivery of added) {
             const id = makeId()
@@ -103,5 +123,5 @@ export function enqueueBackupOutcomeNotifications(
         next = notificationStateSchema.parse(candidate)
         queued += added.length
     }
-    return { state: next, accepted: events.length, queued }
+    return result(events.length)
 }

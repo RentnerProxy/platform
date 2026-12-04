@@ -80,6 +80,16 @@ export const notificationStateSchema: z.ZodType<NotificationState> = z
     .strictObject({
         version: z.literal(1),
         dispatches: z.array(dispatch).max(NOTIFICATION_LIMITS.globalRate).optional(),
+        backupDeliveryReservation: z
+            .strictObject({
+                count: z
+                    .number()
+                    .int()
+                    .min(NOTIFICATION_LIMITS.platformDeliveryReserve + 1)
+                    .max(NOTIFICATION_LIMITS.deliveries),
+                expiresAt: time,
+            })
+            .optional(),
         proxyApplyPending: z
             .strictObject({
                 desiredRevision: z.string().min(1).max(128),
@@ -133,6 +143,18 @@ export const notificationStateSchema: z.ZodType<NotificationState> = z
                         })
                         .optional(),
                     app: appIncident.optional(),
+                    pendingAppChange: z
+                        .discriminatedUnion('kind', [
+                            z.strictObject({ kind: z.literal('resolve'), dueAt: time }),
+                            z.strictObject({
+                                kind: z.literal('open'),
+                                dueAt: time,
+                                severity: z.enum(NOTIFICATION_SEVERITIES),
+                                app: appIncident.omit({ resolution: true }),
+                                continues: appRecordId.optional(),
+                            }),
+                        ])
+                        .optional(),
                     frozen: z.literal(true).optional(),
                     continuation: z.literal(true).optional(),
                 }),
@@ -182,6 +204,20 @@ export const notificationStateSchema: z.ZodType<NotificationState> = z
             )
                 context.addIssue({ code: 'custom', message: 'Invalid app incident context' })
             const key = JSON.stringify([incident.category, incident.resourceId])
+            const pending = incident.pendingAppChange
+            if (
+                pending &&
+                (!incident.app ||
+                    incident.recoveredAt !== null ||
+                    pending.dueAt < incident.observedAt ||
+                    (pending.kind === 'open' &&
+                        (pending.app.key !== incident.app.key ||
+                            pending.app.installationId !== incident.app.installationId ||
+                            pending.app.appId !== incident.app.appId ||
+                            (pending.continues !== undefined &&
+                                pending.continues !== pending.app.key))))
+            )
+                context.addIssue({ code: 'custom', message: 'Invalid pending app transition' })
             if (incidentIds.has(incident.id) || (incident.recoveredAt === null && open.has(key)))
                 context.addIssue({ code: 'custom', message: 'Duplicate incident' })
             incidentIds.add(incident.id)

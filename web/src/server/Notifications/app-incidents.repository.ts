@@ -2,7 +2,7 @@
 import '@tanstack/react-start/server-only'
 
 import { randomUUID } from 'node:crypto'
-import { and, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { APP_INCIDENT_CAPABILITY } from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { PermissionKey } from '@/config/Types/permissions-config.types.ts'
@@ -17,6 +17,7 @@ import type { AppIncidentResolution } from '@/lib/Notifications/Types/notificati
 import { ALL_PROXY_HOSTS_RESOURCE } from '@/server/AppRuntime/contract.ts'
 import { HOST_EVENT_CAPABILITIES } from '@/server/AppRuntime/host-events.server.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
+import { readLegacyFeatureOwnerInTransaction } from '@/server/LegacyHandoff/ownership.server.ts'
 import { resolveAppIncidents } from './app-incidents.ts'
 import { observeNotificationSignals } from './incident-engine.ts'
 import { resolveEffectiveNotificationConfigurationInTransaction } from './notification-access.ts'
@@ -53,9 +54,13 @@ async function readAppIncidentFacts(
     ]
     const hostIds = [
         ...new Set(
-            incidents.flatMap((incident) =>
-                incident.app?.resource ? [incident.app.resource.proxyHostId] : [],
-            ),
+            incidents.flatMap((incident) => [
+                ...(incident.app?.resource ? [incident.app.resource.proxyHostId] : []),
+                ...(incident.pendingAppChange?.kind === 'open' &&
+                incident.pendingAppChange.app.resource
+                    ? [incident.pendingAppChange.app.resource.proxyHostId]
+                    : []),
+            ]),
         ),
     ]
     if (installationIds.length === 0)
@@ -161,10 +166,9 @@ function coversHost(facts: AppIncidentFacts, installationId: string, proxyHostId
 
 /** Why the platform can no longer keep an open incident, or undefined while the app may. */
 function unkeepableReason(
-    incident: OpenAppIncident,
+    { installationId, resource }: OpenAppIncident['app'],
     facts: AppIncidentFacts,
 ): AppIncidentResolution | undefined {
-    const { installationId, resource } = incident.app
     if (!facts.active.has(installationId)) return 'appStopped'
     if (!holdsIncidentGrant(facts, installationId)) return 'grantRevoked'
     if (
@@ -200,10 +204,66 @@ export async function reconcileAppIncidentsInTransaction(
               }
     const resolutions = new Map<string, AppIncidentResolution>()
     for (const incident of open) {
-        const reason = unkeepableReason(incident, facts)
+        const reason = unkeepableReason(incident.app, facts)
         if (reason !== undefined) resolutions.set(incident.id, reason)
     }
-    return resolveAppIncidents(state, resolutions, now)
+    const resolved = resolveAppIncidents(state, resolutions, now)
+    const pending = resolved.incidents.flatMap(({ pendingAppChange }) =>
+        pendingAppChange?.kind === 'open' ? [pendingAppChange] : [],
+    )
+    if (!pending.length) return resolved
+    // A replacement may name a different category or host. Its original assertion passed
+    // admission, but that target may have disappeared while the current episode remained valid.
+    const ids = [...new Set(pending.map(({ app }) => app.installationId))]
+    const [active, monitoring] = await Promise.all([
+        transaction
+            .select({
+                id: appRuntimeGenerations.installationId,
+                categories: appRuntimeGenerations.incidentCategories,
+            })
+            .from(appRuntimeGenerations)
+            .where(
+                and(
+                    inArray(appRuntimeGenerations.installationId, ids),
+                    eq(appRuntimeGenerations.state, 'active'),
+                ),
+            ),
+        pending.some((change) => change.continues !== undefined)
+            ? readLegacyFeatureOwnerInTransaction(transaction, 'monitoring')
+            : null,
+    ])
+    const categories = new Map(active.map((row) => [row.id, row.categories]))
+    const invalid = new Set(
+        pending.filter(
+            ({ app, continues }) =>
+                !(
+                    unkeepableReason(app, facts) === undefined &&
+                    categories
+                        .get(app.installationId)
+                        ?.some(
+                            (category) =>
+                                category.id === app.categoryId &&
+                                category.resource === (app.resource ? 'proxyHost' : 'none'),
+                        ) &&
+                    (continues === undefined ||
+                        (monitoring?.owner === 'app' &&
+                            monitoring.installationId === app.installationId))
+                ),
+        ),
+    )
+    if (!invalid.size) return resolved
+    return {
+        ...resolved,
+        incidents: resolved.incidents.map((incident) => {
+            if (
+                incident.pendingAppChange?.kind !== 'open' ||
+                !invalid.has(incident.pendingAppChange)
+            )
+                return incident
+            const { pendingAppChange: _removed, ...kept } = incident
+            return kept
+        }),
+    }
 }
 
 /**
@@ -271,7 +331,7 @@ export async function authorizeAppIncidentDeliveryInTransaction(
     const facts = await readAppIncidentFacts(transaction, [incident])
     if (
         !recovery &&
-        (!isOpenAppIncident(incident) || unkeepableReason(incident, facts) !== undefined)
+        (!isOpenAppIncident(incident) || unkeepableReason(incident.app, facts) !== undefined)
     )
         return null
     if (!payload.app) return null

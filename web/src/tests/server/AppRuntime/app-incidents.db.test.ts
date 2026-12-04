@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { NOTIFICATION_SETTINGS_KEY, NOTIFICATION_STATE_KEY } from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
@@ -18,6 +18,7 @@ import {
 } from '@/db/schema.ts'
 import { createAppRuntimeGateway } from '@/server/AppRuntime/gateway.server.ts'
 import { manageAppRuntime } from '@/server/AppRuntime/management.server.ts'
+import { APP_MESSAGE_LIMIT } from '@/server/AppRuntime/messages.server.ts'
 import { executeAppRuntimeCall } from '@/server/AppRuntime/services.server.ts'
 import { ensureAuthorizationRegistryInTransaction } from '@/server/Auth/Access/registry.service.ts'
 import { getDatabaseUrl } from '@/server/env.server.ts'
@@ -25,6 +26,7 @@ import {
     acknowledgeNotificationDelivery,
     authorizeNotificationDelivery,
     claimNextNotificationDelivery,
+    readNextNotificationDeliveryAt,
 } from '@/server/Notifications/notification-repository.ts'
 import {
     lockNotificationConfiguration,
@@ -44,6 +46,7 @@ const enabled = process.env.RENTNERPROXY_DATABASE_INTEGRATION === '1' && getData
 const integrationTest = enabled ? test : test.skip
 const notificationKeys = [NOTIFICATION_SETTINGS_KEY, NOTIFICATION_STATE_KEY]
 const incidents = { id: 'notifications.incidents.manage.v1', scope: 'installation' }
+const audit = { id: 'app.audit.record', scope: 'installation' }
 const publish = { id: 'notifications.publish.v1', scope: 'installation' }
 const readHosts = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' }
 const events = { id: 'app.events.subscribe', scope: 'installation' }
@@ -251,6 +254,14 @@ async function problem(response: Response) {
     return { status: response.status, code: ((await response.json()) as { code?: string }).code }
 }
 
+function sendAudit(app: Installed) {
+    return app.send(
+        '/platform/v1/audit-events',
+        { action: 'fixture', outcome: 'succeeded' },
+        { 'Idempotency-Key': 'audit-quota' },
+    )
+}
+
 /** Claim and acknowledge deliveries until none is due; returns what each claim carried. */
 async function drain() {
     const claims = []
@@ -307,6 +318,36 @@ describe('app incidents through the App API', () => {
         expect((await runtime()).incidents).toHaveLength(0)
     })
 
+    integrationTest('audit receipts and incident receipts have independent limits', async () => {
+        const { db } = await import('@/db/index.ts')
+        const options = {
+            grants: (id: string) => [grant(audit, id), grant(incidents, id)],
+        }
+        const incidentFull = await install(options)
+        const auditFull = await install(options)
+        await db.execute(sql`
+            insert into ${appRuntimeMessages}
+                (installation_id, generation, actor, kind, idempotency_key, fingerprint, payload)
+            select fixture.installation_id, 1, 'service', fixture.kind, series.n::text,
+                repeat('a', 64), '{}'::jsonb
+            from (values
+                (${incidentFull.identity.installationId}, 'incident'),
+                (${auditFull.identity.installationId}, 'audit')
+            ) as fixture(installation_id, kind)
+            cross join generate_series(1, ${APP_MESSAGE_LIMIT}::int) as series(n)
+        `)
+        expect((await sendAudit(incidentFull)).status).toBe(204)
+        expect(await problem(await sendAudit(auditFull))).toEqual({
+            status: 429,
+            code: 'messageLimit',
+        })
+        expect(
+            await problem(await incidentFull.incident('disk', open(), 'incident-quota')),
+        ).toEqual({ status: 429, code: 'messageLimit' })
+        expect((await auditFull.incident('disk', open(), 'incident-quota')).status).toBe(204)
+        expect((await auditFull.incident('disk', open(), 'incident-quota')).status).toBe(204)
+    })
+
     integrationTest('an app that does not declare the category gets a conflict', async () => {
         const app = await install()
         const response = await app.incident(
@@ -356,6 +397,21 @@ describe('app incidents through the App API', () => {
         expect((await app.incident('disk-full', { status: 'resolved' }, 'resolve-2')).status).toBe(
             204,
         )
+        expect(await problem(await app.incident('disk-full', open(), 'resolve-2'))).toEqual({
+            status: 409,
+            code: 'idempotencyConflict',
+        })
+        const dueAt = (await runtime()).incidents[0]!.pendingAppChange!.dueAt
+        expect(await readNextNotificationDeliveryAt()).toBe(dueAt)
+        expect(await claimNextNotificationDelivery()).toBeNull()
+        // Move only the stored fixture's deadline to the worker's current clock.
+        const { db } = await import('@/db/index.ts')
+        await db.transaction(async (transaction) => {
+            await lockNotificationConfiguration(transaction)
+            const stored = await lockNotificationRuntime(transaction)
+            stored.engine.incidents[0]!.pendingAppChange!.dueAt = Date.now()
+            await writeNotificationRuntime(transaction, stored)
+        })
         const recovery = await claimNextNotificationDelivery()
         expect(recovery?.payload).toMatchObject({
             type: 'recovery',
@@ -367,7 +423,52 @@ describe('app incidents through the App API', () => {
         const done = await runtime()
         expect(done.incidents).toHaveLength(1)
         expect(done.deliveries.map(({ payload }) => payload.type)).toEqual(['incident', 'recovery'])
+        expect((await app.incident('disk-full', open(), 'reopen')).status).toBe(204)
+        expect((await app.incident('disk-full', { status: 'resolved' }, 'resolve-2')).status).toBe(
+            204,
+        )
+        expect((await runtime()).incidents.at(-1)?.pendingAppChange).toBeUndefined()
     })
+
+    integrationTest(
+        'reconciliation discards an uncovered pending host without closing the valid incident',
+        async () => {
+            const host = await createHost()
+            const app = await install({
+                grants: (id) => [grant(incidents, id), grant(readHosts, host.id)],
+            })
+            expect((await app.incident('outage', open(), 'first')).status).toBe(204)
+            await drain()
+            expect(
+                (
+                    await app.incident(
+                        'outage',
+                        open({ category: 'upstream', resourceId: host.id }),
+                        'rebind',
+                    )
+                ).status,
+            ).toBe(204)
+            expect((await runtime()).incidents[0]?.pendingAppChange?.kind).toBe('open')
+            expect(
+                (
+                    await app.control('grants', {
+                        grants: [
+                            grant(events, app.identity.installationId),
+                            grant(incidents, app.identity.installationId),
+                        ],
+                    })
+                ).status,
+            ).toBe(204)
+            expect(await claimNextNotificationDelivery()).toBeNull()
+            const state = await runtime()
+            expect(state.incidents).toHaveLength(1)
+            expect(state.incidents[0]).toMatchObject({
+                recoveredAt: null,
+                app: { categoryId: 'disk', resource: null },
+            })
+            expect(state.incidents[0]?.pendingAppChange).toBeUndefined()
+        },
+    )
 
     integrationTest('an idempotency key replays the same change and refuses another', async () => {
         const { db } = await import('@/db/index.ts')

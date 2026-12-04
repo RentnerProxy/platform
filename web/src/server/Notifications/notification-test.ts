@@ -1,5 +1,5 @@
 import { NOTIFICATION_LIMITS } from '@/config/notifications.config.ts'
-import { reserveNotificationDeliverySlot } from './incident-engine.ts'
+import { reserveNotificationDeliverySlot, withinStateLimit } from './incident-engine.ts'
 import { NotificationDomainError } from './notification.errors.ts'
 import { selectNotificationDelivery } from './notification-scheduling.ts'
 import type {
@@ -25,7 +25,7 @@ export function claimNotificationTestDelivery(
     )
         throw new NotificationDomainError('configuration_unavailable')
     const next = structuredClone(state)
-    if (!reserveNotificationDeliverySlot(next))
+    if (!reserveNotificationDeliverySlot(next, nowMs, 'application'))
         throw new NotificationDomainError('configuration_unavailable')
     const id = makeId()
     const leaseToken = makeId()
@@ -63,7 +63,7 @@ export function claimNotificationTestDelivery(
     admitted.attempts = 1
     admitted.leaseToken = leaseToken
     admitted.leaseExpiresAt = nowMs + NOTIFICATION_LIMITS.leaseMs
-    if (new TextEncoder().encode(JSON.stringify(next)).byteLength > NOTIFICATION_LIMITS.stateBytes)
+    if (!withinStateLimit(next, 'application'))
         throw new NotificationDomainError('configuration_unavailable')
     return {
         state: next,

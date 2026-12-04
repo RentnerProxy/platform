@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { APP_INCIDENT_LIMITS } from '@/config/notifications.config.ts'
+import { APP_INCIDENT_LIMITS, NOTIFICATION_LIMITS } from '@/config/notifications.config.ts'
 import { describe, expect, test } from 'bun:test'
-import { observeAppIncident, resolveAppIncidents } from '@/server/Notifications/app-incidents.ts'
+import {
+    matureAppIncidents,
+    nextAppIncidentTransitionAt,
+    observeAppIncident,
+    resolveAppIncidents,
+} from '@/server/Notifications/app-incidents.ts'
 import {
     claimNotificationDelivery,
     createNotificationState,
     finishNotificationDelivery,
     observeNotificationSignals,
     summarizeNotificationState,
+    withinStateLimit,
 } from '@/server/Notifications/incident-engine.ts'
 import { notificationStateSchema } from '@/server/Notifications/notification-state.validation.ts'
 import type { AppIncidentChange } from '@/server/Notifications/Types/app-incidents.types.ts'
@@ -77,6 +83,19 @@ function apply(
     return { ...outcome, state: restart(outcome.state) }
 }
 
+function stableRecovery(state: NotificationState, now: number, config = configuration) {
+    const outcome = apply(state, resolveChange, now, config)
+    return {
+        ...outcome,
+        state: matureAppIncidents(
+            outcome.state,
+            config,
+            now + APP_INCIDENT_LIMITS.transitionWindowMs,
+            randomUUID,
+        ),
+    }
+}
+
 /** Claim the next delivery and acknowledge it as sent. */
 function send(state: NotificationState, now: number, config = configuration) {
     const claimed = claimNotificationDelivery(state, config, now, randomUUID)
@@ -94,6 +113,147 @@ function send(state: NotificationState, now: number, config = configuration) {
 }
 
 describe('app incidents in the notification engine', () => {
+    test('a legacy state using the app reserve can record and mature a stable recovery', () => {
+        const state = send(apply(createNotificationState(), open(), 1_000).state, 1_001).state
+        const markers = Array.from({ length: 64 }, () => ({
+            channelId: randomUUID(),
+            channelRevision: 1,
+            failure: 'succeeded' as const,
+            recovery: null,
+        }))
+        const record = {
+            id: randomUUID(),
+            category: 'ddns' as const,
+            resourceId: randomUUID(),
+            severity: 'error' as const,
+            startedAt: 1_000,
+            observedAt: 1_000,
+            evidence: 'a'.repeat(64),
+            failures: 1,
+            recoveredAt: null,
+            recoveryEvidence: null,
+            channels: markers,
+        }
+        // Fill the persisted v1 fixture just past the application byte watermark. Each
+        // resource has the same 64 configured subscriptions at the time of its incident.
+        const target =
+            NOTIFICATION_LIMITS.stateBytes -
+            NOTIFICATION_LIMITS.deliveries * 512 -
+            NOTIFICATION_LIMITS.globalRate * 256 -
+            NOTIFICATION_LIMITS.platformDeliveryReserve * (NOTIFICATION_LIMITS.payloadBytes + 1_024)
+        const count = Math.ceil(target / (JSON.stringify(record).length + 1))
+        for (let i = 0; i < count; i++)
+            state.incidents.push({ ...record, id: randomUUID(), resourceId: randomUUID() })
+        const legacy = restart(state)
+        expect(withinStateLimit(legacy, 'application')).toBeFalse()
+        expect(withinStateLimit(legacy)).toBeTrue()
+        expect(
+            observeAppIncident(legacy, configuration, open('critical'), 2_000, randomUUID).result,
+        ).toBe('saturated')
+        const recovery = observeAppIncident(legacy, configuration, resolveChange, 2_000, randomUUID)
+        expect(recovery.result).toBe('applied')
+        const restored = restart(recovery.state)
+        expect(nextAppIncidentTransitionAt(restored)).toBe(32_000)
+        expect(matureAppIncidents(restored, configuration, 31_999, randomUUID)).toBe(restored)
+        const matured = matureAppIncidents(restored, configuration, 32_000, randomUUID)
+        expect(matured.incidents[0]?.recoveredAt).toBe(32_000)
+        expect(nextAppIncidentTransitionAt(matured)).toBeNull()
+    })
+
+    test('100 alternating reports per minute notify once, then recover without another report', () => {
+        let state = apply(createNotificationState(), open(), 0).state
+        state = send(state, 1).state
+        for (let report = 1; report < 100; report++) {
+            const now = report * 600
+            state = matureAppIncidents(state, configuration, now, randomUUID)
+            state = apply(state, report % 2 === 0 ? open() : resolveChange, now).state
+            expect(state.incidents).toHaveLength(1)
+            expect(state.deliveries).toHaveLength(1)
+        }
+        const due = 59_400 + APP_INCIDENT_LIMITS.transitionWindowMs
+        expect(nextAppIncidentTransitionAt(state)).toBe(due)
+        const repeated = observeAppIncident(
+            state,
+            configuration,
+            resolveChange,
+            due - 1,
+            randomUUID,
+        )
+        expect(repeated.state).toBe(state)
+        state = restart(repeated.state)
+        expect(matureAppIncidents(state, configuration, due - 1, randomUUID)).toBe(state)
+        expect(
+            matureAppIncidents(
+                state,
+                { ...configuration, pausedAfterRestore: true },
+                due,
+                randomUUID,
+            ),
+        ).toBe(state)
+        state = matureAppIncidents(state, configuration, due, randomUUID)
+        expect(nextAppIncidentTransitionAt(state)).toBeNull()
+        expect(state.incidents[0]?.recoveredAt).toBe(due)
+        expect(state.deliveries.map(({ payload }) => payload.type)).toEqual([
+            'incident',
+            'recovery',
+        ])
+        expect(matureAppIncidents(state, configuration, due + 1, randomUUID)).toBe(state)
+    })
+
+    test('severity, category, target and latest text share a fixed window per installation and key', () => {
+        let state = apply(createNotificationState(), open('warning'), 1_000).state
+        state = send(state, 1_001).state
+        for (let report = 1; report <= 49; report++) {
+            state = apply(
+                state,
+                open(report % 2 === 0 ? 'error' : 'critical', { message: 'Sample ' + report }),
+                1_000 + report * 600,
+            ).state
+            expect(nextAppIncidentTransitionAt(state)).toBe(31_000)
+        }
+        const other = open('critical', { installationId: 'independent' })
+        state = apply(state, other, 30_401).state
+        expect(state.incidents[1]?.pendingAppChange).toBeUndefined()
+        const matured = matureAppIncidents(restart(state), configuration, 31_000, randomUUID)
+        expect(matured.incidents[0]).toMatchObject({
+            severity: 'critical',
+            app: { message: 'Sample 49' },
+        })
+        expect(
+            matured.deliveries.filter(
+                ({ payload }) => payload.incidentId === matured.incidents[0]!.id,
+            ),
+        ).toHaveLength(2)
+        const rebound = apply(
+            matured,
+            open('warning', { categoryId: 'other', resource: { type: 'proxyHost', proxyHostId } }),
+            32_000,
+        ).state
+        expect(nextAppIncidentTransitionAt(rebound)).toBe(61_000)
+        const final = matureAppIncidents(restart(rebound), configuration, 61_000, randomUUID)
+        expect(final.incidents[0]?.recoveredAt).toBe(61_000)
+        expect(final.incidents.at(-1)?.app).toMatchObject({
+            categoryId: 'other',
+            resource: { proxyHostId },
+        })
+    })
+
+    test('platform cleanup clears a pending app change immediately', () => {
+        let state = apply(createNotificationState(), open(), 1_000).state
+        state = apply(state, open('critical'), 2_000).state
+        const forced = resolveAppIncidents(
+            state,
+            new Map([[state.incidents[0]!.id, 'grantRevoked']]),
+            2_001,
+        )
+        expect(nextAppIncidentTransitionAt(forced)).toBeNull()
+        expect(forced.incidents[0]).toMatchObject({
+            recoveredAt: 2_001,
+            app: { resolution: 'grantRevoked' },
+        })
+        expect(matureAppIncidents(forced, configuration, 31_000, randomUUID)).toBe(forced)
+    })
+
     test('an open incident is kept once and notifies once with its app text', () => {
         const opened = apply(createNotificationState(), open(), 10_000)
         expect(opened.result).toBe('applied')
@@ -146,7 +306,7 @@ describe('app incidents in the notification engine', () => {
         state = apply(
             state,
             open('error', { title: 'Disk full', message: 'No space left.' }),
-            11_000,
+            40_000,
         ).state
         expect(state.incidents).toHaveLength(1)
         expect(state.incidents[0]?.app).toMatchObject({ title: 'Disk full' })
@@ -156,11 +316,11 @@ describe('app incidents in the notification engine', () => {
             title: 'Disk full',
             message: 'No space left.',
         })
-        const sent = send(state, 12_000)
+        const sent = send(state, 41_000)
         const later = apply(
             sent.state,
             open('error', { title: 'Disk full again', message: 'Still full.' }),
-            13_000,
+            70_000,
         )
         expect(later.state.deliveries).toHaveLength(1)
         expect(later.state.incidents[0]?.app?.title).toBe('Disk full again')
@@ -171,48 +331,48 @@ describe('app incidents in the notification engine', () => {
         state = send(state, 11_000).state
         expect(state.deliveries).toHaveLength(1)
         // Falling, and staying at, a severity is quiet.
-        const rise = apply(state, open('critical'), 12_000)
+        const rise = apply(state, open('critical'), 40_000)
         expect(rise.state.deliveries.map((delivery) => delivery.payload.severity)).toEqual([
             'warning',
             'critical',
         ])
-        const quiet = apply(send(rise.state, 13_000).state, open('error'), 14_000)
+        const quiet = apply(send(rise.state, 41_000).state, open('error'), 70_000)
         expect(quiet.state.deliveries).toHaveLength(2)
-        const same = apply(quiet.state, open('error'), 15_000)
+        const same = apply(quiet.state, open('error'), 71_000)
         expect(same.result).toBe('unchanged')
         expect(same.state.incidents[0]?.severity).toBe('error')
-        const second = apply(same.state, open('critical'), 16_000)
+        const second = apply(same.state, open('critical'), 100_000)
         expect(second.state.deliveries).toHaveLength(3)
     })
 
     test('a notice raised before it was sent sets the baseline the channel was told', () => {
         let state = apply(createNotificationState(), open('warning'), 10_000).state
         // The pending warning is raised to critical, and the channel receives critical.
-        state = apply(state, open('critical'), 10_500).state
-        const sent = send(state, 11_000)
+        state = apply(state, open('critical'), 40_000).state
+        const sent = send(state, 41_000)
         expect(sent.delivery?.payload.severity).toBe('critical')
         expect(sent.state.incidents[0]?.channels[0]?.severity).toBe('critical')
         // Asserting critical again notifies nobody a second time.
-        const again = apply(sent.state, open('critical'), 12_000)
+        const again = apply(sent.state, open('critical'), 42_000)
         expect(again.state.deliveries).toHaveLength(1)
     })
 
     test('a failed escalation keeps the channel owed its recovery', () => {
         let state = apply(createNotificationState(), open('warning'), 10_000).state
         state = send(state, 11_000).state
-        state = apply(state, open('critical'), 12_000).state
-        const claimed = claimNotificationDelivery(state, configuration, 13_000, randomUUID)
+        state = apply(state, open('critical'), 40_000).state
+        const claimed = claimNotificationDelivery(state, configuration, 41_000, randomUUID)
         expect(claimed.delivery?.payload.severity).toBe('critical')
         state = finishNotificationDelivery(
             claimed.state,
             configuration,
             claimed.delivery!.leaseToken,
             { success: false, code: 'http_rejected', retryable: false },
-            13_001,
+            41_001,
         )
         expect(state.incidents[0]?.channels[0]).toMatchObject({ failure: 'failed', notified: true })
         // The warning reached the channel, so the resolution still sends its recovery.
-        const resolved = apply(state, resolveChange, 14_000)
+        const resolved = stableRecovery(state, 42_000)
         expect(resolved.state.deliveries.map((delivery) => delivery.payload.type)).toEqual([
             'incident',
             'incident',
@@ -230,7 +390,7 @@ describe('app incidents in the notification engine', () => {
             { success: false, code: 'http_rejected', retryable: false },
             11_001,
         )
-        const resolved = apply(state, resolveChange, 12_000)
+        const resolved = stableRecovery(state, 12_000)
         expect(resolved.state.deliveries.map((delivery) => delivery.payload.type)).toEqual([
             'incident',
         ])
@@ -246,9 +406,9 @@ describe('app incidents in the notification engine', () => {
         let state = apply(createNotificationState(), open('error'), 10_000, both).state
         expect(state.deliveries.map((delivery) => delivery.channelId)).toEqual([channel.id])
         state = send(state, 11_000, both).state
-        const resolved = apply(state, resolveChange, 12_000, both)
+        const resolved = stableRecovery(state, 12_000, both)
         expect(resolved.result).toBe('applied')
-        expect(resolved.state.incidents[0]?.recoveredAt).toBe(12_000)
+        expect(resolved.state.incidents[0]?.recoveredAt).toBe(42_000)
         expect(resolved.state.deliveries.map((delivery) => delivery.payload.type)).toEqual([
             'incident',
             'recovery',
@@ -266,18 +426,18 @@ describe('app incidents in the notification engine', () => {
         const nothing = observeAppIncident(state, configuration, resolveChange, 1_000, randomUUID)
         expect(nothing.result).toBe('unchanged')
         expect(nothing.state).toBe(state)
-        const resolved = apply(apply(state, open(), 2_000).state, resolveChange, 3_000)
+        const resolved = stableRecovery(apply(state, open(), 2_000).state, 3_000)
         const again = observeAppIncident(
             resolved.state,
             configuration,
             resolveChange,
-            4_000,
+            34_000,
             randomUUID,
         )
         expect(again.result).toBe('unchanged')
         expect(again.state).toBe(resolved.state)
         // A new opening after the resolution is a new incident.
-        const reopened = apply(resolved.state, open(), 5_000)
+        const reopened = apply(resolved.state, open(), 35_000)
         expect(
             reopened.state.incidents.filter((incident) => incident.recoveredAt === null),
         ).toHaveLength(1)
@@ -332,7 +492,7 @@ describe('app incidents in the notification engine', () => {
         state = apply(
             state,
             open('error', { resource: { type: 'proxyHost', proxyHostId } }),
-            11_000,
+            40_000,
         ).state
         expect(state.incidents.map((incident) => incident.recoveredAt !== null)).toEqual([
             true,

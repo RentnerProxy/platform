@@ -28,14 +28,6 @@ export async function enqueueBackupOutcomesInTransaction(
         transaction,
         await lockNotificationConfiguration(transaction),
     )
-    if (
-        !configuration.enabled ||
-        configuration.pausedAfterRestore ||
-        !configuration.channels.some(
-            (channel) => channel.enabled && channel.events.includes('backup'),
-        )
-    )
-        return { accepted: events.length, changed: false }
     const runtime = await lockNotificationRuntime(transaction)
     const result = enqueueBackupOutcomeNotifications(
         runtime.engine,
@@ -44,7 +36,7 @@ export async function enqueueBackupOutcomesInTransaction(
         Date.now(),
         randomUUID,
     )
-    if (result.queued > 0)
+    if (result.changed)
         await writeNotificationRuntime(transaction, { ...runtime, engine: result.state })
     return { accepted: result.accepted, changed: result.queued > 0 }
 }

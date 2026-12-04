@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, count, eq, lte, sql } from 'drizzle-orm'
+import { and, count, eq, lte, ne, sql } from 'drizzle-orm'
 
 import { appRuntimeMessages } from '@/db/schema.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
@@ -42,6 +42,7 @@ export async function recordAppRuntimeMessageInTransaction(
     const actor = principal.user?.id ?? 'service'
     const fingerprint = createHash('sha256').update(JSON.stringify(message.payload)).digest('hex')
     const scope = eq(appRuntimeMessages.installationId, installationId)
+    const auditQuota = and(scope, ne(appRuntimeMessages.kind, 'incident'))
     const [existing] = await transaction
         .select({ fingerprint: appRuntimeMessages.fingerprint })
         .from(appRuntimeMessages)
@@ -65,14 +66,14 @@ export async function recordAppRuntimeMessageInTransaction(
         .delete(appRuntimeMessages)
         .where(
             and(
-                scope,
+                auditQuota,
                 lte(appRuntimeMessages.createdAt, new Date(Date.now() - APP_MESSAGE_RETENTION_MS)),
             ),
         )
     const [usage] = await transaction
         .select({ total: count() })
         .from(appRuntimeMessages)
-        .where(scope)
+        .where(auditQuota)
     if (!usage || usage.total >= APP_MESSAGE_LIMIT) {
         throw new AppRuntimeProblem(429, 'messageLimit', 'App message storage limit reached.')
     }

@@ -6,6 +6,10 @@ import type {
     NotificationState,
 } from './Types/notification-state.types.ts'
 
+export function isPlatformDelivery(delivery: NotificationQueuedDelivery): boolean {
+    return delivery.payload.category !== 'app_incident' && delivery.payload.type !== 'test'
+}
+
 function dispatchFor(
     delivery: NotificationQueuedDelivery,
     configuration: NotificationEngineConfiguration,
@@ -96,6 +100,9 @@ export function selectNotificationDelivery(
         recent.findLastIndex((item) => item.category === dispatch.category),
     ]
     candidates.sort((left, right) => {
+        const platformPriority =
+            Number(isPlatformDelivery(right.delivery)) - Number(isPlatformDelivery(left.delivery))
+        if (platformPriority) return platformPriority
         const a = rank(left.dispatch)
         const b = rank(right.dispatch)
         for (let index = 0; index < a.length; index++) {
