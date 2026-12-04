@@ -118,9 +118,12 @@ describe('affected CI selection', () => {
         'scripts/backup/portable-app-archive.ts',
         'scripts/production-restore.ts',
         'web/src/lib/AppCatalog/contract.ts',
+        'web/src/server/HostMonitoring/host-monitoring.handoff.server.ts',
+        'web/src/server/LegacyHandoff/worker-admission.server.ts',
         'web/src/tests/fixtures/app-runtime-reference/package.json',
         '.github/workflows/app-runtime-reference.yml',
         '.github/scripts/ci/fixtures/app-ipc-boundaries.sh',
+        '.github/scripts/ci/fixtures/app-monitoring-handoff.ts',
     ])('%s selects the native app runtime reference', (path) => {
         expect(selectChecks([path]).app_runtime).toBe(true)
     })

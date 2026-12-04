@@ -19,15 +19,23 @@ import {
     grantDraft,
     grantDraftComplete,
 } from '../../../../web/src/lib/AppCatalog/grantApproval.ts'
+import {
+    pinnedMonitoringRelease,
+    seedLegacyMonitoring,
+    verifyMonitoringHandoff,
+} from './app-monitoring-handoff.ts'
 
 const appId = 'rentnerproxy.monitoring'
 const managerSocket = '/run/rentnerproxy/app-ui/web.sock'
+const publicOrigin = 'https://management.offline-restore.invalid'
 const webUser = '10002:10002'
 const repositoryRoot = resolve(import.meta.dir, '../../../..')
 const execute = promisify(execFile)
 
-const [image, output] = process.argv.slice(2)
+const [image, output, mode] = process.argv.slice(2)
 assert.ok(image && output, 'Expected an appliance image and an evidence directory')
+assert.ok(mode === undefined || mode === '--handoff-only', 'Unexpected fixture mode')
+const handoffOnly = mode === '--handoff-only'
 
 // Host credentials must never reach the appliances or their Compose interpolation.
 const environment: NodeJS.ProcessEnv = { ...process.env, COMPOSE_DISABLE_ENV_FILE: '1' }
@@ -78,7 +86,7 @@ async function createTarget(root: string, name: string, offline: boolean) {
         join(directory, '.env'),
         [
             'RENTNERPROXY_IMAGE=' + image,
-            'PUBLIC_ORIGIN=https://management.offline-restore.invalid',
+            'PUBLIC_ORIGIN=' + publicOrigin,
             'PROXY_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128',
             'SMTP_HOST=smtp.offline-restore.invalid',
             'SMTP_PORT=587',
@@ -146,6 +154,36 @@ async function catalog(container: string, body?: unknown) {
 }
 
 const snapshot = async (container: string) => catalogSnapshotSchema.parse(await catalog(container))
+
+async function postAppUi(container: string, path: string, body: unknown) {
+    const marker = 'fixture-http-status:'
+    const response = await docker([
+        'exec',
+        '--user',
+        webUser,
+        container,
+        'curl',
+        '--disable',
+        '--silent',
+        '--show-error',
+        '--max-time',
+        '20',
+        '--unix-socket',
+        managerSocket,
+        '--header',
+        'Content-Type: application/json',
+        '--data-binary',
+        JSON.stringify(body),
+        '--write-out',
+        '\n' + marker + '%{http_code}',
+        'http://localhost' + path,
+    ])
+    const separator = response.lastIndexOf(marker)
+    assert.ok(separator >= 0)
+    const status = Number(response.slice(separator + marker.length))
+    const payload = response.slice(0, separator).trim()
+    return { status, body: payload ? (JSON.parse(payload) as unknown) : null }
+}
 
 const order = (version: string) => version.split('.').map(Number)
 
@@ -233,8 +271,7 @@ const root = await mkdtemp(join(tmpdir(), 'rentnerproxy-offline-restore-'))
 const targets: Target[] = []
 try {
     const source = await createTarget(root, 'source', false)
-    const offline = await createTarget(root, 'offline', true)
-    targets.push(source, offline)
+    targets.push(source)
 
     // Install signed Monitoring from the live catalog using the normal grant approval contract.
     await source.compose(['up', '--detach'], 300_000)
@@ -244,9 +281,13 @@ try {
         catalogState = await snapshot(container)
         return catalogState.state === 'ready'
     })
-    const { version, archiveSha256, grants, permissionKeys } = newestRelease(catalogState!.entries)
+    const { version, archiveSha256, grants, permissionKeys } = handoffOnly
+        ? pinnedMonitoringRelease(catalogState!.entries, platform)
+        : newestRelease(catalogState!.entries)
     const release = { appId, version, archiveSha256 }
-    // The disposable appliance starts with no proxy hosts to select for Monitoring.
+    const sourceSql = (database: string, statement: string) => psql(container, database, statement)
+    const legacy = handoffOnly ? await seedLegacyMonitoring(sourceSql) : null
+    // Choose the same dynamic grants the Owner can approve in the catalog.
     const draft = grantDraft(grants, permissionKeys)
     for (const item of draft) item.allHosts = item.allHostsAvailable
     assert.ok(grantDraftComplete(draft), 'the Monitoring grant approval is complete')
@@ -269,6 +310,76 @@ try {
     )
     const uid = Number(/^rp_app_(\d+)$/u.exec(databases)?.[1])
     assert.ok(Number.isSafeInteger(uid), 'Monitoring has exactly one app database')
+    if (legacy) {
+        const installation = (await snapshot(container)).installations.find(
+            (entry) => entry.installationId === installationId,
+        )
+        assert.ok(installation)
+        await verifyMonitoringHandoff(
+            sourceSql,
+            (path, body) => postAppUi(container, path, body),
+            waitFor,
+            legacy,
+            installationId,
+            installation.generation,
+            uid,
+            publicOrigin,
+        )
+        await mkdir(output, { recursive: true })
+        await writeFile(
+            join(output, 'monitoring-handoff.json'),
+            JSON.stringify(
+                {
+                    platform,
+                    release,
+                    historyImported: true,
+                    exclusiveOwnership: true,
+                    permissionsVerified: true,
+                },
+                null,
+                4,
+            ) + '\n',
+        )
+        console.log('Monitoring ' + release.version + ' migrated configured legacy history')
+    } else {
+        const offline = await createTarget(root, 'offline', true)
+        targets.push(offline)
+        await exerciseOfflineRestore(
+            source,
+            offline,
+            container,
+            installationId,
+            uid,
+            release,
+            output,
+        )
+    }
+} finally {
+    const leftovers: string[] = []
+    for (const target of targets)
+        await target
+            .compose(['down', '--volumes', '--remove-orphans'], 180_000)
+            .catch((error: unknown) => leftovers.push(target.project + ': ' + String(error)))
+    // The backup holds the disposable appliance's keys and is never needed for cleanup.
+    await rm(join(root, 'backups'), { force: true, recursive: true })
+    if (leftovers.length === 0) await rm(root, { force: true, recursive: true })
+    else {
+        // Keep the Compose files to remove what is left. A teardown failure fails the
+        // probe without hiding an earlier error.
+        console.error('Could not remove ' + leftovers.join('\n') + '\nCompose files: ' + root)
+        process.exitCode = 1
+    }
+}
+
+async function exerciseOfflineRestore(
+    source: Target,
+    offline: Target,
+    container: string,
+    installationId: string,
+    uid: number,
+    release: Awaited<ReturnType<typeof runningRelease>>,
+    outputDirectory: string,
+) {
     await psql(
         container,
         'rp_app_' + uid,
@@ -331,9 +442,9 @@ try {
     assert.equal(await probeNotes(container, uid), 'captured')
     console.log('Monitoring ' + release.version + ' replaced in place without a network')
 
-    await mkdir(output, { recursive: true })
+    await mkdir(outputDirectory, { recursive: true })
     await writeFile(
-        join(output, 'monitoring-offline-restore.json'),
+        join(outputDirectory, 'monitoring-offline-restore.json'),
         JSON.stringify(
             {
                 platform,
@@ -347,19 +458,4 @@ try {
             4,
         ) + '\n',
     )
-} finally {
-    const leftovers: string[] = []
-    for (const target of targets)
-        await target
-            .compose(['down', '--volumes', '--remove-orphans'], 180_000)
-            .catch((error: unknown) => leftovers.push(target.project + ': ' + String(error)))
-    // The backup holds the disposable appliance's keys and is never needed for cleanup.
-    await rm(join(root, 'backups'), { force: true, recursive: true })
-    if (leftovers.length === 0) await rm(root, { force: true, recursive: true })
-    else {
-        // Keep the Compose files to remove what is left. A teardown failure fails the
-        // probe without hiding an earlier error.
-        console.error('Could not remove ' + leftovers.join('\n') + '\nCompose files: ' + root)
-        process.exitCode = 1
-    }
 }
