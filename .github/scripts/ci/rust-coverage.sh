@@ -52,6 +52,7 @@ if [[ ${1:-} == --privileged-app-ipc ]]; then
                 app_manager::ui::assets::tests:: \
                 app_manager::ui::package::tests:: \
                 app_ipc::tests::root_ui_ app_ipc::tests::root_provider_ \
+                app_ipc::filesystem::tests:: \
                 app_install::tests:: app_backup::
             /ipc-tests --test-threads=1 --ignored --exact \
                 app_manager::ui::tests::privileged_web_socket_serves_generation_scoped_ui
