@@ -215,6 +215,52 @@ describe('drafts carried across app generations', () => {
         expect(next.unsavedDrafts().size).toBe(0)
     })
 
+    test('restores declared fields that register in later batches and counts the form once', () => {
+        const store = createRemoteFormStore()
+        const change = mock(() => {})
+        const submit = mock(() => {})
+        const drafts = new Map([
+            [
+                'policy',
+                {
+                    interval: { value: 120, kind: 'number' },
+                    domain: { value: 'www.example.com', kind: 'text' },
+                    enabled: { value: false, kind: 'toggle' },
+                    removed: { value: 'gone', kind: 'text' },
+                },
+            ],
+        ] as const)
+        store.carry(drafts)
+        store.attach('policy', 'dialog')
+        store.sync('policy', { ...saved, pending: true }, { submit, change })
+
+        expect(store.carryResult()).toEqual({ restored: 0, dropped: ['removed'] })
+        expect(store.get('policy')?.draft).toEqual(saved.values)
+        expect(change).not.toHaveBeenCalled()
+
+        store.registerField('policy', '7', 'interval', intervalRule, true)
+        expect(store.carryResult()).toEqual({ restored: 1, dropped: ['removed'] })
+        expect(store.unsavedDrafts().get('policy')).toEqual({
+            interval: { value: 120, kind: 'number' },
+            domain: { value: 'www.example.com', kind: 'text' },
+            enabled: { value: false, kind: 'toggle' },
+        })
+        expect(change).toHaveBeenLastCalledWith({ ...saved.values, interval: 120 }, true, true)
+        expect(store.submit('policy')).toBe(false)
+        expect(submit).not.toHaveBeenCalled()
+
+        store.registerField('policy', '8', 'domain', { kind: 'text', required: true }, true)
+        store.registerField('policy', '9', 'enabled', { kind: 'toggle' }, false)
+        expect(store.carryResult()).toEqual({ restored: 1, dropped: ['removed', 'enabled'] })
+        expect(change).toHaveBeenCalledTimes(2)
+        expect(change).toHaveBeenLastCalledWith(
+            { ...saved.values, interval: 120, domain: 'www.example.com' },
+            true,
+            true,
+        )
+        expect(store.get('policy')).toMatchObject({ pending: true, canSubmit: false })
+    })
+
     test.each(['readonly form', 'readonly field', 'changed field type'] as const)(
         'drops carried fields for a %s and notifies the notice without emitting a change',
         (scenario) => {
