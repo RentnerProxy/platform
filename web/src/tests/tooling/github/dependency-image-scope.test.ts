@@ -109,6 +109,10 @@ describe('own image dependency gate', () => {
                           : 'amd64',
                 config: { Labels: { 'org.opencontainers.image.revision': revision } },
             })
+            const [auditBun, extractImageInput] = await Promise.all([
+                readFile(join(root, '.github/scripts/security/audit-bun.sh'), 'utf8'),
+                readFile(join(root, '.github/scripts/security/extract-image-input.sh'), 'utf8'),
+            ])
             await Promise.all([
                 writeFile(join(directory, 'reports/assessment.json'), '{"verdict":"stale"}'),
                 writeFile(
@@ -192,19 +196,10 @@ if (args.includes('--null-input')) {
                 writeFile(join(automation, 'audit-cargo.sh'), '#!/bin/bash\nexit "$CARGO_EXIT"\n', {
                     mode: 0o755,
                 }),
-                writeFile(
-                    join(automation, 'audit-bun.sh'),
-                    await readFile(join(root, '.github/scripts/security/audit-bun.sh'), 'utf8'),
-                    { mode: 0o755 },
-                ),
-                writeFile(
-                    join(automation, 'extract-image-input.sh'),
-                    await readFile(
-                        join(root, '.github/scripts/security/extract-image-input.sh'),
-                        'utf8',
-                    ),
-                    { mode: 0o755 },
-                ),
+                writeFile(join(automation, 'audit-bun.sh'), auditBun, { mode: 0o755 }),
+                writeFile(join(automation, 'extract-image-input.sh'), extractImageInput, {
+                    mode: 0o755,
+                }),
             ])
             try {
                 const child = Bun.spawn(
