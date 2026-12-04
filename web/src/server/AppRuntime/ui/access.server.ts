@@ -85,8 +85,9 @@ export async function listAuthorizedAppUis(
             }
             return visible
         })
-    } catch {
-        return []
+    } catch (error) {
+        if (error instanceof AppRuntimeAuthorityError) return []
+        throw uiProblems.unavailable
     }
 }
 

@@ -49,7 +49,9 @@ export const listAppUisHandler = createServerFn({ method: 'GET' })
     .handler(async ({ data }) => {
         setResponseHeader('Cache-Control', 'private, no-store')
         if (!appUiEnabled()) return []
-        const session = await getCurrentSessionService().catch(() => null)
+        const session = await getCurrentSessionService().catch(() => {
+            throw uiProblems.unavailable
+        })
         return session?.id === data.sessionId
             ? listAuthorizedAppUis(session.id, appUiSignal(getRequest()))
             : []

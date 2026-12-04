@@ -105,9 +105,6 @@ export default function AppUiProvider({
     // A frame belongs to its session through its key; all of them close with the provider, and
     // when the app UI turns off, for example during maintenance, as their documents go too.
     useEffect(() => () => framePool.closeAll(), [framePool])
-    useEffect(() => {
-        if (!enabled) framePool.closeAll()
-    }, [enabled, framePool])
 
     const settle = useCallback((outcome: DialogOutcome) => {
         const current = busy.current
@@ -115,16 +112,17 @@ export default function AppUiProvider({
         setDialog(null)
         current?.settle(outcome)
     }, [])
-    const { data, isError, isFetching, isPending, refetch } = inventory
+    const { data, isFetching, isPending, refetch } = inventory
     useLayoutEffect(() => {
-        if (enabled) framePool.prune(sessionId, isError ? [] : (data ?? []))
-    }, [data, enabled, framePool, isError, sessionId])
+        if (enabled) framePool.prune(sessionId, data)
+        else framePool.closeAll()
+    }, [data, enabled, framePool, sessionId])
     const refreshInventory = useCallback(() => {
         if (enabled) void refetch().catch(() => undefined)
     }, [enabled, refetch])
     const context = useMemo<AppUiContext>(
         () => ({
-            apps: enabled && !isError ? (data ?? []) : [],
+            apps: enabled ? (data ?? []) : [],
             isPending: enabled && isPending,
             isRefreshing: enabled && isFetching,
             sessionId,
@@ -147,18 +145,7 @@ export default function AppUiProvider({
             },
             framePool,
         }),
-        [
-            data,
-            enabled,
-            framePool,
-            isError,
-            isFetching,
-            isPending,
-            refetch,
-            sessionId,
-            settle,
-            theme,
-        ],
+        [data, enabled, framePool, isFetching, isPending, refetch, sessionId, settle, theme],
     )
 
     return (

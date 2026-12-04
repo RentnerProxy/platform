@@ -84,7 +84,8 @@ function PooledFrameDocument({
     const [source, setSource] = useState<FrameSource>()
     const { phase } = useSyncExternalStore(frame.subscribe, frame.state, frame.state)
     const ended = phase === 'ended'
-    useAppUiAssetLease(app, phase === 'open' ? source?.frameToken : undefined, renewAssets)
+    // The grant is already ticking while the browser loads assets and connects the bridge.
+    useAppUiAssetLease(app, ended ? undefined : source?.frameToken, renewAssets)
     const refreshInventory = useEffectEvent(refresh)
     const open = useEffectEvent(openSource)
 

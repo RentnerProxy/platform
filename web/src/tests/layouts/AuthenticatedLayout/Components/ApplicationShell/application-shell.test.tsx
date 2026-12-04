@@ -68,8 +68,9 @@ const extensionApp: AppUiSummary = {
     ],
 }
 let inventory: AppUiSummary[] = slotApps
+const listInventory = mock(async () => inventory)
 await mock.module('@/features/AppUi/middleware.ts', () => ({
-    listAppUisHandler: async () => inventory,
+    listAppUisHandler: listInventory,
     renewAppUiAssetsHandler: async () => true,
     // The provider's frame pool opens frames only when a view asks; the shell opens none.
     openAppUiHandler: async () => ({
@@ -353,10 +354,26 @@ describe('application navigation groups', () => {
             expect(links[1]?.getAttribute('data-status')).toBe('active')
             await click(buttons[0]!)
             expect(panel?.hidden).toBeTrue()
+
+            const inventoryQuery = { queryKey: ['app-ui'] }
+            const reloadInventory = () =>
+                act(async () => {
+                    await client.refetchQueries(inventoryQuery)
+                    await Bun.sleep(10)
+                })
+            listInventory.mockRejectedValueOnce(new Error('inventory temporarily unavailable'))
+            await reloadInventory()
+            expect(client.getQueryCache().findAll(inventoryQuery)[0]?.state.status).toBe('error')
+            expect(container.textContent).toContain('Navigation app')
+
+            inventory = []
+            await reloadInventory()
+            expect(container.textContent).not.toContain('Navigation app')
         } finally {
             await act(async () => activeRoot?.unmount())
             activeRoot = null
             client.clear()
+            inventory = slotApps
         }
     })
 

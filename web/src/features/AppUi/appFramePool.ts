@@ -275,13 +275,17 @@ export function createAppFramePool({
             if (entry) entry.bridge = bridge
         },
 
-        /** Retires frames whose document or access no longer matches the current inventory. */
-        prune(sessionId: string | null, apps: readonly AppUiSummary[]) {
-            const inventory = new Map(apps.map((app) => [appKey(app), app]))
+        /** Retires frames from other sessions and checks app access when inventory is available. */
+        prune(sessionId: string | null, apps: readonly AppUiSummary[] | undefined) {
+            const inventory = apps && new Map(apps.map((app) => [appKey(app), app]))
             for (const entry of entries.values()) {
+                if (entry.request.sessionId !== sessionId) {
+                    close(entry, true)
+                    continue
+                }
+                if (!inventory) continue
                 const app = inventory.get(appKey(entry.request.app))
                 if (
-                    entry.request.sessionId !== sessionId ||
                     !app ||
                     appFramePermissionScope(entry.request.app) !== appFramePermissionScope(app) ||
                     !allowsFrame(entry, app)

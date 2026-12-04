@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { APP_UI_ASSET_RENEWAL_MS } from '@/config/app-ui.config.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import type { bindAppUiFrame } from '@/lib/AppUi/session.ts'
 import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
@@ -164,6 +165,18 @@ describe('what a frame opened ahead is for', () => {
         expect(notifyRevoked).toHaveBeenCalledTimes(1)
         expect(pool.adopt({ ...request, app: inventoryApp }, view)).toBe(allowed!)
         pool.closeAll()
+    })
+
+    test('retires the prior session even while the next inventory is pending', () => {
+        const pool = createAppFramePool()
+        const previous = pool.adopt({ ...request, sessionId: 'old-session' }, view)
+        const current = pool.adopt(request, view)
+        pool.prune(request.sessionId, undefined)
+        expect(previous.state()).toEqual({ phase: 'ended', reason: 'revoked' })
+        expect(pool.frames()).toEqual([current])
+        pool.prune(request.sessionId, [])
+        expect(current.state()).toEqual({ phase: 'ended', reason: 'revoked' })
+        expect(pool.frames()).toEqual([])
     })
 
     test('a frame opened for one route is not shown for another of the same host', () => {
@@ -358,6 +371,42 @@ describe('pooled app frames in the page', () => {
             bindFrame.mock.calls[0]![3].onConnected('frame')
         })
         expect(onFrameRendering).toHaveBeenCalled()
+    })
+
+    test('renews an adopted document while it still waits for the bridge to connect', async () => {
+        const pool = createAppFramePool()
+        const frame = pool.adopt(request, view)
+        const renewAssets = mock(async () => true)
+        const container = document.createElement('div')
+        root = createRoot(container)
+        jest.useFakeTimers()
+        try {
+            await act(async () => {
+                root!.render(
+                    withTestLanguage(
+                        <AppFramePoolHost
+                            pool={pool}
+                            openSource={openFrame}
+                            callApi={call}
+                            renewAssets={renewAssets}
+                            theme="light"
+                            openDialog={() => {}}
+                            cancelDialog={() => {}}
+                            refresh={() => {}}
+                        />,
+                    ),
+                )
+            })
+            expect(frame.state().phase).toBe('opening')
+            expect(container.querySelector('iframe')).not.toBeNull()
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+            expect(renewAssets).toHaveBeenCalledTimes(1)
+            await act(async () => pool.update(frame, { phase: 'ended', reason: 'disconnected' }))
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+            expect(renewAssets).toHaveBeenCalledTimes(1)
+        } finally {
+            jest.useRealTimers()
+        }
     })
 })
 
