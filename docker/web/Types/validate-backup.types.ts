@@ -1,3 +1,9 @@
+export type BackupSecretReader = (
+    ciphertext: Uint8Array,
+    iv: Uint8Array,
+    context: string,
+) => Promise<Buffer>
+
 export interface BackupMigrationJournal {
     readonly entries: ReadonlyArray<{
         readonly tag: string

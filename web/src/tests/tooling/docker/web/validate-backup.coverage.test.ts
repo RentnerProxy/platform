@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { createCipheriv, createHash } from 'node:crypto'
+import { createCipheriv, createHash, hkdfSync } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -18,12 +18,35 @@ function fixtureRows(query: string) {
 }
 await mock.module('rentnerproxy-coverage-sql-fixture', () => ({
     SQL: function () {
-        return Object.assign(async (query: TemplateStringsArray) => fixtureRows(query.join('')), {
-            unsafe: async (query: string) => fixtureRows(query),
-            close: async () => {
-                closed += 1
+        return Object.assign(
+            async (query: TemplateStringsArray, ...parameters: unknown[]) => {
+                const statement = query.join('')
+                const result = fixtureRows(statement)
+                if (!statement.includes('CASE WHEN octet_length(')) return result
+                const [maximumBytes] = parameters
+                if (typeof maximumBytes !== 'number')
+                    throw new Error('Missing fixture byte ceiling.')
+                const bounded: unknown[] = []
+                for (const row of result) {
+                    if (
+                        row &&
+                        typeof row === 'object' &&
+                        'ciphertext' in row &&
+                        row.ciphertext instanceof Uint8Array &&
+                        row.ciphertext.byteLength > maximumBytes
+                    )
+                        bounded.push({ ...row, ciphertext: null })
+                    else bounded.push(row)
+                }
+                return bounded
             },
-        })
+            {
+                unsafe: async (query: string) => fixtureRows(query),
+                close: async () => {
+                    closed += 1
+                },
+            },
+        )
     },
 }))
 afterEach(async () => {
@@ -38,20 +61,27 @@ afterEach(async () => {
 
 const id = '0198d98a-0000-7000-8000-000000000881'
 const key = Buffer.alloc(32, 6)
-function encrypted(context: string, plaintext = 'synthetic fixture secret') {
+function encrypted(context: string, plaintext = 'synthetic fixture secret', versioned = false) {
     const iv = Buffer.alloc(12, 7)
-    const cipher = createCipheriv('aes-256-gcm', key, iv)
+    const derived = versioned
+        ? Buffer.from(
+              hkdfSync('sha256', key, 'rentnerproxy:app-encryption:v1', 'stored-secret', 32),
+          )
+        : key
+    const cipher = createCipheriv('aes-256-gcm', derived, iv)
     cipher.setAAD(Buffer.from(context))
-    const ciphertext = Buffer.concat([
-        cipher.update(plaintext),
-        cipher.final(),
-        cipher.getAuthTag(),
-    ])
-    return { iv, ciphertext }
+    const payload = [cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]
+    if (versioned) payload.unshift(Buffer.from('5250534502', 'hex'))
+    return { iv, ciphertext: Buffer.concat(payload) }
 }
 
-function handoffPart(domain: string, installation: string, sequence: number) {
-    const plaintext = JSON.stringify({ synthetic: domain, sequence })
+function handoffPart(
+    domain: string,
+    installation: string,
+    sequence: number,
+    plaintext = JSON.stringify({ synthetic: domain, sequence }),
+    versioned = false,
+) {
     const sha256 = createHash('sha256').update(plaintext).digest('hex')
     const context = `legacy-feature-handoff:v1:${domain}:${installation}:${sequence}:${sha256}`
     return {
@@ -59,7 +89,7 @@ function handoffPart(domain: string, installation: string, sequence: number) {
         sequence,
         sha256,
         installation_id: installation,
-        ...encrypted(context, plaintext),
+        ...encrypted(context, plaintext, versioned),
     }
 }
 
@@ -87,7 +117,7 @@ function appEvidence(
     ]
 }
 
-async function fixture(database = true) {
+async function fixture(database = true, mixedEncryption = false) {
     rows.clear()
     closed = 0
     const directory = await mkdtemp(prefix)
@@ -138,9 +168,13 @@ async function fixture(database = true) {
         expect(status, stderr).toBe(0)
     }
     await pack()
-    const totp = encrypted('rentnerproxy:totp:' + id)
+    const totp = encrypted('rentnerproxy:totp:' + id, undefined, mixedEncryption)
     const certificate = encrypted('certificate-binding-job:' + id)
-    const notification = encrypted('rentnerproxy:notifications:v1:' + id)
+    const notification = encrypted(
+        'rentnerproxy:notifications:v1:' + id,
+        undefined,
+        mixedEncryption,
+    )
     const crowdsec = encrypted('crowdsec_configuration_v1:external_api_key')
     rows.set('drizzle.__drizzle_migrations', [
         { hash: createHash('sha256').update(migration).digest('hex'), created_at: 1 },
@@ -188,13 +222,24 @@ async function fixture(database = true) {
     ])
     const root = fileURLToPath(new URL('../../../../../../', import.meta.url))
     const original = await coverageFixtureSource('docker/web/validate-backup.ts')
-    const source = original
+    const controllerCall =
+        /(\bBun\.spawn\s*\(\s*\[\s*)(['"])\/usr\/local\/bin\/rentnerproxy-controller\2\s*,/u
+    const withFixtureController = original.replace(
+        controllerCall,
+        (_match, call: string) =>
+            `${call}${JSON.stringify(process.execPath)}, '--no-env-file', ${JSON.stringify(controller)},`,
+    )
+    if (withFixtureController === original || controllerCall.test(withFixtureController))
+        throw new Error(
+            'Expected exactly one controller invocation in the backup validator fixture.',
+        )
+    const source = withFixtureController
         .replace(/from\s*(['"])bun\1/gu, "from 'rentnerproxy-coverage-sql-fixture'")
-        .replaceAll('/usr/local/bin/rentnerproxy-controller', controller.replaceAll('\\', '/'))
         .replaceAll('/opt/rentnerproxy/web/web/drizzle', migrations.replaceAll('\\', '/'))
-        .replaceAll(
-            '../../web/src/lib/ApplicationVersion/backupCompatibility.ts',
-            pathToFileURL(join(root, 'web/src/lib/ApplicationVersion/backupCompatibility.ts')).href,
+        .replace(
+            /(from ['"])\.\.\/\.\.\/(web\/src\/[^'"]+)(['"])/gu,
+            (_match, before: string, filename: string, after: string) =>
+                before + pathToFileURL(join(root, filename)).href + after,
         )
     const modulePath = join(directory, 'validate.ts')
     await writeFile(modulePath, source)
@@ -268,14 +313,71 @@ async function writeAppBackup(
 }
 
 describe('backup database validation with isolated storage and injected SQL rows', () => {
-    test('authenticates stored secrets and verifies a real extracted SQLite database before closing SQL', async () => {
-        const context = await fixture()
-        await context.validate()
-        expect(closed).toBe(1)
-        expect(
-            await readFile(join(context.directory, 'extracted/bouncer/caddy-bouncer-key'), 'utf8'),
-        ).toBe('a'.repeat(64))
-    })
+    test.each([false, true])(
+        'authenticates stored secrets and extracts SQLite before closing SQL (mixed encryption: %s)',
+        async (mixedEncryption) => {
+            const context = await fixture(true, mixedEncryption)
+            await context.validate()
+            expect(closed).toBe(1)
+            expect(
+                await readFile(
+                    join(context.directory, 'extracted/bouncer/caddy-bouncer-key'),
+                    'utf8',
+                ),
+            ).toBe('a'.repeat(64))
+        },
+    )
+
+    test.each([false, true])(
+        'accepts app secrets and handoff parts at the byte ceiling (v2: %s)',
+        async (versioned) => {
+            const context = await fixture(false)
+            await writeAppBackup(context, 6)
+            rows.set('FROM rentnerproxy.app_runtime_secrets', [
+                {
+                    installation_id: app.id,
+                    id,
+                    ...encrypted(
+                        `app-runtime-secret:v1:${app.id}:${id}`,
+                        's'.repeat(65_536),
+                        versioned,
+                    ),
+                },
+            ])
+            rows.set('legacy_feature_handoff_parts stored', [
+                handoffPart('dns', app.id, 0, 'p'.repeat(262_144), versioned),
+            ])
+            await context.validate()
+            expect(closed).toBe(1)
+        },
+    )
+
+    test.each([false, true])(
+        'rejects authenticated data above the original plaintext limits (v2: %s)',
+        async (versioned) => {
+            const context = await fixture(false)
+            await writeAppBackup(context, 6)
+            rows.set('FROM rentnerproxy.app_runtime_secrets', [
+                {
+                    installation_id: app.id,
+                    id,
+                    ...encrypted(
+                        `app-runtime-secret:v1:${app.id}:${id}`,
+                        's'.repeat(65_537),
+                        versioned,
+                    ),
+                },
+            ])
+            await expect(context.validate()).rejects.toThrow('Invalid application backup secret')
+
+            await writeAppBackup(context, 6)
+            rows.set('legacy_feature_handoff_parts stored', [
+                handoffPart('dns', app.id, 0, 'p'.repeat(262_145), versioned),
+            ])
+            await expect(context.validate()).rejects.toThrow('Invalid legacy feature handoff parts')
+            expect(closed).toBe(2)
+        },
+    )
 
     test('rejects a legacy snapshot whose database contains a native installation', async () => {
         const context = await fixture(false)
@@ -331,7 +433,7 @@ describe('backup database validation with isolated storage and injected SQL rows
         expect(closed).toBe(1)
     })
 
-    test.skipIf(process.platform === 'win32').each([5, 6] as const)(
+    test.each([5, 6] as const)(
         'validates the v%s app snapshot with its decoder and authenticates app database secrets',
         async (version) => {
             const context = await fixture(false)
@@ -341,17 +443,14 @@ describe('backup database validation with isolated storage and injected SQL rows
         },
     )
 
-    test.skipIf(process.platform === 'win32')(
-        'rejects a corrupt portable app snapshot before opening the database',
-        async () => {
-            const context = await fixture(false)
-            await writeAppBackup(context, 6, false)
-            await expect(context.validate()).rejects.toThrow('Invalid application file snapshot')
-            expect(closed).toBe(0)
-        },
-    )
+    test('rejects a corrupt portable app snapshot before opening the database', async () => {
+        const context = await fixture(false)
+        await writeAppBackup(context, 6, false)
+        await expect(context.validate()).rejects.toThrow('Invalid application file snapshot')
+        expect(closed).toBe(0)
+    })
 
-    test.skipIf(process.platform === 'win32').each([
+    test.each([
         [
             'live-generation',
             () => rows.set('FROM rentnerproxy.app_runtime_generations', [{ quiet: false }]),
@@ -443,26 +542,23 @@ describe('backup database validation with isolated storage and injected SQL rows
         },
     )
 
-    test.skipIf(process.platform === 'win32')(
-        'rejects a handoff part whose authenticated content differs from its recorded digest',
-        async () => {
-            const context = await fixture(false)
-            await writeAppBackup(context, 6)
-            const sha256 = 'e'.repeat(64)
-            const additionalData = `legacy-feature-handoff:v1:dns:${app.id}:0:${sha256}`
-            rows.set('legacy_feature_handoff_parts stored', [
-                {
-                    domain: 'dns',
-                    sequence: 0,
-                    sha256,
-                    installation_id: app.id,
-                    ...encrypted(additionalData, '{"synthetic":"tampered"}'),
-                },
-            ])
-            await expect(context.validate()).rejects.toThrow('Invalid legacy feature handoff parts')
-            expect(closed).toBe(1)
-        },
-    )
+    test('rejects a handoff part whose authenticated content differs from its recorded digest', async () => {
+        const context = await fixture(false)
+        await writeAppBackup(context, 6)
+        const sha256 = 'e'.repeat(64)
+        const additionalData = `legacy-feature-handoff:v1:dns:${app.id}:0:${sha256}`
+        rows.set('legacy_feature_handoff_parts stored', [
+            {
+                domain: 'dns',
+                sequence: 0,
+                sha256,
+                installation_id: app.id,
+                ...encrypted(additionalData, '{"synthetic":"tampered"}'),
+            },
+        ])
+        await expect(context.validate()).rejects.toThrow('Invalid legacy feature handoff parts')
+        expect(closed).toBe(1)
+    })
 
     test('accepts an external-only backup without a managed CrowdSec database', async () => {
         const context = await fixture(false)

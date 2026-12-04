@@ -8,6 +8,7 @@ import {
 } from '@/server/Notifications/notification-settings.ts'
 import { storedNotificationConfigurationSchema } from '@/server/Notifications/notification-settings.validation.ts'
 import type { UpdateNotificationConfigurationInput } from '@/lib/Notifications/Types/validation.types.ts'
+import { runBunScript } from '@/tests/Helpers/runBunScript.ts'
 
 const originalKey = process.env.APP_ENCRYPTION_KEY
 beforeEach(() => {
@@ -188,10 +189,21 @@ describe('notification channel secrets and revisions', () => {
                 id: '00000000-0000-4000-8000-000000000002',
             }),
         ).rejects.toMatchObject({ message: 'configuration_unavailable' })
-        process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 46).toString('base64')
-        await expect(openNotificationDestination(current.channels[0]!)).rejects.toMatchObject({
-            message: 'configuration_unavailable',
-        })
+        await runBunScript(
+            `import { rejects } from 'node:assert/strict'
+             import { openNotificationDestination } from './server/Notifications/notification-settings.ts'
+             await rejects(openNotificationDestination(JSON.parse(process.env.TEST_CHANNEL)), {
+                 message: 'configuration_unavailable',
+             })`,
+            {
+                cwd: new URL('../../../', import.meta.url),
+                env: {
+                    APP_ENCRYPTION_KEY: Buffer.alloc(32, 46).toString('base64'),
+                    DATABASE_URL: 'postgresql://test:test@127.0.0.1:1/rentnerproxy_test',
+                    TEST_CHANNEL: JSON.stringify(current.channels[0]),
+                },
+            },
+        )
     })
 
     test('rejects stale revisions, missing destinations and blocked network configuration', async () => {

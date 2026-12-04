@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import type { StoredCrowdSecConfiguration } from '@/server/Admin/CrowdSec/Types/crowdsec-settings.types.ts'
 import { storedCrowdSecConfigurationSchema } from '@/server/Admin/CrowdSec/crowdsec-settings.validation.ts'
+import { runBunScript } from '@/tests/Helpers/runBunScript.ts'
 
 const originalEncryptionKey = process.env.APP_ENCRYPTION_KEY
 const encryptionKeyA = Buffer.from(new Uint8Array(32).fill(21)).toString('base64')
@@ -181,9 +182,20 @@ describe('CrowdSec persisted configuration', () => {
                 apiKey: externalApiKey,
             },
         )
-        process.env.APP_ENCRYPTION_KEY = encryptionKeyB
-        await expect(crowdSecControllerRequestFromStored(stored)).rejects.toMatchObject({
-            code: 'configuration_unavailable',
-        })
+        await runBunScript(
+            `import { rejects } from 'node:assert/strict'
+             import { crowdSecControllerRequestFromStored } from './server/Admin/CrowdSec/crowdsec-settings.ts'
+             await rejects(crowdSecControllerRequestFromStored(JSON.parse(process.env.TEST_CONFIGURATION)), {
+                 code: 'configuration_unavailable',
+             })`,
+            {
+                cwd: new URL('../../../../', import.meta.url),
+                env: {
+                    APP_ENCRYPTION_KEY: encryptionKeyB,
+                    DATABASE_URL: 'postgresql://test:test@127.0.0.1:1/rentnerproxy_test',
+                    TEST_CONFIGURATION: JSON.stringify(stored),
+                },
+            },
+        )
     })
 })

@@ -14,6 +14,7 @@ import type {
     LegacyFeatureDomain,
     LegacyFeatureHandoffSource,
 } from '@/server/LegacyHandoff/Types/legacy-handoff.types.ts'
+import { runBunScript } from '@/tests/Helpers/runBunScript.ts'
 
 const integrationEnabled =
     process.env.RENTNERPROXY_DATABASE_INTEGRATION === '1' && Boolean(process.env.DATABASE_URL)
@@ -407,14 +408,28 @@ integrationTest('invalid or incomplete exports never fence a domain', async () =
         ).rejects.toThrow('export failed')
         expect(storedBeforeFailure).toBe(true)
 
-        // Without the encryption key nothing is stored, even when the source did not await.
-        delete process.env.APP_ENCRYPTION_KEY
-        await expect(
-            begin(async (_transaction, emit) => {
-                void emit({ key: 'missing' })
-            }),
-        ).rejects.toThrow()
-        process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 72).toString('base64')
+        // A new process without a key must roll back even when the exporter did not await.
+        await runBunScript(
+            `import { rejects } from 'node:assert/strict'
+             import { db } from './db/index.ts'
+             import { beginLegacyFeatureHandoffInTransaction } from './server/LegacyHandoff/journal.server.ts'
+             const source = {
+                 domain: 'crowdsec',
+                 inspect: async () => ({ configured: true, references: 1 }),
+                 export: async (_transaction, emit) => { void emit({ key: 'fixture' }) },
+                 retire: async () => {},
+             }
+             await rejects(db.transaction((transaction) =>
+                 beginLegacyFeatureHandoffInTransaction(transaction, source, process.env.TEST_INSTALLATION_ID),
+             ), { code: 'service_unavailable', message: 'Secret encryption is unavailable.' })`,
+            {
+                cwd: new URL('../../../', import.meta.url),
+                env: {
+                    DATABASE_URL: process.env.DATABASE_URL,
+                    TEST_INSTALLATION_ID: installationId,
+                },
+            },
+        )
         expect(
             await db.transaction((transaction) =>
                 ownership.readLegacyFeatureOwnerInTransaction(transaction, domain),

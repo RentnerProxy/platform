@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { APP_HOST_TABLE } from '@/config/app-extensions.config.ts'
 import type { AppUiPayload } from '@/lib/AppUi/contract.ts'
-import { getAppEncryptionKey } from '@/server/env.server.ts'
+import { getCachedAppEncryptionRoot } from '@/server/Auth/Core/encryption.server.ts'
 
 import {
     appCapabilitySchema,
@@ -279,7 +279,7 @@ export function nativeAppUiPolicy(input: Binding & { operationId: string }, sign
 }
 
 export function nativeAppUiCall(input: AppUiOperationCall, userId: string, signal: AbortSignal) {
-    const key = getAppEncryptionKey()
+    const key = getCachedAppEncryptionRoot()
     if (!key) throw uiProblems.unavailable
     const idempotencyKey = createHmac('sha256', key)
         .update(

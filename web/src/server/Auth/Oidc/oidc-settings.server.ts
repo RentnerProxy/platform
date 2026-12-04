@@ -41,7 +41,8 @@ const storedSchema = z
                             ciphertext: z
                                 .string()
                                 .min(23)
-                                .max(4_096)
+                                // Allow the five-byte version prefix in base64url storage.
+                                .max(4_096 + 7)
                                 .regex(/^[A-Za-z0-9_-]+$/u),
                             iv: z
                                 .string()

@@ -4,7 +4,8 @@ import { createLiveWebSocketRuntime } from '../../web/dist/server/realtimeWebSoc
 import { readDeploymentEnvironmentVariable } from '../../web/src/lib/Environment/deployment-environment.ts'
 import { fileURLToPath } from 'node:url'
 
-const { default: application } = await import('../../web/dist/server/server.js')
+const { default: application, initializeProductionRuntime } =
+    await import('../../web/dist/server/server.js')
 
 const port = Number.parseInt(process.env.PORT ?? '3000', 10)
 const hostname = process.env.HOST ?? '0.0.0.0'
@@ -13,6 +14,8 @@ const clientRoot = fileURLToPath(new URL('../../web/dist/client/', import.meta.u
 if (!Number.isInteger(port) || port < 1 || port > 65_535 || !application?.fetch) {
     process.exit(1)
 }
+
+await initializeProductionRuntime()
 
 const runtimeFetch = createRuntimeFetch(application)
 const live = createLiveWebSocketRuntime({

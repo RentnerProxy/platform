@@ -34,12 +34,19 @@ const frameGrant = z.strictObject({
 type FrameGrantUse = 'asset' | 'rpc'
 
 function frameContext(origin: string, use: FrameGrantUse): string {
-    // Older asset URLs had no short lease. Existing RPC grants keep their original binding.
     return 'app-ui-frame:' + (use === 'asset' ? 'v2:' : 'v1:') + use + ':' + origin
 }
 
+function framePurpose(use: FrameGrantUse) {
+    return use === 'asset' ? 'frame-asset' : 'frame-rpc'
+}
+
 async function sealFrameGrant(plaintext: string, origin: string, use: FrameGrantUse) {
-    const { iv, ciphertext } = await encryptSecret(plaintext, frameContext(origin, use))
+    const { iv, ciphertext } = await encryptSecret(
+        plaintext,
+        frameContext(origin, use),
+        framePurpose(use),
+    )
     return (
         Buffer.from(iv).toString('base64url') + '.' + Buffer.from(ciphertext).toString('base64url')
     )
@@ -81,7 +88,11 @@ async function readFrameGrant(token: string, origin: string, use: FrameGrantUse)
     const ciphertext = decodeBase64Url(match[2])
     if (!iv || !ciphertext) return null
     try {
-        const plaintext = await decryptSecret({ iv, ciphertext }, frameContext(origin, use))
+        const plaintext = await decryptSecret(
+            { iv, ciphertext },
+            frameContext(origin, use),
+            framePurpose(use),
+        )
         const result = frameGrant.safeParse(JSON.parse(plaintext))
         return result.success && result.data.expiresAt > Date.now() ? result.data : null
     } catch {

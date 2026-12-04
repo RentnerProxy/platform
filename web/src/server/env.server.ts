@@ -293,7 +293,7 @@ export function getTrustProxyHeaders(): boolean {
     return configured === undefined ? false : parseStrictBoolean(configured.trim()) === true
 }
 
-export function validateProductionEnvironment(): void {
+export function validateProductionEnvironment(): Uint8Array {
     const invalidVariables: string[] = []
     const databaseUrl = getDatabaseUrl()
     const valkeyUrl = getValkeyUrl()
@@ -320,7 +320,7 @@ export function validateProductionEnvironment(): void {
         invalidVariables.push('RENTNERPROXY_TRUST_PROXY_HEADERS')
     }
 
-    if (invalidVariables.length > 0) {
+    if (invalidVariables.length > 0 || !appEncryptionKey) {
         let message = 'Invalid production environment. Check: ' + invalidVariables.join(', ') + '.'
         if (!valkeyUrl) {
             message +=
@@ -332,6 +332,7 @@ export function validateProductionEnvironment(): void {
         }
         throw new Error(message)
     }
+    return appEncryptionKey
 }
 
 function parseSmtpHost(value: string): string | null {

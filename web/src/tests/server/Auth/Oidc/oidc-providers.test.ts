@@ -79,6 +79,13 @@ describe('OIDC provider settings', () => {
         expect(parseStoredOidcSettings(JSON.stringify(stored))).toEqual(stored)
     })
 
+    test('keeps secrets at the previous storage limit readable with the version prefix', async () => {
+        const clientSecret = 'é'.repeat(1_528)
+        const stored = await buildStoredOidcSettings(DEFAULT_OIDC_SETTINGS, input({ clientSecret }))
+        const parsed = parseStoredOidcSettings(JSON.stringify(stored))
+        expect(await decryptOidcClientSecret(parsed.providers[0]!)).toBe(clientSecret)
+    })
+
     test('keeps revision history after deleting and recreating providers', async () => {
         const first = await buildStoredOidcSettings(DEFAULT_OIDC_SETTINGS, input())
         const deleted = await buildStoredOidcSettings(first, { expectedRevision: 1, providers: [] })
