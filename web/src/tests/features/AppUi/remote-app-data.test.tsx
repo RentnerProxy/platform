@@ -309,3 +309,31 @@ test('shows and searches malformed times as text and sorts them after dates', as
     await waitFor(() => bodyRows(container)[0]?.textContent === 'Never')
     expect(displayedDates()).toEqual(['Never'])
 })
+
+test('treats a cell with no own value as empty when rendering, sorting and searching', async () => {
+    const { container } = await mount(
+        element('1', 'ui-data-table', {
+            properties: {
+                columns: [
+                    { id: 'constructor', header: 'Constructor', kind: 'text', sortable: true },
+                ],
+                rows: [
+                    { id: 'empty', cells: {} },
+                    { id: 'present', cells: { constructor: 'Builder' } },
+                ],
+                initialSort: { column: 'constructor', desc: false },
+                searchable: true,
+            },
+        }),
+    )
+    expect(bodyRows(container).map((row) => row.textContent)).toEqual(['Builder', '—'])
+
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+        setter?.call(search, 'Builder')
+        search?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await waitFor(() => bodyRows(container).length === 1)
+    expect(bodyRows(container)[0]?.textContent).toBe('Builder')
+})

@@ -1,6 +1,10 @@
 import { useCallback, useContext, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 
-import type { RemoteFieldRule, RemoteFormValue } from '@/lib/AppUi/remote-forms.ts'
+import {
+    readRemoteFormValue,
+    type RemoteFieldRule,
+    type RemoteFormValue,
+} from '@/lib/AppUi/remote-forms.ts'
 import type { RemoteUiElementEntry } from '@/lib/AppUi/remote-tree.ts'
 import { RemoteDialogContext, RemoteFormContext } from '../remoteElementContexts.ts'
 import type { RemoteFieldBinding } from '../Types/remote-app-view.types.ts'
@@ -88,7 +92,8 @@ export function useRemoteFieldBinding<Value extends RemoteFormValue>({
     const inForm = formId !== undefined && form !== undefined
     return {
         submit,
-        value: inForm ? (read(form.draft[name]) ?? own ?? empty) : local,
+        value: inForm ? (read(readRemoteFormValue(form.draft, name)) ?? own ?? empty) : local,
+        resetCount: form?.resetCount,
         setValue,
         readOnly: readOnly || (inForm && form.readonly),
         disabled: disabled || (inForm && (form.pending || form.awaiting)),

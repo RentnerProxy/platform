@@ -6,6 +6,7 @@ import {
     isSupportGrant,
     type GrantDraftItem,
 } from '@/lib/AppCatalog/grantApproval.ts'
+import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import OptionToggle from '@/shared/Forms/OptionToggle.tsx'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { Modal } from '@/shared/Modal/index.tsx'
@@ -175,6 +176,25 @@ export default function GrantApprovalDialog({
                         </div>
                         <ul className="grid gap-3">{state.support.map(row)}</ul>
                     </section>
+                ) : null}
+                {state.hostPagination ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            className={buttonClassName('secondary')}
+                            disabled={state.hostPagination.loading}
+                            onClick={state.hostPagination.loadMore}
+                        >
+                            {state.hostPagination.loading
+                                ? t('common.loading')
+                                : t('appCatalog.grants.hosts.loadMore')}
+                        </button>
+                        {state.hostPagination.failed ? (
+                            <span role="alert" className="text-sm text-danger-text">
+                                {t('appCatalog.grants.hosts.loadFailed')}
+                            </span>
+                        ) : null}
+                    </div>
                 ) : null}
                 <p className="text-sm text-muted">{t('appCatalog.grants.declineHint')}</p>
             </div>

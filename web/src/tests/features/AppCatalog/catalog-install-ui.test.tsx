@@ -4,12 +4,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
     APP_CATALOG_INSTALL_PATH,
     APP_CATALOG_LIFECYCLE_PATH,
+    catalogLifecycleInputSchema,
     catalogSnapshotSchema,
     type CatalogInstall,
     type CatalogInstallation,
     type CatalogLifecycleInput,
     type CatalogSnapshot,
 } from '@/lib/AppCatalog/contract.ts'
+import type { CatalogProxyHostPage, CatalogProxyHostQuery } from '@/lib/AppCatalog/grantApproval.ts'
 import { unavailableCatalog } from '@/lib/AppCatalog/installProgress.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
@@ -71,11 +73,20 @@ const proxyHosts = [
     { id: '2f9c4b1e-6a3d-4e8f-9b7c-0d1e2f3a4b5c', hostname: 'app.example.com', enabled: true },
     { id: '8a7b6c5d-4e3f-4a1b-9c8d-7e6f5a4b3c2d', hostname: 'old.example.com', enabled: false },
 ]
+const firstProxyHosts = async ({ data }: { data: CatalogProxyHostQuery }) =>
+    ({
+        hosts: 'ids' in data ? proxyHosts.filter(({ id }) => data.ids.includes(id)) : proxyHosts,
+        nextAfter: null,
+    }) satisfies CatalogProxyHostPage
+const getProxyHosts =
+    mock<(request: { data: CatalogProxyHostQuery }) => Promise<CatalogProxyHostPage>>(
+        firstProxyHosts,
+    )
 
 await mock.module('@/features/AppCatalog/middleware.ts', () => ({
     getAppCatalogHandler: () => Promise.resolve(snapshot),
     getAppCatalogCrashLogHandler: getCrashLog,
-    getAppCatalogProxyHostsHandler: () => Promise.resolve(proxyHosts),
+    getAppCatalogProxyHostsHandler: getProxyHosts,
 }))
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     useAppUi: () => ({ apps, sessionId: 'owner-session', refresh: refreshApps }),
@@ -132,6 +143,7 @@ async function mountCatalog() {
     })
     return {
         router,
+        client,
         container,
         button,
         async unmount() {
@@ -326,6 +338,44 @@ test('recovers a completed lifecycle action when its POST response is lost', asy
         expect(container.textContent).toContain('App deactivated.')
         expect(container.textContent).not.toContain('The app action could not be completed.')
         expect(post).toHaveBeenCalledTimes(1)
+    } finally {
+        await unmount()
+        post.mockRestore()
+    }
+})
+
+test('reinstalls the highest available semantic version with its archive digest', async () => {
+    const target = { version: '1.10.0', archiveSha256: 'b'.repeat(64) }
+    const choice = ready.entries[0]!
+    const reinstall = {
+        action: 'reinstall',
+        installationId: current.installationId,
+        expected: { generation: current.generation, version, archiveSha256 },
+        target,
+    } satisfies CatalogLifecycleInput
+    snapshot = {
+        ...ready,
+        entries: [
+            { ...choice, ...target },
+            { ...choice, version: '2.0.0', availability: 'incompatible' },
+            { ...choice, version: '1.10.0-rc.2' },
+            { ...choice, version: '1.9.9' },
+        ],
+        installations: [{ ...current, state: 'removed' }],
+    }
+    apps = []
+    const post = spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json({ ...reinstall, status: 'pending' }, { status: 202 }),
+    )
+    const { button, unmount } = await mountCatalog()
+    try {
+        await waitFor(() => button('Reinstall 1.10.0')?.disabled === false)
+        await act(async () => button('Reinstall 1.10.0')!.click())
+        await waitFor(() => post.mock.calls.length === 1)
+        expect(post).toHaveBeenCalledWith(
+            APP_CATALOG_LIFECYCLE_PATH,
+            expect.objectContaining({ body: JSON.stringify(reinstall) }),
+        )
     } finally {
         await unmount()
         post.mockRestore()
@@ -609,6 +659,97 @@ test('approves all proxy hosts instead of selecting them', async () => {
     } finally {
         await unmount()
         post.mockRestore()
+    }
+})
+
+test('re-approves a host from beyond the first page and can add more hosts', async () => {
+    const approved = {
+        id: 'b63b40d0-77b7-43b4-9f62-de9320fcbfe9',
+        hostname: 'previous.example.com',
+        enabled: true,
+    }
+    const additional = {
+        id: '9996adf2-72d9-4ad3-9ed1-a7a91fdbedb6',
+        hostname: 'another.example.com',
+        enabled: true,
+    }
+    const nextAfter = proxyHosts.at(-1)!.hostname
+    const target = { version: '1.1.0', archiveSha256: 'b'.repeat(64) }
+    snapshot = {
+        ...ready,
+        entries: [{ ...ready.entries[0]!, ...target, grants: requesting(readHosts) }],
+        installations: [
+            {
+                ...current,
+                grants: [{ capability: readHosts, resourceId: approved.id, allowService: true }],
+                update: target,
+                updateRequiresApproval: true,
+            },
+        ],
+    }
+    apps = []
+    let onNextPage = [approved, additional]
+    getProxyHosts.mockClear()
+    getProxyHosts.mockImplementation(async ({ data }) => {
+        if ('ids' in data)
+            return {
+                hosts: [approved, additional].filter(({ id }) => data.ids.includes(id)),
+                nextAfter: null,
+            }
+        if (data.after === nextAfter) return { hosts: onNextPage, nextAfter: null }
+        return { hosts: proxyHosts, nextAfter }
+    })
+    const post = spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json(
+            {
+                action: 'update',
+                installationId: current.installationId,
+                expected: { generation: current.generation, version, archiveSha256 },
+                target,
+                status: 'pending',
+            },
+            { status: 202 },
+        ),
+    )
+    const { button, client, container, unmount } = await mountCatalog()
+    try {
+        await waitFor(() => button('Review update to 1.1.0')?.disabled === false)
+        await waitFor(() => container.textContent.includes(approved.hostname))
+        await act(async () => button('Review update to 1.1.0')!.click())
+        await waitFor(() => dialogButton('Approve and update to 1.1.0')?.disabled === false)
+        expect(openDialog()?.textContent).toContain(approved.hostname)
+        await act(async () => dialogButton('Load more proxy hosts')!.click())
+        await waitFor(() => dialogButton('Load more proxy hosts') === undefined)
+        await pick(
+            openDialog()!.querySelector<HTMLButtonElement>('button[role="combobox"]')!,
+            additional.hostname,
+        )
+        // A refresh can move the newly selected host beyond the loaded pages.
+        onNextPage = []
+        await act(async () => {
+            await client.refetchQueries({ queryKey: ['app-catalog', 'proxy-hosts'] })
+        })
+        await waitFor(() =>
+            getProxyHosts.mock.calls.some(
+                ([{ data }]) => 'ids' in data && data.ids.includes(additional.id),
+            ),
+        )
+        await waitFor(() => dialogButton('Approve and update to 1.1.0')?.disabled === false)
+        await act(async () => dialogButton('Approve and update to 1.1.0')!.click())
+        await waitFor(() => post.mock.calls.length === 1)
+        const request = catalogLifecycleInputSchema.parse(
+            JSON.parse(String(post.mock.calls[0]?.[1]?.body)),
+        )
+        expect(
+            request.approval?.filter(({ capability }) => capability.id === readHosts.id),
+        ).toEqual([
+            { capability: readHosts, resourceId: approved.id, allowService: true },
+            { capability: readHosts, resourceId: additional.id, allowService: true },
+        ])
+    } finally {
+        await unmount()
+        post.mockRestore()
+        getProxyHosts.mockImplementation(firstProxyHosts)
     }
 })
 

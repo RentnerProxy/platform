@@ -1,6 +1,13 @@
 import type { PageHeaderProps } from './Types/management-component-props.types.ts'
 
-export default function PageHeader({ action, description, eyebrow, title }: PageHeaderProps) {
+export default function PageHeader({
+    action,
+    description,
+    eyebrow,
+    headingLevel = 1,
+    title,
+}: PageHeaderProps) {
+    const Heading = headingLevel === 1 ? 'h1' : 'h2'
     return (
         <header className="mb-8 flex flex-wrap items-end justify-between gap-6">
             <div>
@@ -9,9 +16,11 @@ export default function PageHeader({ action, description, eyebrow, title }: Page
                         {eyebrow}
                     </p>
                 ) : null}
-                <h1 className="mt-[0.55rem] font-display text-[clamp(2rem,5vw,3.4rem)] leading-none tracking-[-0.045em] text-ink">
-                    {title}
-                </h1>
+                {title !== undefined ? (
+                    <Heading className="mt-[0.55rem] font-display text-[clamp(2rem,5vw,3.4rem)] leading-none tracking-[-0.045em] text-ink">
+                        {title}
+                    </Heading>
+                ) : null}
                 {description ? (
                     <p className="mt-[0.9rem] max-w-2xl leading-[1.65] text-muted">{description}</p>
                 ) : null}

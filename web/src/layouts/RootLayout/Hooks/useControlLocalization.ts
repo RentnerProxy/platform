@@ -1,8 +1,20 @@
 import type { InputMessages } from '@rentnerkev/inputs'
-import type { SelectMessages } from '@rentnerkev/select'
+import type { SelectLocale, SelectMessages } from '@rentnerkev/select'
 import { useMemo } from 'react'
 
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
+import type { AppLanguage } from '@/shared/Language/Types/language.types.ts'
+
+const selectLocales: Record<AppLanguage, SelectLocale> = {
+    en: 'en',
+    de: 'de',
+    es: 'es',
+    fr: 'fr',
+    it: 'en',
+    pt: 'en',
+    nl: 'en',
+    pl: 'en',
+}
 
 export default function useControlLocalization() {
     const { language, t } = useTranslationStore()
@@ -50,5 +62,5 @@ export default function useControlLocalization() {
         [t],
     )
 
-    return { language, t, inputMessages, selectMessages }
+    return { language, t, inputMessages, selectLocale: selectLocales[language], selectMessages }
 }

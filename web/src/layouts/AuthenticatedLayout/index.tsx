@@ -51,7 +51,7 @@ export default function AuthenticatedLayout({ user, sessionId }: AuthenticatedRo
                         <CertificateJobProgressObserver permissions={user.permissions} />
                         <InputProvider locale={state.language} messages={state.inputMessages}>
                             <SelectProvider
-                                locale="en"
+                                locale={state.selectLocale}
                                 messages={state.selectMessages}
                                 searchable={false}
                                 {...(state.selectNonce ? { nonce: state.selectNonce } : {})}

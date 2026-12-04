@@ -206,6 +206,41 @@ test('updates drawn nodes in place and keeps the tree when a batch is rejected',
     expect(container.textContent).toBe('')
 })
 
+test('requires a new press when confirmation is removed and restored', async () => {
+    const { apply, onEvent } = await mount()
+    const confirm = {
+        heading: 'Pause checks?',
+        description: 'No checks run while paused.',
+        confirmLabel: 'Confirm pause',
+    }
+    expect(
+        await apply([
+            [
+                0,
+                '~',
+                element('1', 'ui-button', {
+                    properties: { label: 'Pause', confirm },
+                    eventListeners: { press: true },
+                }),
+                0,
+            ],
+        ]),
+    ).toBe(true)
+    await act(async () => button('Pause')?.click())
+    expect(button('Confirm pause')).toBeDefined()
+
+    expect(await apply([[3, '1', 'confirm', null]])).toBe(true)
+    expect(button('Confirm pause')).toBeUndefined()
+    expect(await apply([[3, '1', 'confirm', confirm]])).toBe(true)
+    expect(button('Confirm pause')).toBeUndefined()
+    expect(onEvent).not.toHaveBeenCalled()
+
+    await act(async () => button('Pause')?.click())
+    await act(async () => button('Confirm pause')?.click())
+    expect(onEvent).toHaveBeenCalledTimes(1)
+    expect(onEvent).toHaveBeenLastCalledWith('1', 'press', {})
+})
+
 test('draws a loading state as the content skeleton and keeps its words for screen readers', async () => {
     const { container, apply } = await mount()
     // Before the first batch the platform shows the same skeleton while the app starts.

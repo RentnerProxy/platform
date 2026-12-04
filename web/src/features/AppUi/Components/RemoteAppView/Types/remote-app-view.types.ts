@@ -75,6 +75,7 @@ export interface RemoteTabsLogicResult {
 
 export interface RemoteFieldBinding<Value> {
     readonly value: Value
+    readonly resetCount: number | undefined
     readonly setValue: (value: Value) => void
     /** Saves the field's form, as Enter does in a single-line field of a native form. */
     readonly submit: () => void

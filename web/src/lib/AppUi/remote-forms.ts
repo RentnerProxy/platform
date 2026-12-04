@@ -8,6 +8,10 @@
 export type RemoteFormValue = string | number | boolean | null
 export type RemoteFormValues = Readonly<Record<string, RemoteFormValue>>
 
+export function readRemoteFormValue(values: RemoteFormValues, name: string) {
+    return Object.hasOwn(values, name) ? values[name] : undefined
+}
+
 /** The checks of one field, from its UI kit properties. */
 export type RemoteFieldRule =
     | {
@@ -41,6 +45,8 @@ export type RemoteFormProps = {
 
 export type RemoteFormState = RemoteFormProps & {
     readonly draft: RemoteFormValues
+    /** Changes when the app or the user resets the draft, even if its values stay the same. */
+    readonly resetCount: number
     readonly dirty: boolean
     readonly valid: boolean
     /** A submit was sent and the app has not answered with a form update yet. */
@@ -113,7 +119,9 @@ export function isRemoteFieldValid(rule: RemoteFieldRule, value: RemoteFormValue
 
 function sameValues(left: RemoteFormValues, right: RemoteFormValues) {
     const keys = new Set([...Object.keys(left), ...Object.keys(right)])
-    for (const key of keys) if (!Object.is(left[key], right[key])) return false
+    for (const key of keys)
+        if (!Object.is(readRemoteFormValue(left, key), readRemoteFormValue(right, key)))
+            return false
     return true
 }
 
@@ -121,11 +129,12 @@ type FormRecord = {
     props: RemoteFormProps | undefined
     draft: RemoteFormValues
     draftKinds: Map<string, RemoteFieldKind>
+    resetCount: number
     scope: string
     attachments: number
     fields: Map<
         string,
-        { readonly name: string; readonly rule: RemoteFieldRule; readonly writable: boolean }
+        { readonly name: string; rule: RemoteFieldRule; readonly writable: boolean }
     >
     handlers: RemoteFormHandlers | undefined
     awaiting: boolean
@@ -149,13 +158,17 @@ export function createRemoteFormStore({
     function snapshot(form: FormRecord): RemoteFormState | undefined {
         const { props } = form
         if (!props) return undefined
-        const dirty = !sameValues(form.draft, props.values)
-        const valid = [...form.fields.values()].every(({ name, rule }) =>
-            isRemoteFieldValid(rule, form.draft[name]),
+        const fields = [...form.fields.values()]
+        const dirty =
+            !sameValues(form.draft, props.values) ||
+            fields.some(({ rule }) => rule.kind === 'number' && rule.unreadable)
+        const valid = fields.every(({ name, rule }) =>
+            isRemoteFieldValid(rule, readRemoteFormValue(form.draft, name)),
         )
         return {
             ...props,
             draft: form.draft,
+            resetCount: form.resetCount,
             dirty,
             valid,
             awaiting: form.awaiting,
@@ -185,6 +198,17 @@ export function createRemoteFormStore({
         form.timer = undefined
     }
 
+    function resetDraft(form: FormRecord, values: RemoteFormValues) {
+        form.draft = values
+        form.draftKinds.clear()
+        form.resetCount += 1
+        // The numeric fields will clear their local text on the next render.
+        for (const field of form.fields.values()) {
+            if (field.rule.kind === 'number' && field.rule.unreadable)
+                field.rule = { ...field.rule, unreadable: false }
+        }
+    }
+
     // The form and its fields can mount in either order.
     function ensure(id: string) {
         const existing = forms.get(id)
@@ -193,6 +217,7 @@ export function createRemoteFormStore({
             props: undefined,
             draft: {},
             draftKinds: new Map(),
+            resetCount: 0,
             scope: '',
             attachments: 0,
             fields: new Map(),
@@ -308,13 +333,13 @@ export function createRemoteFormStore({
             // Any update of the form answers a submit that is still awaited.
             settle(form)
             if (!previous || previous.version !== props.version) {
-                form.draft = props.values
-                form.draftKinds.clear()
+                resetDraft(form, props.values)
             } else if (!sameValues(previous.values, props.values)) {
                 // Fields the user left untouched follow the new saved values.
                 const rebased: Record<string, RemoteFormValue> = { ...props.values }
                 for (const [name, value] of Object.entries(form.draft))
-                    if (!Object.is(value, previous.values[name])) rebased[name] = value
+                    if (!Object.is(value, readRemoteFormValue(previous.values, name)))
+                        rebased[name] = value
                 form.draft = rebased
             }
             form.props = props
@@ -346,7 +371,7 @@ export function createRemoteFormStore({
 
         setValue(id: string, name: string, value: RemoteFormValue, kind: RemoteFieldKind) {
             const form = forms.get(id)
-            if (!form?.props || Object.is(form.draft[name], value)) return
+            if (!form?.props || Object.is(readRemoteFormValue(form.draft, name), value)) return
             form.draft = { ...form.draft, [name]: value }
             form.draftKinds.set(name, kind)
             changed(form)
@@ -356,11 +381,16 @@ export function createRemoteFormStore({
         discard(id: string) {
             const form = forms.get(id)
             carried.delete(id)
-            if (!form?.props || form.draft === form.props.values) return
-            form.draft = form.props.values
-            form.draftKinds.clear()
+            if (!form?.props) return
+            const previous = form.snapshot
+            resetDraft(form, form.props.values)
             changed(form)
-            notifyChange(form)
+            if (
+                previous?.draft !== form.draft ||
+                previous?.dirty ||
+                previous?.valid !== form.snapshot?.valid
+            )
+                notifyChange(form)
         },
 
         /** Sends the draft to the app when the form may be saved; reports whether it did. */
@@ -378,7 +408,7 @@ export function createRemoteFormStore({
             return true
         },
 
-        /** The fields the user changed and did not save, per form, for the next generation. */
+        /** Changed field values for the next generation. Incomplete numeric text stays local. */
         unsavedDrafts(): RemoteFormDrafts {
             const drafts = new Map<string, CarriedFields>()
             for (const [id, form] of forms) {
@@ -386,8 +416,11 @@ export function createRemoteFormStore({
                 if (!props) continue
                 const changedFields = new Map<string, CarriedField>()
                 for (const [name, kind] of form.draftKinds) {
-                    const value = form.draft[name]
-                    if (value !== undefined && !Object.is(value, props.values[name]))
+                    const value = readRemoteFormValue(form.draft, name)
+                    if (
+                        value !== undefined &&
+                        !Object.is(value, readRemoteFormValue(props.values, name))
+                    )
                         changedFields.set(name, { value, kind })
                 }
                 if (changedFields.size > 0) drafts.set(id, Object.fromEntries(changedFields))

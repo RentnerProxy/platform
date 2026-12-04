@@ -65,6 +65,27 @@ describe('remote field checks', () => {
 })
 
 describe('remote form drafts', () => {
+    test('checks missing field names as absent and keeps their own submitted values', () => {
+        const { store, submit, change } = form()
+        const rule = { kind: 'text', required: false } as const
+        store.registerField('policy', '8', 'toString', rule, true)
+        store.registerField('policy', '9', 'constructor', rule, true)
+        expect(store.get('policy')?.valid).toBe(true)
+
+        store.setValue('policy', 'toString', 'Display name', 'text')
+        store.sync(
+            'policy',
+            { ...saved, values: { ...saved.values, constructor: 'Builder' } },
+            { submit, change },
+        )
+        expect(store.submit('policy')).toBe(true)
+        expect(submit).toHaveBeenLastCalledWith(
+            { ...saved.values, toString: 'Display name', constructor: 'Builder' },
+            'v1',
+        )
+        store.sync('policy', { ...saved, version: 'v2' }, { submit, change })
+    })
+
     test('starts clean, tracks the draft and tells the app about changes', () => {
         const { store, change } = form()
         expect(store.get('policy')).toMatchObject({
@@ -126,6 +147,28 @@ describe('remote form drafts', () => {
             domain: 'www.example.com',
             enabled: true,
         })
+    })
+
+    test('guards an incomplete numeric edit without carrying it to the next generation', () => {
+        const { store, change } = form()
+        store.registerField('policy', '7', 'interval', { ...intervalRule, unreadable: true }, true)
+        expect(store.get('policy')).toMatchObject({
+            draft: saved.values,
+            dirty: true,
+            valid: false,
+            canSubmit: false,
+        })
+        expect(store.blocksClose('dialog')).toBe(true)
+        expect(store.unsavedDrafts().size).toBe(0)
+
+        store.discard('policy')
+        expect(store.get('policy')).toMatchObject({
+            draft: saved.values,
+            dirty: false,
+            valid: true,
+        })
+        expect(store.blocksClose('dialog')).toBe(false)
+        expect(change).toHaveBeenLastCalledWith(saved.values, false, true)
     })
 
     test('never saves read-only, pending, conflicting or unheard forms', () => {

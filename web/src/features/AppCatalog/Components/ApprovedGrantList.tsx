@@ -10,7 +10,7 @@ import {
 } from '@/lib/AppCatalog/grantApproval.ts'
 import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
-import useCatalogProxyHosts from '../Hooks/useCatalogProxyHosts.ts'
+import { useCatalogProxyHostsById } from '../Hooks/useCatalogProxyHosts.ts'
 import type { CatalogInstallationView } from '../Types/app-catalog.types.ts'
 
 /** The access the Owner approved for the installed release, each revocable on its own. */
@@ -28,9 +28,11 @@ export default function ApprovedGrantList({
         (left, right) =>
             Number(isSupportGrant(left.capability)) - Number(isSupportGrant(right.capability)),
     )
-    const { hostnames } = useCatalogProxyHosts(
-        grants.some((grant) => isSelectableGrant(grant.capability)),
-    )
+    const hostIds = grants
+        .filter(({ capability }) => isSelectableGrant(capability))
+        .map(({ resourceId }) => resourceId)
+    const { hosts } = useCatalogProxyHostsById(true, hostIds)
+    const hostnames = new Map(hosts.map(({ id, hostname }) => [id, hostname]))
     if (grants.length === 0) return null
     const revocable = canRevokeGrants(app.installation)
     const label = (grant: CatalogGrant) => {

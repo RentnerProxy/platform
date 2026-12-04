@@ -388,6 +388,7 @@
                 "empty": "Non ci sono ancora host proxy da selezionare.",
                 "required": "Seleziona almeno un host proxy.",
                 "loadFailed": "Impossibile caricare gli host proxy.",
+                "loadMore": "Carica altri host proxy",
                 "disabled": "{{hostname}} (inattivo)",
                 "all": "Tutti gli host proxy",
                 "allHint": "L’app riceve questa autorizzazione anche per gli host proxy creati in seguito.",

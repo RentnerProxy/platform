@@ -23,7 +23,7 @@ export default function useAuthenticatedLayoutLogic(
     const logout = useLogout()
     const theme = useThemeMode(user.themeMode)
     const navigationGroups = useNavigationGroupPreferences(user)
-    const { language, t, inputMessages, selectMessages } = useControlLocalization()
+    const { language, t, inputMessages, selectLocale, selectMessages } = useControlLocalization()
 
     return {
         state: {
@@ -39,6 +39,7 @@ export default function useAuthenticatedLayoutLogic(
             navigationGroupPreferences: navigationGroups.preferences,
             language,
             inputMessages,
+            selectLocale,
             selectMessages,
             selectNonce: getClientCspNonce(),
             toastMessages: {

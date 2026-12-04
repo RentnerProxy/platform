@@ -7,6 +7,7 @@ import { Modal } from '@/shared/Modal/index.tsx'
 import { ModalActionButton } from '@/shared/Modal/Components/ModalActions.tsx'
 import Tabs from '@/shared/Tabs/index.tsx'
 import { AppDialogSurfaceContext } from '../../../appDialogSurfaceContext.ts'
+import { AppPageHeadingContext } from '../../../appPageHeadingContext.ts'
 import useAppDialogEscape from '../../../Hooks/useAppDialogEscape.ts'
 import type { AppDialogSurface } from '../../../Types/app-dialog-surface.types.ts'
 import AppDialogCloseConfirmation from '../../AppDialogCloseConfirmation.tsx'
@@ -176,6 +177,7 @@ function RemoteEmbeddedDialog({
 }
 
 export function RemoteTabs({ entry, children, emit }: RemoteElementProps) {
+    const { t } = useTranslationStore()
     const { label } = useRemoteProperties(uiKitCatalog['ui-tabs'].properties, entry)
     const { state, handler } = useRemoteTabsLogic(entry, emit)
     const dialog = useContext(RemoteDialogContext)
@@ -191,6 +193,7 @@ export function RemoteTabs({ entry, children, emit }: RemoteElementProps) {
                 variant={inNavigation ? 'plain' : 'bordered'}
                 idPrefix={state.idPrefix}
                 label={label}
+                invalidLabel={t('admin.proxyHosts.form.tabs.hasErrors')}
                 items={state.items}
                 value={state.selected}
                 onChange={handler.handleChange}
@@ -203,16 +206,20 @@ export function RemoteTabs({ entry, children, emit }: RemoteElementProps) {
 export function RemoteTabPanel({ entry, children }: RemoteElementProps) {
     const { value } = useRemoteProperties(uiKitCatalog['ui-tab-panel'].properties, entry)
     const tabs = useContext(RemoteTabsContext)
+    const page = useContext(AppPageHeadingContext)
     if (!tabs) return null
+    const hidden = tabs.selected !== value
     return (
         <section
             role="tabpanel"
             id={`${tabs.idPrefix}-panel-${value}`}
             aria-labelledby={`${tabs.idPrefix}-tab-${value}`}
-            hidden={tabs.selected !== value}
+            hidden={hidden}
             tabIndex={0}
         >
-            <div className="grid min-w-0 gap-4">{children}</div>
+            <AppPageHeadingContext value={hidden ? null : page}>
+                <div className="grid min-w-0 gap-4">{children}</div>
+            </AppPageHeadingContext>
         </section>
     )
 }

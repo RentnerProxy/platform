@@ -1,7 +1,10 @@
 import { uiKitCatalog } from '@rentnerproxy/app-contracts'
+import { useContext, useId, useLayoutEffect } from 'react'
 
 import PageHeader from '@/shared/Management/PageHeader.tsx'
+import { AppPageHeadingContext } from '../../../appPageHeadingContext.ts'
 import useRemoteProperties from '../Hooks/useRemoteProperties.ts'
+import { RemoteDialogContext } from '../remoteElementContexts.ts'
 import type { RemoteElementProps } from '../Types/remote-app-view.types.ts'
 import RemoteUiIcon from './RemoteUiIcon.tsx'
 
@@ -74,10 +77,19 @@ export function RemotePageHeader({ entry, slots }: RemoteElementProps) {
         uiKitCatalog['ui-page-header'].properties,
         entry,
     )
+    const page = useContext(AppPageHeadingContext)
+    const dialog = useContext(RemoteDialogContext)
+    const id = useId()
+    const title = heading.trim() || undefined
+    const register = !dialog && title ? page?.register : undefined
+    // Replace the fallback before paint, and restore it when the visible header disappears.
+    useLayoutEffect(() => register?.(id), [id, register])
+    const primary = !dialog && (page === undefined || page?.primary === id)
     return (
         <PageHeader
             eyebrow={eyebrow}
-            title={heading}
+            title={title}
+            headingLevel={primary ? 1 : 2}
             description={description}
             action={slots.actions}
         />
