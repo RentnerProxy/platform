@@ -18,9 +18,11 @@ export async function distributionPayload(
     identity: DistributionRelease,
 ): Promise<readonly DistributionPayloadFile[]> {
     const release = parseDistributionRelease(identity)
-    for (const directory of [source, join(source, 'packaging'), join(source, 'packaging/linux')])
+    for (const directory of [source, join(source, 'packaging'), join(source, 'packaging/linux')]) {
+        // oxlint-disable-next-line no-await-in-loop -- Verify each parent before checking its child.
         if (!(await lstat(directory)).isDirectory())
             throw new Error('Invalid distribution source directory')
+    }
     const [unit, volume, cli, configuration, license] = await Promise.all([
         sourceText(source, 'packaging/linux/rentnerproxy.container.in'),
         sourceText(source, 'packaging/linux/rentnerproxy.volume'),

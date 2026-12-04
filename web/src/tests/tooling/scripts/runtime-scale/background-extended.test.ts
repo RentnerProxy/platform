@@ -17,7 +17,10 @@ const snapshot = (observations: number) =>
     })
 
 const boundedWait = async (check: () => Promise<boolean>, message: string) => {
-    for (let index = 0; index < 8; index++) if (await check()) return
+    for (let index = 0; index < 8; index++) {
+        // oxlint-disable-next-line no-await-in-loop -- Observe each poll in order and stop on success.
+        if (await check()) return
+    }
     throw new Error(message)
 }
 
