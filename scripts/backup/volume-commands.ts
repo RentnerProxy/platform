@@ -8,6 +8,10 @@ import {
 } from './app-state.ts'
 import { stateArchiveExclusions } from './controller-state-archive.ts'
 import { PORTABLE_APP_BACKUP_VERSION } from '../../web/src/config/compatibility.config.ts'
+import {
+    NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
+} from '../../web/src/config/notifications.config.ts'
 import { encodeCapturedInstallations } from './captured-inventory.ts'
 import type { CapturedInstallations } from './Types/captured-inventory.types.ts'
 
@@ -38,7 +42,7 @@ export function postgresRestoreCommand(validateOnly: boolean, backupDirectory = 
                   "    FROM rentnerproxy.system_settings WHERE key = 'notification_configuration_v1'",
                   ')',
                   "UPDATE rentnerproxy.system_settings AS settings SET value = jsonb_set(jsonb_set(jsonb_set(normalized.value, '{enabled}', 'false'::jsonb), '{pausedAfterRestore}', 'true'::jsonb), '{revision}', to_jsonb(least((normalized.value->>'revision')::bigint + 1, 4294967295))) FROM normalized WHERE settings.id = normalized.id;",
-                  "DELETE FROM rentnerproxy.system_settings WHERE key = 'notification_delivery_state_v1';",
+                  `DELETE FROM rentnerproxy.system_settings WHERE key IN ('${NOTIFICATION_STATE_KEY}', '${NOTIFICATION_STATE_METADATA_KEY}');`,
                   // The volume's root journal survives a database restore; explicitly rebase its rewound consumer once.
                   'INSERT INTO rentnerproxy.system_settings(key, value) VALUES (\'managed_backup_audit_cursor_v1\', \'{"storeId":null,"sequence":0,"restorePending":true}\'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();',
                   'RESTORE_NOTIFICATION_SQL',

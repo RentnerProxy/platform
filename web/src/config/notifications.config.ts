@@ -27,6 +27,7 @@ export const NOTIFICATION_SEVERITIES = ['warning', 'error', 'critical'] as const
 export const HOST_AVAILABILITY_HANDOVER_MS = 24 * 60 * 60 * 1_000
 export const NOTIFICATION_SETTINGS_KEY = 'notification_configuration_v1'
 export const NOTIFICATION_STATE_KEY = 'notification_delivery_state_v1'
+export const NOTIFICATION_STATE_METADATA_KEY = 'notification_delivery_metadata_v1'
 export const NOTIFICATION_SECRET_CONTEXT = 'rentnerproxy:notifications:v1:'
 export const NOTIFICATION_LIMITS = {
     channels: 16,

@@ -2,8 +2,8 @@
 import '@tanstack/react-start/server-only'
 
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, sql } from 'drizzle-orm'
-import { APP_INCIDENT_CAPABILITY } from '@/config/notifications.config.ts'
+import { and, eq, gt, inArray, sql } from 'drizzle-orm'
+import { APP_INCIDENT_CAPABILITY, NOTIFICATION_LIMITS } from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { PermissionKey } from '@/config/Types/permissions-config.types.ts'
 import {
@@ -226,6 +226,7 @@ export async function reconcileAppIncidentsInTransaction(
                 and(
                     inArray(appRuntimeGenerations.installationId, ids),
                     eq(appRuntimeGenerations.state, 'active'),
+                    gt(appRuntimeGenerations.leaseExpiresAt, new Date(now)),
                 ),
             ),
         pending.some((change) => change.continues !== undefined)
@@ -233,37 +234,39 @@ export async function reconcileAppIncidentsInTransaction(
             : null,
     ])
     const categories = new Map(active.map((row) => [row.id, row.categories]))
-    const invalid = new Set(
-        pending.filter(
-            ({ app, continues }) =>
-                !(
-                    unkeepableReason(app, facts) === undefined &&
-                    categories
-                        .get(app.installationId)
-                        ?.some(
-                            (category) =>
-                                category.id === app.categoryId &&
-                                category.resource === (app.resource ? 'proxyHost' : 'none'),
-                        ) &&
-                    (continues === undefined ||
-                        (monitoring?.owner === 'app' &&
-                            monitoring.installationId === app.installationId))
-                ),
-        ),
-    )
-    if (!invalid.size) return resolved
-    return {
-        ...resolved,
-        incidents: resolved.incidents.map((incident) => {
-            if (
-                incident.pendingAppChange?.kind !== 'open' ||
-                !invalid.has(incident.pendingAppChange)
-            )
-                return incident
+    let updated = false
+    const incidents = resolved.incidents.map((incident) => {
+        const change = incident.pendingAppChange
+        if (change?.kind !== 'open') return incident
+        const { app, continues } = change
+        const declared = categories.get(app.installationId)
+        if (
+            unkeepableReason(app, facts) !== undefined ||
+            (declared !== undefined &&
+                !declared.some(
+                    (category) =>
+                        category.id === app.categoryId &&
+                        category.resource === (app.resource ? 'proxyHost' : 'none'),
+                )) ||
+            (continues !== undefined &&
+                (monitoring?.owner !== 'app' || monitoring.installationId !== app.installationId))
+        ) {
+            updated = true
             const { pendingAppChange: _removed, ...kept } = incident
             return kept
-        }),
-    }
+        }
+        // A restart can leave the installation leased without an active generation.
+        // Keep its accepted assertion and recheck when a generation can confirm the category.
+        if (declared === undefined && change.dueAt <= now) {
+            updated = true
+            return {
+                ...incident,
+                pendingAppChange: { ...change, dueAt: now + NOTIFICATION_LIMITS.pollIntervalMs },
+            }
+        }
+        return incident
+    })
+    return updated ? { ...resolved, incidents } : resolved
 }
 
 /**

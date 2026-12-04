@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { eq, inArray, sql } from 'drizzle-orm'
-import { NOTIFICATION_SETTINGS_KEY, NOTIFICATION_STATE_KEY } from '@/config/notifications.config.ts'
+import {
+    NOTIFICATION_LIMITS,
+    NOTIFICATION_SETTINGS_KEY,
+    NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
+} from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
     appRuntimeGenerations,
@@ -40,11 +45,16 @@ import type {
     StoredNotificationConfiguration,
 } from '@/server/Notifications/Types/notification-internal.types.ts'
 import { readSubscribableAppIncidentCategoriesInTransaction } from '@/server/Notifications/app-incident-categories.repository.ts'
+import { storedNotificationStateSchema } from '@/server/Notifications/notification-state.validation.ts'
 import { removeEventApps } from '@/tests/Helpers/appHostEvents.ts'
 
 const enabled = process.env.RENTNERPROXY_DATABASE_INTEGRATION === '1' && getDatabaseUrl() !== null
 const integrationTest = enabled ? test : test.skip
-const notificationKeys = [NOTIFICATION_SETTINGS_KEY, NOTIFICATION_STATE_KEY]
+const notificationKeys = [
+    NOTIFICATION_SETTINGS_KEY,
+    NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
+]
 const incidents = { id: 'notifications.incidents.manage.v1', scope: 'installation' }
 const audit = { id: 'app.audit.record', scope: 'installation' }
 const publish = { id: 'notifications.publish.v1', scope: 'installation' }
@@ -197,6 +207,19 @@ async function configure(
 async function runtime() {
     const { db } = await import('@/db/index.ts')
     return (await db.transaction(readNotificationRuntime, { accessMode: 'read only' })).engine
+}
+
+/** Just the fixture's stored transition becomes due, without changing the engine clock. */
+async function makeAppIncidentTransitionDue() {
+    const { db } = await import('@/db/index.ts')
+    return db.transaction(async (transaction) => {
+        await lockNotificationConfiguration(transaction)
+        const stored = await lockNotificationRuntime(transaction)
+        const dueAt = Date.now()
+        stored.engine.incidents[0]!.pendingAppChange!.dueAt = dueAt
+        await writeNotificationRuntime(transaction, stored)
+        return dueAt
+    })
 }
 
 async function createHost() {
@@ -404,14 +427,7 @@ describe('app incidents through the App API', () => {
         const dueAt = (await runtime()).incidents[0]!.pendingAppChange!.dueAt
         expect(await readNextNotificationDeliveryAt()).toBe(dueAt)
         expect(await claimNextNotificationDelivery()).toBeNull()
-        // Move only the stored fixture's deadline to the worker's current clock.
-        const { db } = await import('@/db/index.ts')
-        await db.transaction(async (transaction) => {
-            await lockNotificationConfiguration(transaction)
-            const stored = await lockNotificationRuntime(transaction)
-            stored.engine.incidents[0]!.pendingAppChange!.dueAt = Date.now()
-            await writeNotificationRuntime(transaction, stored)
-        })
+        await makeAppIncidentTransitionDue()
         const recovery = await claimNextNotificationDelivery()
         expect(recovery?.payload).toMatchObject({
             type: 'recovery',
@@ -492,6 +508,65 @@ describe('app incidents through the App API', () => {
         expect(rows).toEqual([{ kind: 'incident' }])
         expect((await runtime()).incidents).toHaveLength(1)
     })
+
+    integrationTest(
+        'a legacy v1 write invalidates the transition and reserve sidecar',
+        async () => {
+            const { db } = await import('@/db/index.ts')
+            const app = await install()
+            expect((await app.incident('outage', open(), 'open')).status).toBe(204)
+            const critical = open({ severity: 'critical' })
+            expect((await app.incident('outage', critical, 'defer')).status).toBe(204)
+            const reservation = {
+                count: NOTIFICATION_LIMITS.platformDeliveryReserve + 1,
+                expiresAt: Date.now() + NOTIFICATION_LIMITS.backupDeliveryReservationMs,
+            }
+            await db.transaction(async (transaction) => {
+                await lockNotificationConfiguration(transaction)
+                const stored = await lockNotificationRuntime(transaction)
+                stored.engine.backupDeliveryReservation = reservation
+                await writeNotificationRuntime(transaction, stored)
+            })
+
+            const current = await runtime()
+            expect(current.backupDeliveryReservation).toEqual(reservation)
+            expect(current.incidents[0]?.pendingAppChange).toMatchObject({
+                kind: 'open',
+                severity: 'critical',
+            })
+            const [base] = await db
+                .select({
+                    value: systemSettings.value,
+                    engine: sql`${systemSettings.value}->'engine'`,
+                })
+                .from(systemSettings)
+                .where(eq(systemSettings.key, NOTIFICATION_STATE_KEY))
+            expect(storedNotificationStateSchema.safeParse(current).success).toBe(false)
+            const legacyEngine = storedNotificationStateSchema.parse(base?.engine)
+            expect(legacyEngine).not.toHaveProperty('backupDeliveryReservation')
+            expect(legacyEngine.incidents[0]).not.toHaveProperty('pendingAppChange')
+
+            // The previous image can persist the same JSON without touching the extra row.
+            await db
+                .update(systemSettings)
+                .set({ value: sql`${base!.value}`, updatedAt: new Date() })
+                .where(eq(systemSettings.key, NOTIFICATION_STATE_KEY))
+            const storedMetadata = () =>
+                db
+                    .select({ id: systemSettings.id })
+                    .from(systemSettings)
+                    .where(eq(systemSettings.key, NOTIFICATION_STATE_METADATA_KEY))
+            expect(await storedMetadata()).toHaveLength(1)
+            expect(await runtime()).toEqual(legacyEngine)
+            await db.transaction(async (transaction) => {
+                await lockNotificationConfiguration(transaction)
+                const stored = await lockNotificationRuntime(transaction)
+                expect(stored.engine).toEqual(legacyEngine)
+                await writeNotificationRuntime(transaction, stored)
+            })
+            expect(await storedMetadata()).toHaveLength(0)
+        },
+    )
 
     integrationTest(
         'a host incident needs a covering grant before the host is checked',
@@ -673,6 +748,9 @@ describe('app incidents through the App API', () => {
         const app = await install()
         expect((await app.incident('disk-full', open(), 'crash-1')).status).toBe(204)
         await drain()
+        const escalation = open({ severity: 'critical' })
+        expect((await app.incident('disk-full', escalation, 'crash-2')).status).toBe(204)
+        expect((await runtime()).incidents[0]?.pendingAppChange?.kind).toBe('open')
         // No retire arrives: the active generation simply stops renewing its lease.
         const { db } = await import('@/db/index.ts')
         await db
@@ -682,19 +760,33 @@ describe('app incidents through the App API', () => {
         const recovery = await claimNextNotificationDelivery()
         expect(recovery?.payload).toMatchObject({
             type: 'recovery',
+            severity: 'info',
             app: { resolution: 'appStopped' },
         })
+        expect((await runtime()).incidents[0]?.pendingAppChange).toBeUndefined()
     })
 
     integrationTest(
-        'a restart retires the running generation first and keeps the incident open',
+        'a restart preserves an accepted escalation until the successor can confirm it',
         async () => {
             const app = await install()
             expect((await app.incident('disk-full', open(), 'restart-1')).status).toBe(204)
             await drain()
+            const escalation = open({ severity: 'critical' })
+            expect((await app.incident('disk-full', escalation, 'restart-2')).status).toBe(204)
+            const pending = (await runtime()).incidents[0]!.pendingAppChange
+            expect(pending).toMatchObject({ kind: 'open', severity: 'critical' })
             // The core retires the running generation before it registers the next one.
             expect((await app.control('retire')).status).toBe(204)
             expect(await claimNextNotificationDelivery()).toBeNull()
+            expect((await runtime()).incidents[0]?.pendingAppChange).toEqual(pending)
+            const dueAt = await makeAppIncidentTransitionDue()
+            expect(await claimNextNotificationDelivery()).toBeNull()
+            const waiting = (await runtime()).incidents[0]!
+            expect(waiting).toMatchObject({ recoveredAt: null, severity: 'error' })
+            expect(waiting.pendingAppChange?.dueAt).toBeGreaterThan(dueAt)
+            expect(await readNextNotificationDeliveryAt()).toBe(waiting.pendingAppChange!.dueAt)
+
             const next = await install({
                 installationId: app.identity.installationId,
                 generation: 2,
@@ -702,8 +794,50 @@ describe('app incidents through the App API', () => {
                 grants: (installationId) => [grant(incidents, installationId)],
             })
             expect(next.identity.generation).toBe(2)
+            await makeAppIncidentTransitionDue()
+            expect(await claimNextNotificationDelivery()).toMatchObject({
+                payload: { type: 'incident', severity: 'critical' },
+            })
+            const matured = (await runtime()).incidents[0]
+            expect(matured).toMatchObject({ recoveredAt: null, severity: 'critical' })
+            expect(matured?.pendingAppChange).toBeUndefined()
+            expect((await next.incident('disk-full', escalation, 'restart-2')).status).toBe(204)
+            expect((await runtime()).incidents[0]).toEqual(matured)
+        },
+    )
+
+    integrationTest(
+        'an active successor can retire a pending category without closing the incident',
+        async () => {
+            const host = await createHost()
+            const grants = (id: string) => [grant(incidents, id), grant(readHosts, host.id)]
+            const app = await install({ grants })
+            expect((await app.incident('outage', open(), 'original')).status).toBe(204)
+            await drain()
+            const rebind = open({ category: 'upstream', resourceId: host.id })
+            expect((await app.incident('outage', rebind, 'rebind')).status).toBe(204)
+            expect((await app.control('retire')).status).toBe(204)
             expect(await claimNextNotificationDelivery()).toBeNull()
-            expect((await runtime()).incidents[0]?.recoveredAt).toBeNull()
+            expect((await runtime()).incidents[0]?.pendingAppChange).toMatchObject({
+                app: { categoryId: 'upstream' },
+            })
+
+            await install({
+                installationId: app.identity.installationId,
+                generation: 2,
+                uid: app.identity.uid,
+                categories: [categories[0]],
+                grants,
+            })
+            await makeAppIncidentTransitionDue()
+            expect(await claimNextNotificationDelivery()).toBeNull()
+            const state = await runtime()
+            expect(state.incidents).toHaveLength(1)
+            expect(state.incidents[0]).toMatchObject({
+                recoveredAt: null,
+                app: { categoryId: 'disk', resource: null },
+            })
+            expect(state.incidents[0]?.pendingAppChange).toBeUndefined()
         },
     )
 
