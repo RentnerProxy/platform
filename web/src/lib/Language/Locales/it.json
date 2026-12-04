@@ -422,6 +422,11 @@
             "close": "Chiudi"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Chiudi comunque",
+                "discardWarning": "Le modifiche non salvate potrebbero andare perse. Un salvataggio in corso potrebbe ancora completarsi.",
+                "unansweredClose": "La finestra di dialogo è ancora aperta. Vuoi chiuderla ora?"
+            },
             "states": {
                 "loading": "Caricamento…",
                 "empty": "Ancora niente qui",

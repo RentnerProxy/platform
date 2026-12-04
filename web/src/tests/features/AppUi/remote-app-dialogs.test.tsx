@@ -188,6 +188,121 @@ async function click(target: HTMLElement | undefined) {
     await act(async () => target.click())
 }
 
+async function escape(target: HTMLElement | undefined) {
+    if (!target) throw new Error('No dialog to dismiss.')
+    await act(async () =>
+        target.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        ),
+    )
+}
+
+test('closes a standalone dialog without a listener and lets the app reopen it', async () => {
+    const store = createRemoteUiStore()
+    await render(<RemoteAppView store={store} onEvent={onEvent} />)
+    await apply(store, [
+        [
+            0,
+            '~',
+            element('1', 'ui-dialog', {
+                properties: { heading: 'No close listener' },
+            }),
+            0,
+        ],
+    ])
+    expect(button('Close dialog')?.disabled).toBe(false)
+    await click(button('Close dialog'))
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(onEvent).not.toHaveBeenCalled()
+
+    await apply(store, [[3, '1', 'heading', 'New title']])
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await apply(store, [[3, '1', 'open', false]])
+    await apply(store, [[3, '1', 'open', true]])
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('New title')
+})
+
+test('offers a local close if an app ignores the close event', async () => {
+    const store = createRemoteUiStore()
+    await render(<RemoteAppView store={store} onEvent={onEvent} />)
+    await apply(store, [
+        [
+            0,
+            '~',
+            element('1', 'ui-dialog', {
+                properties: { heading: 'Unanswered close' },
+                eventListeners: { close: true },
+            }),
+            0,
+        ],
+    ])
+    await click(button('Close dialog'))
+    expect(onEvent).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Unanswered close')
+    expect(button('Close anyway')).toBeUndefined()
+    await act(async () => Bun.sleep(2_050))
+    await click(button('Close anyway'))
+    const dialogs = [...document.querySelectorAll('[role="dialog"]')]
+    expect(dialogs).toHaveLength(2)
+    const confirmButton = [...(dialogs.at(-1)?.querySelectorAll('button') ?? [])].find(
+        (candidate) => candidate.textContent?.trim() === 'Close anyway',
+    )
+    await click(confirmButton)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(onEvent).toHaveBeenCalledTimes(1)
+})
+
+test('guards the fallback close and asks before leaving a pending app save', async () => {
+    const store = createRemoteUiStore()
+    frameStore = store
+    const onOpenChange = mock(() => {})
+    await render(
+        <AppHostActionDialog
+            open
+            installationId={app.installationId}
+            actionId="monitor"
+            hostId="2f9c4b1e-6a3d-4e8f-9b7c-0d1e2f3a4b5c"
+            hostDomains={['app.example.com']}
+            onOpenChange={onOpenChange}
+        />,
+    )
+    await apply(store, [
+        [
+            0,
+            '~',
+            element('1', 'ui-dialog', {
+                properties: { heading: 'Saving settings' },
+                eventListeners: { close: true },
+                children: [
+                    element('7', 'ui-form', {
+                        properties: {
+                            id: 'policy',
+                            values: savedValues,
+                            version: 'v1',
+                            pending: true,
+                        },
+                    }),
+                ],
+            }),
+            0,
+        ],
+    ])
+    expect(button('Close')?.disabled).toBe(true)
+    expect(button('Close dialog')?.disabled).toBe(true)
+    await click(button('Close'))
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    await escape(button('Close dialog'))
+    expect(document.body.textContent).toContain('A save already in progress may still finish.')
+    await click(button('Cancel'))
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    await escape(button('Close dialog'))
+    await click(button('Close anyway'))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(onEvent).not.toHaveBeenCalled()
+})
+
 test('draws an app dialog with platform tabs, a held draft and the footer guard', async () => {
     const store = createRemoteUiStore()
     await render(<RemoteAppView store={store} onEvent={onEvent} />)

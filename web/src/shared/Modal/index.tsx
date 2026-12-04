@@ -38,6 +38,7 @@ export function Modal({
     fixedHeight = false,
     height = 'default',
     navigation,
+    onBlockedEscape,
     onOpenAutoFocus,
     onClosed,
     size = 'md',
@@ -50,6 +51,7 @@ export function Modal({
         handler,
     } = useModalLogic({
         closeDisabled,
+        onBlockedEscape,
         onOpenAutoFocus,
         onOpenChange,
         onClosed,

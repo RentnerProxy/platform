@@ -14,6 +14,7 @@ import AppFrameView from './Components/AppFrameView.tsx'
 import PooledAppFrameView from './Components/PooledAppFrameView.tsx'
 import type { AppFrameSource as OpenedSource } from './Types/app-frame-view.types.ts'
 import AppContentSkeleton from './Components/AppContentSkeleton.tsx'
+import AppViewErrorBoundary from './Components/AppViewErrorBoundary.tsx'
 
 type FrameProps = {
     app: AppUiSummary
@@ -49,9 +50,10 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
     if (!sessionId) return null
 
     // Routing updates the open document through the bridge.
+    const retry = () => setAttempt((previous) => previous + 1)
     return (
         <AppDraftHandoffContext value={handoff}>
-            <AppUiMount
+            <AppViewErrorBoundary
                 key={JSON.stringify([
                     sessionId,
                     app.installationId,
@@ -60,15 +62,19 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
                     hostId,
                     attempt,
                 ])}
-                sessionId={sessionId}
-                app={app}
-                slot={slot}
-                hostId={hostId}
-                route={current}
-                fill={fill}
-                onNavigate={onNavigate ?? setLocalRoute}
-                onRetry={() => setAttempt((previous) => previous + 1)}
-            />
+                onRetry={retry}
+            >
+                <AppUiMount
+                    sessionId={sessionId}
+                    app={app}
+                    slot={slot}
+                    hostId={hostId}
+                    route={current}
+                    fill={fill}
+                    onNavigate={onNavigate ?? setLocalRoute}
+                    onRetry={retry}
+                />
+            </AppViewErrorBoundary>
         </AppDraftHandoffContext>
     )
 }

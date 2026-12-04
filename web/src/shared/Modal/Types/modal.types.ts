@@ -11,6 +11,7 @@ export interface ModalProps {
     readonly fixedHeight?: boolean
     readonly height?: ModalHeight
     readonly navigation?: ReactNode
+    readonly onBlockedEscape?: (() => void) | undefined
     readonly onOpenAutoFocus?: ((event: PreventableEvent) => void) | undefined
     readonly onClosed?: (() => void) | undefined
     readonly onOpenChange: (open: boolean) => void
@@ -47,6 +48,7 @@ export interface ConfirmDialogLogicResult {
 }
 export interface UseModalLogicParams {
     readonly closeDisabled: boolean
+    readonly onBlockedEscape?: (() => void) | undefined
     readonly onOpenAutoFocus?: ((event: PreventableEvent) => void) | undefined
     readonly onClosed?: (() => void) | undefined
     readonly onOpenChange: (open: boolean) => void
