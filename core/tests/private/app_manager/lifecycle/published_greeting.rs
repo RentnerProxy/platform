@@ -548,6 +548,13 @@ async fn privileged_published_greeting_lifecycle() {
     assert_eq!(uninstalled["version"], first.version);
     assert_eq!(uninstalled["archiveSha256"], first.archive_sha256);
     assert_eq!(fs::read(&retained_data).unwrap(), data_before_removal);
+    let uid_runtime =
+        Path::new(crate::app_ipc::APP_ROOT).join(retained_uid.as_u64().unwrap().to_string());
+    assert!(
+        !uid_runtime
+            .join(format!(".{first_generation}.lock"))
+            .exists()
+    );
     wait_catalog_state("ready").await;
     let reinstall_target = json!({
         "version": first.version,
@@ -778,6 +785,22 @@ async fn privileged_published_greeting_lifecycle() {
         PERSISTED_GREETING
     );
 
+    invoke(&controller, &["discard", &installation_id, "previous"])
+        .await
+        .unwrap();
+    assert!(!update_archive.exists());
+    assert!(!update_package.exists());
+    assert!(
+        !store
+            .join("packages")
+            .join(format!(".verified-v2-{}.json", second.archive_sha256))
+            .exists()
+    );
+    let active_archive = store.join("archives").join(&first.archive_sha256);
+    let active_package = store.join("packages").join(&first.archive_sha256);
+    assert!(active_archive.is_file());
+    assert!(active_package.is_dir());
+
     // Uninstall and the separately requested data purge are local and work offline.
     let restarted = running_installation(&offline_listing, &installation_id);
     post_lifecycle(&lifecycle_request("uninstall", restarted, None)).await;
@@ -809,6 +832,8 @@ async fn privileged_published_greeting_lifecycle() {
         Path::new(&format!("/var/lib/rentnerproxy/apps/{uid}"))
     );
     assert!(!app_directory.exists(), "purge must erase the app data");
+    assert!(!active_archive.exists());
+    assert!(!active_package.exists());
     halt(&mut manager).await;
     authority.kill().await.unwrap();
 

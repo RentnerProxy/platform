@@ -7,6 +7,7 @@ import { appRpcLimits } from './contract.ts'
 import { createAppRuntimeGateway } from './gateway.server.ts'
 import { manageAppRuntime } from './management.server.ts'
 import { createAppProxyOperationWorker } from './operations.server.ts'
+import { createAppRuntimeRetentionWorker } from './retention.server.ts'
 import { executeAppRuntimeCall } from './services.server.ts'
 
 const socketPath = '/run/rentnerproxy/app-api/web.sock'
@@ -26,6 +27,7 @@ async function removeStaleSocket(): Promise<void> {
 export function createAppRuntimeWorker() {
     const shutdown = new AbortController()
     const operationWorker = createAppProxyOperationWorker()
+    const retentionWorker = createAppRuntimeRetentionWorker()
     let stopServer: (() => Promise<void>) | undefined
     return {
         async start() {
@@ -55,10 +57,15 @@ export function createAppRuntimeWorker() {
                 await removeStaleSocket()
             }
             operationWorker.start()
+            retentionWorker.start()
         },
         async stop() {
             shutdown.abort()
-            await settleWorkerTasks([stopServer?.() ?? null, operationWorker.stop()])
+            await settleWorkerTasks([
+                stopServer?.() ?? null,
+                operationWorker.stop(),
+                retentionWorker.stop(),
+            ])
         },
     }
 }

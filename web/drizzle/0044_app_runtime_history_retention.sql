@@ -1,0 +1,4 @@
+ALTER TABLE "rentnerproxy"."app_runtime_generations" ADD COLUMN "retired_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "rentnerproxy"."app_runtime_operations" ADD COLUMN "history_updated_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "app_runtime_generations_retention_idx" ON "rentnerproxy"."app_runtime_generations" USING btree ("retired_at","installation_id","generation") WHERE "rentnerproxy"."app_runtime_generations"."state" = 'revoked';--> statement-breakpoint
+CREATE INDEX "app_runtime_operations_retention_idx" ON "rentnerproxy"."app_runtime_operations" USING btree ("history_updated_at","id") WHERE "rentnerproxy"."app_runtime_operations"."status" in ('cancelled', 'succeeded', 'failed');

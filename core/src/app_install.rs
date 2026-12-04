@@ -25,6 +25,11 @@ pub(crate) mod recovery;
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
+mod retention;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 pub(crate) use recovery::ReleaseListing;
 #[cfg(all(
     target_os = "linux",

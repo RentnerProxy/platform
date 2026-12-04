@@ -36,7 +36,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     io::AsyncWriteExt,
@@ -52,6 +52,8 @@ const DRAIN_IO_BUDGET: Duration = Duration::from_millis(17_250);
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(17_750);
 const SCAN_ADMISSION_MARGIN: Duration = Duration::from_millis(50);
 const WRITER_BUDGET: Duration = Duration::from_secs(11);
+const PACKAGE_SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const ORPHAN_PACKAGE_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whether an activation may run the declared data migrations of its release. Restarts,
 /// rollbacks and recovery only open data that the release can already read and write.
@@ -334,12 +336,24 @@ impl Manager {
             live.stop(mode, None).await?;
         }
         let writer = self.writer(slot.uid).await?;
+        let (uid, generation) = (slot.uid, slot.generation);
         if slot.pending_fence {
             Self::retire(&self.gateway, id, &slot).await?;
             slot.acknowledge_fence();
             self.journal.save(id, slot)?;
         }
+        Self::prune_generation_locks(uid, generation);
         Ok(writer)
+    }
+
+    fn prune_generation_locks(uid: u32, generation: u64) {
+        if let Err(error) = crate::app_ipc::filesystem::retire_generation_locks(
+            Path::new(crate::app_ipc::APP_ROOT),
+            uid,
+            generation,
+        ) {
+            eprintln!("Could not clean application generation locks: {error}");
+        }
     }
 
     async fn retire(gateway: &Gateway, id: &str, slot: &Slot) -> io::Result<()> {
@@ -942,23 +956,37 @@ impl Manager {
     ) -> io::Result<()> {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut package_sweep = tokio::time::interval(PACKAGE_SWEEP_INTERVAL);
+        package_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             self.publish_catalog(catalog)?;
             tokio::select! {
                 _ = tick.tick() => self.check_exits(None)?,
-                _ = catalog.refreshed() => self.prune_unlisted_releases().await?,
+                _ = package_sweep.tick() => {
+                    // This loop cannot sweep while stage is holding a package that the journal has not recorded.
+                    let cutoff = SystemTime::now().checked_sub(ORPHAN_PACKAGE_GRACE);
+                    self.prune_package_cache(self.package_cache_references(), BTreeSet::new(), cutoff).await;
+                }
+                _ = catalog.refreshed() => {
+                    let before = self.package_cache_references();
+                    self.prune_unlisted_releases().await?;
+                    self.prune_dropped_packages(before).await;
+                }
                 Some(job) = self.drains.join_next_with_id(), if !self.drains.is_empty() => {
                     self.report_exit(job).await?;
                 }
                 Some(request) = requests.recv() => {
+                    let before = self.package_cache_references();
                     match request {
                         catalog::Request::Install(selection) => {
                             let result = self.install_catalog(&selection).await;
+                            self.prune_dropped_packages(before).await;
                             self.publish_catalog(catalog)?;
                             catalog.finish(selection, result)?;
                         }
                         catalog::Request::Lifecycle(request) => {
                             let result = self.manage_lifecycle(&request).await;
+                            self.prune_dropped_packages(before).await;
                             self.publish_catalog(catalog)?;
                             catalog.finish_lifecycle(request, result)?;
                         }
@@ -967,6 +995,60 @@ impl Manager {
                 }
                 connection = listener.accept() => self.reply(connection?.0).await?,
             }
+        }
+    }
+
+    fn package_cache_references(&self) -> BTreeSet<String> {
+        self.journal
+            .slots()
+            .values()
+            .flat_map(|slot| {
+                [&slot.active, &slot.previous, &slot.candidate]
+                    .into_iter()
+                    .flatten()
+                    .map(|release| release.archive_sha256.clone())
+                    .chain(
+                        [&slot.removed_release, &slot.migrating]
+                            .into_iter()
+                            .flatten()
+                            .map(|release| release.archive_sha256.clone()),
+                    )
+            })
+            .collect()
+    }
+
+    async fn prune_dropped_packages(&self, before: BTreeSet<String>) {
+        let retained = self.package_cache_references();
+        let retired = before
+            .difference(&retained)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if !retired.is_empty() {
+            self.prune_package_cache(retained, retired, None).await;
+        }
+    }
+
+    async fn prune_package_cache(
+        &self,
+        retained: BTreeSet<String>,
+        retired: BTreeSet<String>,
+        orphan_cutoff: Option<SystemTime>,
+    ) {
+        // The manager already owns the journal lock. Backup and restore use the same lock order.
+        if self.journal.writable().is_err() {
+            return;
+        }
+        let config = self.config.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            Installer::open_appliance(config.as_deref())?.prune_package_cache(
+                &retained,
+                &retired,
+                orphan_cutoff,
+            )
+        })
+        .await;
+        if let Err(error) = result.map_err(io::Error::other).and_then(|result| result) {
+            eprintln!("Could not prune the application package cache: {error}");
         }
     }
 
@@ -1025,7 +1107,13 @@ impl Manager {
             Ok(Command::Stop { installation_id }) => {
                 return self.defer_stop(installation_id, stream).await;
             }
-            Ok(request) => self.execute(request).await,
+            Ok(Command::Status) => self.execute(Command::Status).await,
+            Ok(request) => {
+                let before = self.package_cache_references();
+                let result = self.execute(request).await;
+                self.prune_dropped_packages(before).await;
+                result
+            }
             Err(error) => Err(error),
         };
         Self::respond(&mut stream, result).await
@@ -1166,6 +1254,7 @@ impl Manager {
     fn begin_drain(&mut self, id: String, cutoff: Instant, mode: StopMode) -> io::Result<Id> {
         let slot = self.journal.slot(&id)?;
         let uid = slot.uid;
+        let generation = slot.generation;
         let path = self.journal.writer_path(uid);
         let fencing_authority = slot.pending_fence;
         let fence_database = fencing_authority && slot.database_provisioned;
@@ -1223,7 +1312,9 @@ impl Manager {
             );
             broker?;
             database?;
-            authority
+            authority?;
+            Self::prune_generation_locks(uid, generation);
+            Ok(())
         }));
         self.draining.insert(task.id(), drain);
         Ok(task.id())

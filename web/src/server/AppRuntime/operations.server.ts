@@ -357,10 +357,15 @@ export async function cancelAppOperation(
         signal?.throwIfAborted()
         if (principal.expiresAt.getTime() <= Date.now())
             throw new AppRuntimeAuthorityError('unauthorized')
-        if (row.status === 'accepted')
+        // A newly accepted cancel receipt must survive a full replay window, including on an
+        // already-terminal operation. A running operation gets a later stamp on completion.
+        if (row.status !== 'running')
             await transaction
                 .update(appRuntimeOperations)
-                .set({ status: 'cancelled' })
+                .set({
+                    ...(row.status === 'accepted' && { status: 'cancelled' as const }),
+                    historyUpdatedAt: sql`clock_timestamp()`,
+                })
                 .where(eq(appRuntimeOperations.id, operationId))
         await transaction
             .insert(appRuntimeOperationRequests)
@@ -492,7 +497,11 @@ async function claimAppProxyOperation(
             const failure = failureFields(problem)
             await transaction
                 .update(appRuntimeOperations)
-                .set({ status: 'failed', failure: sql`${failure}` })
+                .set({
+                    status: 'failed',
+                    failure: sql`${failure}`,
+                    historyUpdatedAt: sql`clock_timestamp()`,
+                })
                 .where(
                     and(
                         eq(appRuntimeOperations.id, id),
@@ -633,12 +642,20 @@ async function reconcileClaim(
                     leaseExpiresAt: null,
                     ...(!signal.aborted &&
                         (confirmation === 'confirmed'
-                            ? { status: 'succeeded' as const }
+                            ? {
+                                  status: 'succeeded' as const,
+                                  historyUpdatedAt: sql`clock_timestamp()`,
+                              }
                             : confirmation === 'superseded'
-                              ? { status: 'failed' as const, failure: sql`${superseded}` }
+                              ? {
+                                    status: 'failed' as const,
+                                    failure: sql`${superseded}`,
+                                    historyUpdatedAt: sql`clock_timestamp()`,
+                                }
                               : {
                                     status: sql`case when ${confirmationExpired} then 'failed' else 'running' end`,
                                     failure: sql`case when ${confirmationExpired} then ${failure}::jsonb end`,
+                                    historyUpdatedAt: sql`case when ${confirmationExpired} then clock_timestamp() end`,
                                 })),
                 })
                 .where(reconciliationClaimFilter(claim))
