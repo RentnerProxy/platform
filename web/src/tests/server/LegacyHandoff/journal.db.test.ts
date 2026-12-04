@@ -421,7 +421,7 @@ integrationTest('invalid or incomplete exports never fence a domain', async () =
              }
              await rejects(db.transaction((transaction) =>
                  beginLegacyFeatureHandoffInTransaction(transaction, source, process.env.TEST_INSTALLATION_ID),
-             ))`,
+             ), { code: 'service_unavailable', message: 'Secret encryption is unavailable.' })`,
             {
                 cwd: new URL('../../../', import.meta.url),
                 env: {
