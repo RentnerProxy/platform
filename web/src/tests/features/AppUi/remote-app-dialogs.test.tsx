@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, test } from 'bun:test'
 import type { ReactElement } from 'react'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { AppDraftHandoffContext, draftHandoff } from '@/features/AppUi/appDraftHandoffContext.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import type { RemoteUiStore } from '@/lib/AppUi/remote-tree.ts'
 import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
@@ -420,18 +421,8 @@ test('fills the host action dialog with the app dialog instead of opening a seco
 })
 
 test('an app update keeps the unsaved draft and asks the user to check it', async () => {
-    const { AppDraftHandoffContext } = await import('@/features/AppUi/appDraftHandoffContext.ts')
-    let kept: Map<string, Record<string, unknown>> | undefined
-    const handoff = {
-        take: () => {
-            const drafts = kept
-            kept = undefined
-            return drafts as never
-        },
-        keep: (drafts: ReadonlyMap<string, Readonly<Record<string, unknown>>>) => {
-            kept = drafts.size > 0 ? new Map(drafts) : undefined
-        },
-    }
+    const kept = { current: null }
+    const handoff = draftHandoff('monitoring', kept)
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
@@ -457,7 +448,7 @@ test('an app update keeps the unsaved draft and asks the user to check it', asyn
     // The new generation draws the same form; the user's interval comes back, still unsaved.
     const after = createRemoteUiStore()
     await show(2, after)
-    expect(kept).toBeUndefined()
+    expect(kept.current).toBeNull()
     await apply(after, [[0, '~', dialog, 0]])
     await click(button('Settings'))
     expect(input('interval').value).toBe('120')
@@ -468,4 +459,43 @@ test('an app update keeps the unsaved draft and asks the user to check it', asyn
 
     await click(button('Dismiss notice'))
     expect(document.body.textContent).not.toContain('The app was updated')
+})
+
+test('restores a carried draft into a form drawn before the view mounts', async () => {
+    const store = createRemoteUiStore()
+    const handoff = draftHandoff('monitoring', { current: null })
+    handoff.keep(new Map([['policy', { interval: { value: 120, kind: 'number' } }]]))
+
+    expect(
+        await apply(store, [
+            [
+                0,
+                '~',
+                element('1', 'ui-form', {
+                    properties: { id: 'policy', values: { interval: 60 }, version: 'v2' },
+                    eventListeners: { change: true },
+                    children: [
+                        element('2', 'ui-number-field', {
+                            properties: { name: 'interval', label: 'Interval' },
+                        }),
+                    ],
+                }),
+                0,
+            ],
+        ]),
+    ).toBe(true)
+    await render(
+        <AppDraftHandoffContext value={handoff}>
+            <RemoteAppView store={store} onEvent={onEvent} />
+        </AppDraftHandoffContext>,
+    )
+
+    expect(input('interval').value).toBe('120')
+    expect(document.body.textContent).toContain('Your unsaved changes were kept')
+    expect(onEvent).toHaveBeenCalledTimes(1)
+    expect(onEvent).toHaveBeenCalledWith('1', 'change', {
+        values: { interval: 120 },
+        dirty: true,
+        valid: true,
+    })
 })
