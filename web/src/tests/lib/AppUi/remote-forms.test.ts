@@ -237,7 +237,9 @@ describe('drafts carried across app generations', () => {
             )
             const listener = mock(() => store.carryResult())
             const unsubscribe = store.subscribe(listener)
-            store.carry(new Map([['policy', { domain: { value: 'www.example.com', kind: 'text' } }]]))
+            store.carry(
+                new Map([['policy', { domain: { value: 'www.example.com', kind: 'text' } }]]),
+            )
 
             expect(store.get('policy')).toMatchObject({ draft: saved.values, dirty: false })
             expect(change).not.toHaveBeenCalled()
