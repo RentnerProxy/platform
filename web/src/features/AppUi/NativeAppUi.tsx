@@ -7,16 +7,25 @@ import NativeAppForm from './Components/NativeAppForm.tsx'
 import NativeAppTable from './Components/NativeAppTable.tsx'
 import { useNativeAppUiLogic, type NativeAppSession } from './Hooks/useNativeAppUiLogic.ts'
 import AppContentSkeleton from './Components/AppContentSkeleton.tsx'
+import AppViewErrorBoundary from './Components/AppViewErrorBoundary.tsx'
 
-export default function NativeAppUi({
-    app,
-    route,
-    onNavigate,
-}: {
-    app: AppUiSummary
-    route: string
-    onNavigate: (route: string) => void
-}) {
+interface NativeAppUiProps {
+    readonly app: AppUiSummary
+    readonly route: string
+    readonly onNavigate: (route: string) => void
+}
+
+export default function NativeAppUi(props: NativeAppUiProps) {
+    return (
+        <AppViewErrorBoundary
+            key={JSON.stringify([props.app.installationId, props.app.generation])}
+        >
+            <NativeAppContent {...props} />
+        </AppViewErrorBoundary>
+    )
+}
+
+function NativeAppContent({ app, route, onNavigate }: NativeAppUiProps) {
     const { t, locale } = useTranslationStore()
     const { state, handler } = useNativeAppUiLogic(app)
     const { source, scope, pages } = state

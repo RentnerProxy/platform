@@ -422,6 +422,11 @@
             "close": "Fechar"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Fechar mesmo assim",
+                "discardWarning": "As alterações não guardadas podem perder-se. Uma gravação em curso ainda pode ser concluída.",
+                "unansweredClose": "A caixa de diálogo ainda está aberta. Queres fechá-la agora?"
+            },
             "states": {
                 "loading": "A carregar…",
                 "empty": "Ainda não há nada aqui",

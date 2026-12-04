@@ -2,10 +2,14 @@ import { uiKitCatalog } from '@rentnerproxy/app-contracts'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { Modal } from '@/shared/Modal/index.tsx'
+import { ModalActionButton } from '@/shared/Modal/Components/ModalActions.tsx'
 import Tabs from '@/shared/Tabs/index.tsx'
 import { AppDialogSurfaceContext } from '../../../appDialogSurfaceContext.ts'
+import useAppDialogEscape from '../../../Hooks/useAppDialogEscape.ts'
 import type { AppDialogSurface } from '../../../Types/app-dialog-surface.types.ts'
+import AppDialogCloseConfirmation from '../../AppDialogCloseConfirmation.tsx'
 import { useRemoteCloseBlocked } from '../Hooks/useRemoteForm.ts'
 import useRemoteProperties from '../Hooks/useRemoteProperties.ts'
 import useRemoteTabsLogic from '../Hooks/useRemoteTabsLogic.ts'
@@ -43,18 +47,43 @@ function RemoteDialogBody({
     )
 }
 
-function RemoteModalDialog({ entry, children, slots, emit }: RemoteElementProps) {
-    const { heading, description, size, height, open } = useRemoteProperties(
-        uiKitCatalog['ui-dialog'].properties,
-        entry,
-    )
+function RemoteModalDialog(props: RemoteElementProps) {
+    const properties = useRemoteProperties(uiKitCatalog['ui-dialog'].properties, props.entry)
+    if (properties.open === false) return null
+    // An app close followed by an open mounts a fresh dialog after a local dismissal.
+    return <OpenRemoteModalDialog {...props} properties={properties} />
+}
+
+function OpenRemoteModalDialog({
+    entry,
+    children,
+    slots,
+    emit,
+    properties: { heading, description, size, height },
+}: RemoteElementProps & {
+    readonly properties: ReturnType<(typeof uiKitCatalog)['ui-dialog']['properties']['parse']>
+}) {
+    const { t } = useTranslationStore()
     const blocked = useRemoteCloseBlocked(entry.id)
     const [body, setBody] = useState<HTMLDivElement | null>(null)
-    // Without a close listener the app keeps its dialog open until it removes it.
+    const [dismissed, setDismissed] = useState(false)
+    const [requested, setRequested] = useState(false)
     const closable = entry.listeners.includes('close')
+    const { state, handler } = useAppDialogEscape(!dismissed && (blocked || requested), () =>
+        setDismissed(true),
+    )
+    const { openConfirmation } = handler
     const requestClose = useCallback(() => {
-        if (!blocked) emit('close')
-    }, [blocked, emit])
+        if (blocked) return
+        if (!closable) {
+            setDismissed(true)
+        } else if (requested) {
+            openConfirmation()
+        } else {
+            setRequested(true)
+            emit('close')
+        }
+    }, [blocked, closable, emit, openConfirmation, requested])
     const dialog = useMemo(
         () => ({ scope: entry.id, requestClose, body }),
         [body, entry.id, requestClose],
@@ -62,21 +91,39 @@ function RemoteModalDialog({ entry, children, slots, emit }: RemoteElementProps)
     return (
         <RemoteDialogContext value={dialog}>
             <Modal
-                open={open ?? true}
+                open={!dismissed}
                 onOpenChange={(next) => {
                     if (!next) requestClose()
                 }}
-                closeDisabled={blocked || !closable}
+                closeDisabled={blocked}
+                onBlockedEscape={openConfirmation}
                 title={heading}
                 description={description ?? null}
                 size={size ?? 'md'}
                 height={height ?? 'default'}
                 fixedHeight={height === 'tall'}
                 navigation={slots.navigation}
-                footer={slots.footer}
+                footer={
+                    slots.footer || state.showEscape ? (
+                        <>
+                            {slots.footer}
+                            {state.showEscape ? (
+                                <ModalActionButton variant="secondary" onClick={openConfirmation}>
+                                    {t('appUi.remote.dialog.closeAnyway')}
+                                </ModalActionButton>
+                            ) : null}
+                        </>
+                    ) : undefined
+                }
             >
                 <RemoteDialogBody onBody={setBody}>{children}</RemoteDialogBody>
             </Modal>
+            <AppDialogCloseConfirmation
+                open={!dismissed && state.confirming}
+                blocked={blocked}
+                onOpenChange={handler.setConfirming}
+                onConfirm={handler.forceClose}
+            />
         </RemoteDialogContext>
     )
 }

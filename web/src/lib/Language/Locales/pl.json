@@ -424,6 +424,11 @@
             "close": "Zamknij"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Zamknij mimo to",
+                "discardWarning": "Niezapisane zmiany mogą przepaść. Zapis, który już trwa, może się jeszcze zakończyć.",
+                "unansweredClose": "Okno dialogowe jest nadal otwarte. Czy chcesz je teraz zamknąć?"
+            },
             "states": {
                 "loading": "Ładowanie…",
                 "empty": "Na razie nic tu nie ma",
