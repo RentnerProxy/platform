@@ -9,6 +9,7 @@ import {
 
 import type { RemoteUiEvent } from '@/lib/AppUi/remote-tree.ts'
 import type { AppUiRemoteEventDetail } from '@/lib/AppUi/session.ts'
+import { isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { ModalActionButton } from '@/shared/Modal/Components/ModalActions.tsx'
 import type {
@@ -47,12 +48,15 @@ export default function PooledAppFrameView({
     readonly onRetry: () => void
 }) {
     const { t, locale } = useTranslationStore()
-    const view = useRef<PooledFrameView>({ route: request.route, onNavigate })
+    const { app } = request
+    const handleNavigate = (target: string) => {
+        if (isAppUiRouteAllowed(app, target, request.hostActionId)) onNavigate(target)
+    }
+    const view = useRef<PooledFrameView>({ route: request.route, onNavigate: handleNavigate })
     useLayoutEffect(() => {
-        view.current = { route: request.route, onNavigate }
+        view.current = { route: request.route, onNavigate: handleNavigate }
     })
     const [frame, setFrame] = useState<PooledFrame>()
-    const { app } = request
     const opened = useRef(request)
 
     // The view takes the frame opened for its request, or opens one, and closes it when it goes.

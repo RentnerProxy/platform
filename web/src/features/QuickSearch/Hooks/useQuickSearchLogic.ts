@@ -21,7 +21,7 @@ import {
 } from '@/lib/QuickSearch/quickSearchActions.ts'
 import { useQuickActions } from '@/shared/QuickActions/Hooks/useQuickActions.ts'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
-import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
+import { appPageDefaultRoute, appPageRoute } from '@/lib/AppUi/page-access.ts'
 import { nativeText } from '@/lib/AppUi/native-presentation.ts'
 import { searchProxyHostsHandler } from '@/features/Admin/ProxyHostManagement/middleware.ts'
 import { searchRedirectHostsHandler } from '@/features/Admin/RedirectHostManagement/middleware.ts'
@@ -216,11 +216,11 @@ export default function useQuickSearchLogic({
                 )
                 // Re-check that the page, or the slot-only search entry, is still offered.
                 const page = app?.pages.find((candidate) => candidate.id === result.pageId)
+                const slot = result.pageId === undefined ? 'search' : undefined
                 if (
                     !app ||
-                    (result.pageId === undefined
-                        ? app.extensionCatalog !== undefined || !app.slots.includes('search')
-                        : !page)
+                    (result.pageId !== undefined && !page) ||
+                    !appPageRoute(app, page?.route, slot)
                 )
                     throw new Error('unavailable')
                 if (attempt.current !== selection || selectionScope.current !== scope) return
@@ -228,10 +228,9 @@ export default function useQuickSearchLogic({
                     to: result.to,
                     params: {
                         installationId: app.installationId,
-                        routeId:
-                            !page || page.route === appUiDefaultRoute(app) ? undefined : page.route,
+                        routeId: page?.route === appPageDefaultRoute(app) ? undefined : page?.route,
                     },
-                    search: page ? {} : { slot: 'search' },
+                    search: slot ? { slot } : {},
                 })
             } else {
                 await navigate({ to: result.to })

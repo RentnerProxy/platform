@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import type { AppUiRendering } from '@/lib/AppUi/bridge.ts'
+import { isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 import { createRemoteUiStore, type RemoteUiEvent } from '@/lib/AppUi/remote-tree.ts'
 import {
     bindAppUiFrame,
@@ -22,6 +23,7 @@ export default function AppFrameView({
     app,
     source,
     slot,
+    hostActionId,
     route,
     fill,
     theme,
@@ -47,7 +49,9 @@ export default function AppFrameView({
     }))
     // Keys match the manifest pattern, so the joined list changes exactly when the keys do.
     const permissionScope = app.permissionKeys.join(' ')
-    const navigate = useEffectEvent(onNavigate)
+    const navigate = useEffectEvent((target: string) => {
+        if (isAppUiRouteAllowed(app, target, hostActionId)) onNavigate(target)
+    })
     const dialog = useEffectEvent(onDialog)
     const request = useEffectEvent(onApiRequest)
     const revoke = useEffectEvent((reason: AppUiRevocation) => {

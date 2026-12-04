@@ -29,6 +29,7 @@ const app: AppUiSummary = {
 }
 let sessionId: string | null = 'test-session'
 let theme: UserThemeMode = 'light'
+let apps: AppUiSummary[] = []
 
 const openFrame = mock(async () => ({
     ok: true as const,
@@ -45,7 +46,7 @@ const bindFrame = mock((..._binding: Parameters<typeof bindAppUiFrame>) => ({
 }))
 
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
-    useAppUi: () => ({ sessionId, theme }),
+    useAppUi: () => ({ sessionId, theme, apps }),
 }))
 await mock.module('@/features/AppUi/middleware.ts', () => ({ openAppUiHandler: openFrame }))
 await mock.module('@/lib/AppUi/session.ts', () => ({
@@ -65,6 +66,8 @@ await mock.module(
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { default: AppUiFrame } = await import('@/features/AppUi/AppUiFrame.tsx')
+const { default: AppHostActionDialog } =
+    await import('@/features/AppUi/Components/AppHostActionDialog.tsx')
 const { toast } = await import('@rentnerkev/toasts')
 
 test('updates app context in place and retires the frame on generation or session changes', async () => {
@@ -163,6 +166,52 @@ test('updates app context in place and retires the frame on generation or sessio
         expect(close).toHaveBeenCalledTimes(3)
     } finally {
         await act(async () => root.unmount())
+    }
+})
+
+test('a host action dialog ignores navigation to a refused route', async () => {
+    sessionId = 'test-session'
+    const dialogApp: AppUiSummary = {
+        ...app,
+        routes: ['overview', 'details', 'settings'],
+        hostActions: [{ id: 'inspect', route: 'overview', title: 'Inspect host' }],
+        deniedRoutes: ['overview'],
+        deniedHostActionRoutes: ['settings'],
+    }
+    apps = [dialogApp]
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+
+    try {
+        await act(async () => {
+            root.render(
+                withTestLanguage(
+                    <AppHostActionDialog
+                        open
+                        installationId={dialogApp.installationId}
+                        actionId="inspect"
+                        hostId="2f9c4b1e-6a3d-4e8f-9b7c-0d1e2f3a4b5c"
+                        hostDomains={['app.example.test']}
+                        onOpenChange={() => {}}
+                    />,
+                ),
+            )
+        })
+        const callbacks = bindFrame.mock.calls.at(-1)?.[3]
+        if (!callbacks) throw new Error('The dialog frame was not bound.')
+        expect(callbacks.onConnected('frame').route).toBe('overview')
+
+        await act(async () => callbacks.onNavigate('details'))
+        expect(context).toHaveBeenLastCalledWith(expect.objectContaining({ route: 'details' }))
+
+        const contextCount = context.mock.calls.length
+        await act(async () => callbacks.onNavigate('settings'))
+        expect(context).toHaveBeenCalledTimes(contextCount)
+    } finally {
+        await act(async () => root.unmount())
+        container.remove()
+        apps = []
     }
 })
 

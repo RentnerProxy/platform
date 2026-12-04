@@ -16,6 +16,7 @@ export interface AppFrameViewProps {
     readonly app: AppUiSummary
     readonly source: AppFrameSource
     readonly slot: AppUiSlot | undefined
+    readonly hostActionId?: string | undefined
     readonly route: string
     readonly fill: boolean | undefined
     readonly theme: 'light' | 'dark'

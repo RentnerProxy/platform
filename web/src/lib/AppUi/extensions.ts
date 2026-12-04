@@ -8,6 +8,7 @@ import {
     APP_HOST_TABLE,
 } from '@/config/app-extensions.config.ts'
 import { NAVIGATION_GROUP_IDS } from '@/config/navigation.config.ts'
+import { appUiDefaultRoute } from './bridge.ts'
 import type {
     AppUiHostAction,
     AppUiHostCell,
@@ -154,8 +155,8 @@ function allowed<T extends { permission?: string }>(
 export interface AppUiExtensions {
     extensionCatalog?: string
     pages: AppUiPage[]
-    /** Entry routes of pages this user may not open, which no page they may open shares. */
     deniedRoutes: string[]
+    deniedHostActionRoutes?: string[]
     hostColumns: AppUiHostColumn[]
     hostActions: AppUiHostAction[]
 }
@@ -173,7 +174,7 @@ export function appUiExtensions(
     if (!extensions) {
         if (!app.slots.includes('navigation'))
             return { pages: [], deniedRoutes: [], hostColumns: [], hostActions: [] }
-        const route = app.routes.includes('overview') ? 'overview' : (app.routes[0] ?? 'overview')
+        const route = appUiDefaultRoute(app)
         return {
             pages: [{ id: 'navigation', route, title: app.name, group: 'apps', icon: 'puzzle' }],
             deniedRoutes: [],
@@ -181,17 +182,30 @@ export function appUiExtensions(
             hostActions: [],
         }
     }
-    const hostActions = allowed(extensions.hostActions, heldKeys)
     const pages = allowed(extensions.pages, heldKeys)
-    // A page's own route stays closed by URL to users who may not open that page.
-    const open = new Set(pages.map(({ route }) => route))
-    const deniedRoutes = [
-        ...new Set(extensions.pages.map(({ route }) => route).filter((route) => !open.has(route))),
+    const hostActions = allowed(extensions.hostActions, heldKeys)
+    const openPages = new Set(pages.map(({ route }) => route))
+    const openActions = new Set(hostActions.map(({ route }) => route))
+    const openEntries = new Set([...pages, ...hostActions].map(({ id }) => id))
+    const refusedRoutes = [
+        ...new Set(
+            [...extensions.pages, ...extensions.hostActions]
+                .filter(({ id }) => !openEntries.has(id))
+                .map(({ route }) => route),
+        ),
     ].toSorted()
+    // A grant can open a shared route on its own surface. Without an offered entry on that
+    // surface, keep any refused route closed rather than treating it as an internal route.
+    const deniedRoutes = refusedRoutes.filter((route) => !openPages.has(route))
+    const deniedHostActionRoutes = refusedRoutes.filter((route) => !openActions.has(route))
+    const hostActionRoutesDiffer =
+        deniedRoutes.length !== deniedHostActionRoutes.length ||
+        deniedRoutes.some((route, index) => route !== deniedHostActionRoutes[index])
     return {
         extensionCatalog: extensions.catalog,
         pages,
         deniedRoutes,
+        ...(hostActionRoutesDiffer && { deniedHostActionRoutes }),
         hostColumns: allowed(extensions.hostColumns, heldKeys).map(
             ({ operation: _operation, action, ...column }): AppUiHostColumn =>
                 action !== undefined && hostActions.some(({ id }) => id === action)

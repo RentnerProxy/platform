@@ -24,6 +24,7 @@ export default function AppHostActionDialog(props: AppHostActionDialogProps) {
                     app={state.app}
                     slot="proxyHostTab"
                     hostId={props.hostId}
+                    hostActionId={props.actionId}
                     route={state.route}
                     onNavigate={handler.handleNavigate}
                     fill
