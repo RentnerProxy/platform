@@ -1,23 +1,32 @@
 import '@tanstack/react-start/server-only'
 
+import { randomBytes } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { z } from 'zod'
 
 import { SESSION_COOKIE_NAME } from '@/config/auth.config.ts'
-import { appUiAssetPolicy, appUiAssetType } from '@/lib/AppUi/asset-policy.ts'
+import {
+    appUiAssetHeaders,
+    appUiAssetType,
+    appUiPrivateResourceHeaders,
+} from '@/lib/AppUi/asset-policy.ts'
 import { isAppUiPayload } from '@/lib/AppUi/bridge.ts'
 import type { AppUiPayload, AppUiResult } from '@/lib/AppUi/contract.ts'
 import { APP_UI_DEV_PREFIX, APP_UI_DEV_TOKEN } from '@/lib/AppUi/paths.ts'
 import { hasOwnerRole } from '@/server/Auth/Access/rbac.service.ts'
 import { getSessionByTokenService } from '@/server/Auth/Access/sessions.service.ts'
+import type { CurrentSession } from '@/server/Auth/Core/Types/auth-service.types.ts'
 import { getPublicOrigin } from '@/server/env.server.ts'
+import { readAppUiActorInTransaction } from '../authority.server.ts'
+import { appRuntimeTransaction } from '../services.server.ts'
+import { AppRuntimeAuthorityError } from '../Types/authority.types.ts'
 import { uiProblems } from './transport.server.ts'
 
 /*
  * The dev server's preview of an app UI that is not installed: it serves the app's locally built
  * UI from APP_UI_DEV_DIR under the real asset policy and forwards its operations to the app's
- * local dev host at APP_UI_DEV_API. Both stay off in production and without a signed-in user.
+ * local dev host at APP_UI_DEV_API. Every request is authorized by the current Owner session.
  */
 
 const recordId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/u)
@@ -27,6 +36,9 @@ const maxReplyBytes = maxCallBytes + 65_536
 const callTimeoutMs = 15_000
 const assetPath = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/u
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
+const frameLifetimeMs = 10 * 60 * 1_000
+const maxFrames = 128
+const frames = new Map<string, { sessionId: string; origin: string; expiresAt: number }>()
 
 const payload = z.custom<AppUiPayload>(isAppUiPayload)
 const callInput = z.strictObject({
@@ -79,17 +91,55 @@ function noStore(extra: Record<string, string> = {}) {
     }
 }
 
+function missing() {
+    return new Response(null, {
+        status: 404,
+        headers: noStore(appUiPrivateResourceHeaders),
+    })
+}
+
 function answer(result: AppUiResult) {
     return Response.json(result, {
         headers: noStore({ 'Content-Security-Policy': "default-src 'none'; sandbox" }),
     })
 }
 
-/** The preview is the owner's: the page is owner-only, so are its document and operations. */
-async function owner(request: Request) {
+/** Opaque frames need a scoped capability to load their own assets without a session cookie. */
+export function issueAppUiDevDocumentPath(session: CurrentSession): string | null {
+    const origin = getPublicOrigin()
+    const expiresAt = Math.min(session.expiresAt.getTime(), Date.now() + frameLifetimeMs)
+    if (
+        !origin ||
+        !appUiDevDirectory() ||
+        !hasOwnerRole(session.user.roles) ||
+        expiresAt <= Date.now()
+    )
+        return null
+    const ticket = randomBytes(32).toString('base64url')
+    if (frames.size >= maxFrames) {
+        const oldest = frames.keys().next()
+        if (!oldest.done) frames.delete(oldest.value)
+    }
+    frames.set(ticket, { sessionId: session.id, origin, expiresAt })
+    return `${APP_UI_DEV_PREFIX}${ticket}/index.html`
+}
+
+async function ownerSession(request: Request) {
     const token = new Bun.CookieMap(request.headers.get('cookie') ?? '').get(SESSION_COOKIE_NAME)
     const session = token ? await getSessionByTokenService(token) : null
-    return session !== null && hasOwnerRole(session.user.roles)
+    return session && hasOwnerRole(session.user.roles) ? session : null
+}
+
+async function ticketOwner(sessionId: string, signal: AbortSignal) {
+    try {
+        return await appRuntimeTransaction(signal, async (transaction) => {
+            const { actor } = await readAppUiActorInTransaction(transaction, sessionId)
+            return hasOwnerRole(actor.roles)
+        })
+    } catch (error) {
+        if (error instanceof AppRuntimeAuthorityError) return false
+        throw error
+    }
 }
 
 /** A body as text, or undefined once it grows past `limit` bytes; nothing more is buffered. */
@@ -117,11 +167,17 @@ async function readLimited(body: ReadableStream<Uint8Array> | null, limit: numbe
     }
 }
 
-async function asset(request: Request, path: string, origin: string, directory: string) {
+async function asset(
+    request: Request,
+    path: string,
+    ticket: string,
+    origin: string,
+    directory: string,
+) {
     if (request.method !== 'GET' || !assetPath.test(path)) return undefined
     const document = path === 'index.html'
     const mime = appUiAssetType(request, path, document)
-    if (!mime) return new Response(null, { status: 403 })
+    if (!mime) return new Response(null, { status: 403, headers: noStore() })
     const root = await realpath(directory).catch(() => undefined)
     const file = root ? await realpath(resolve(root, path)).catch(() => undefined) : undefined
     // Links inside the directory may not lead out of it, also when the directory is a root.
@@ -129,11 +185,7 @@ async function asset(request: Request, path: string, origin: string, directory: 
     const inside = relative(root, file)
     if (!inside || inside.startsWith('..') || isAbsolute(inside)) return undefined
     return new Response(Bun.file(file), {
-        headers: noStore({
-            'Content-Type': mime,
-            'Content-Security-Policy': appUiAssetPolicy(origin, APP_UI_DEV_TOKEN),
-            ...(!document && { 'Access-Control-Allow-Origin': 'null' }),
-        }),
+        headers: appUiAssetHeaders(origin, `${APP_UI_DEV_TOKEN}/${ticket}`, mime, document),
     })
 }
 
@@ -193,21 +245,26 @@ async function call(request: Request, origin: string): Promise<Response> {
     }
 }
 
-/**
- * Serves the preview's files and calls; anything off, unknown or unsigned answers 404. The app's
- * scripts and styles load from its opaque origin without cookies, as the assets of an installed
- * app do, so only the document and the operations need the signed-in user.
- */
 export async function serveAppUiDevPreview(request: Request, url: URL): Promise<Response> {
     const directory = appUiDevDirectory()
     const origin = getPublicOrigin()
     const path = url.pathname.slice(APP_UI_DEV_PREFIX.length)
-    const gated = path === 'call' || path === 'index.html'
-    if (!directory || !origin || url.search || (gated && !(await owner(request))))
-        return new Response(null, { status: 404, headers: noStore() })
-    if (path === 'call') return call(request, origin)
-    return (
-        (await asset(request, path, origin, directory)) ??
-        new Response(null, { status: 404, headers: noStore() })
-    )
+    if (!directory || !origin || !url.pathname.startsWith(APP_UI_DEV_PREFIX) || url.search)
+        return missing()
+    if (path === 'call') return (await ownerSession(request)) ? call(request, origin) : missing()
+
+    const separator = path.indexOf('/')
+    const ticket = path.slice(0, separator)
+    const file = path.slice(separator + 1)
+    if (separator !== 43 || request.method !== 'GET' || !assetPath.test(file)) return missing()
+    const frame = frames.get(ticket)
+    if (!frame || frame.origin !== origin || frame.expiresAt <= Date.now()) return missing()
+    // The document also needs the same Owner cookie. The opaque subresources use the capability
+    // and re-read that session, including its current permissions and OIDC proof, for every file.
+    const authorized =
+        file === 'index.html'
+            ? (await ownerSession(request))?.id === frame.sessionId
+            : await ticketOwner(frame.sessionId, request.signal)
+    if (!authorized) return missing()
+    return (await asset(request, file, ticket, origin, directory)) ?? missing()
 }

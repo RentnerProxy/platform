@@ -10,7 +10,9 @@ import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: 'https://platform.test/' })
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-let status: AppUiDevPreviewStatus = { directory: '/work/app/ui', api: null }
+const documentPath = '/__app-ui/dev-preview/test-ticket/index.html'
+const available = { directory: '/work/app/ui', api: null, documentPath }
+let status: AppUiDevPreviewStatus = available
 const frames: AppFrameViewProps[] = []
 const openDialog = mock((_dialog: { mount: string; dialogId: string; appName: string }) => {})
 const cancelDialog = mock((_mount: string) => {})
@@ -96,7 +98,7 @@ async function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 beforeEach(() => {
-    status = { directory: '/work/app/ui', api: null }
+    status = available
     statusFails = false
     frames.length = 0
     changes.length = 0
@@ -146,7 +148,7 @@ describe('app UI dev preview page', () => {
         expect(current.slot).toBe('navigation')
         expect(current.source).toEqual({
             nonce: 'dev-1',
-            url: '/__app-ui/dev-preview/index.html#nonce=dev-1&slot=navigation',
+            url: `${documentPath}#nonce=dev-1&slot=navigation`,
         })
         expect(current.theme).toBe('dark')
         expect(current.route).toBe('overview')
@@ -169,7 +171,7 @@ describe('app UI dev preview page', () => {
     })
 
     test('asks for the build folder before drawing anything', async () => {
-        status = { directory: null, api: null }
+        status = { directory: null, api: null, documentPath: null }
         await render()
         expect(frames).toEqual([])
         expect(document.body.textContent).toContain('Set APP_UI_DEV_DIR')
@@ -177,7 +179,7 @@ describe('app UI dev preview page', () => {
     })
 
     test('answers operations through the dev server and checks what comes back', async () => {
-        status = { directory: '/work/app/ui', api: 'http://127.0.0.1:8787/call' }
+        status = { ...available, api: 'http://127.0.0.1:8787/call' }
         const requests: { url: string; body: unknown }[] = []
         let answer: unknown = { ok: true, payload: { checks: 3 } }
         globalThis.fetch = Object.assign(
@@ -303,7 +305,7 @@ describe('app UI dev preview page', () => {
         expect(current.slot).toBe('proxyHostTab')
         expect(current.app.slots).toEqual(['proxyHostTab'])
         expect(current.source.url).toBe(
-            `/__app-ui/dev-preview/index.html#nonce=dev-2&slot=proxyHostTab&hostId=${host}`,
+            `${documentPath}#nonce=dev-2&slot=proxyHostTab&hostId=${host}`,
         )
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain(host)
         await click(button('Close'))
@@ -325,23 +327,25 @@ describe('app UI dev preview route', () => {
                     return { options }
                 },
             notFound: () => new Error('not-found'),
+            lazyRouteComponent: () => () => null,
             redirect: (options: { to: string }) => new Error(`redirect:${options.to}`),
         }))
-        await import('@/routes/_authenticated/dev.app-ui.tsx')
-        const route = registry.get('/_authenticated/dev/app-ui')
         const owner = { context: { user: { roles: ['owner'] } } }
         const viewer = { context: { user: { roles: ['viewer'] } } }
-        // Bun reads import.meta.env from the process environment; Vite replaces it at build time.
-        const previous = process.env.DEV
+        const flag = 'RENTNERPROXY_APP_UI_DEV_PREVIEW'
+        const previous = Reflect.get(globalThis, flag) as unknown
         try {
-            delete process.env.DEV
-            expect(() => route?.beforeLoad(owner)).toThrow('not-found')
-            process.env.DEV = 'true'
-            expect(() => route?.beforeLoad(owner)).not.toThrow()
-            expect(() => route?.beforeLoad(viewer)).toThrow('redirect:/')
+            Reflect.set(globalThis, flag, true)
+            await import('@/routes/_authenticated/dev.app-ui.tsx')
+            const route = registry.get('/_authenticated/dev/app-ui')
+            if (!route) throw new Error('The preview route was not registered')
+            expect(() => route.beforeLoad(owner)).not.toThrow()
+            expect(() => route.beforeLoad(viewer)).toThrow('redirect:/')
+            Reflect.set(globalThis, flag, false)
+            expect(() => route.beforeLoad(owner)).toThrow('not-found')
         } finally {
-            if (previous === undefined) delete process.env.DEV
-            else process.env.DEV = previous
+            if (previous === undefined) Reflect.deleteProperty(globalThis, flag)
+            else Reflect.set(globalThis, flag, previous)
         }
     })
 })

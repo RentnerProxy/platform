@@ -4,6 +4,7 @@
         "scripts/**/*.ts",
         ".github/scripts/**/*.ts",
         "docker/web/**/*.ts",
-        "docker/production/backups/**/*.ts"
+        "docker/production/backups/**/*.ts",
+        "web/src/vite-env.d.ts"
     ]
 }

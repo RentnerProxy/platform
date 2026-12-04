@@ -1,22 +1,50 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { APP_UI_DEV_PREFIX } from '@/lib/AppUi/paths.ts'
+import { AppRuntimeAuthorityError } from '@/server/AppRuntime/Types/authority.types.ts'
+import type { CurrentSession } from '@/server/Auth/Core/Types/auth-service.types.ts'
 
-// The owner may use the preview; another signed-in user may not.
-const sessions: Record<string, { id: string; user: { roles: string[] } }> = {
-    'signed-in': { id: 'owner-session', user: { roles: ['owner'] } },
-    viewer: { id: 'viewer-session', user: { roles: ['viewer'] } },
+function fixtureSession(id: string, role: string): CurrentSession {
+    return {
+        id,
+        expiresAt: new Date(Date.now() + 3_600_000),
+        reauthenticatedAt: new Date(),
+        user: {
+            id,
+            displayName: role,
+            email: role + '@example.test',
+            profileImageVersion: null,
+            roles: [role],
+            permissions: [],
+            language: 'en',
+            themeMode: 'light',
+        },
+    }
 }
+let sessions: Record<string, CurrentSession>
 await mock.module('@/server/Auth/Access/sessions.service.ts', () => ({
     getSessionByTokenService: async (token: string) => sessions[token] ?? null,
 }))
+await mock.module('@/server/AppRuntime/authority.server.ts', () => ({
+    readAppUiActorInTransaction: async (_transaction: unknown, sessionId: string) => {
+        const session = Object.values(sessions).find(({ id }) => id === sessionId)
+        if (!session) throw new AppRuntimeAuthorityError('unauthorized')
+        return { actor: session.user }
+    },
+}))
+await mock.module('@/server/AppRuntime/services.server.ts', () => ({
+    appRuntimeTransaction: (_signal: AbortSignal, run: (transaction: unknown) => unknown) =>
+        run(null),
+}))
 const { getPublicOrigin } = await import('@/server/env.server.ts')
-const { appUiDevApi, appUiDevDirectory, serveAppUiDevPreview } =
+const { appUiDevApi, appUiDevDirectory, issueAppUiDevDocumentPath, serveAppUiDevPreview } =
     await import('@/server/AppRuntime/ui/dev-preview.server.ts')
 
 const origin = getPublicOrigin()!
-const prefix = origin + '/__app-ui/dev-preview/'
+const prefix = origin + APP_UI_DEV_PREFIX
+let framePrefix: string
 const root = await mkdtemp(join(tmpdir(), 'rentnerproxy-app-ui-dev-'))
 const ui = join(root, 'ui')
 await mkdir(join(ui, 'assets'), { recursive: true })
@@ -70,6 +98,10 @@ function serve(path: string, init?: RequestInit) {
     return serveAppUiDevPreview(new Request(url, init), url)
 }
 
+function serveFrame(path: string, init?: RequestInit) {
+    return serve(framePrefix + path, init)
+}
+
 function call(body: unknown, headers: Record<string, string> = {}) {
     return serve('call', {
         method: 'POST',
@@ -97,6 +129,15 @@ function operation(operationId: string, payload: Record<string, unknown> = { id:
 beforeEach(() => {
     process.env.APP_UI_DEV_DIR = ui
     process.env.APP_UI_DEV_API = devHost.url.href + 'dev/v1/platform-call'
+    sessions = {
+        'signed-in': fixtureSession('owner-session', 'owner'),
+        'other-owner': fixtureSession('other-owner-session', 'owner'),
+        viewer: fixtureSession('viewer-session', 'viewer'),
+    }
+    const owner = sessions['signed-in']!
+    const frame = issueAppUiDevDocumentPath(owner)
+    if (!frame) throw new Error('The owner test frame was not issued.')
+    framePrefix = frame.slice(APP_UI_DEV_PREFIX.length, -'index.html'.length)
     received.length = 0
 })
 
@@ -143,11 +184,11 @@ describe('app UI dev preview settings', () => {
 
 describe('app UI dev preview files', () => {
     test('serves the document to a signed-in frame under the asset policy', async () => {
-        const response = await serve('index.html', { headers: iframe })
+        const response = await serveFrame('index.html', { headers: iframe })
         expect(response.status).toBe(200)
         expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
         const policy = response.headers.get('content-security-policy')!
-        expect(policy).toContain('script-src ' + prefix)
+        expect(policy).toContain('script-src ' + prefix + framePrefix)
         expect(policy).toContain('sandbox allow-scripts')
         expect(policy).not.toContain('allow-same-origin')
         expect(response.headers.get('cache-control')).toBe('private, no-store')
@@ -155,18 +196,41 @@ describe('app UI dev preview files', () => {
         expect(await response.text()).toContain('assets/app.js')
     })
 
-    test('lets the opaque frame load its scripts without cookies', async () => {
-        const response = await serve('assets/app.js', { headers: script })
+    test('lets the opaque frame load its scripts while its Owner session is active', async () => {
+        const response = await serveFrame('assets/app.js', { headers: script })
         expect(response.status).toBe(200)
         expect(response.headers.get('content-type')).toContain('javascript')
         expect(response.headers.get('access-control-allow-origin')).toBe('null')
         expect(await response.text()).toBe('export {}')
+        sessions['signed-in'] = fixtureSession('owner-session', 'viewer')
+        expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
+        expect(issueAppUiDevDocumentPath(sessions['signed-in'])).toBeNull()
+        delete sessions['signed-in']
+        expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
+    })
+
+    test('every asset path needs a current preview ticket', async () => {
+        expect((await serve('assets/app.js', { headers: script })).status).toBe(404)
+        expect((await serve(`${'x'.repeat(43)}/assets/app.js`, { headers: script })).status).toBe(
+            404,
+        )
+        const now = spyOn(Date, 'now').mockReturnValue(Date.now() + 600_001)
+        try {
+            expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
+        } finally {
+            now.mockRestore()
+        }
     })
 
     test('hides the preview when it is off, unsigned, queried or outside the folder', async () => {
         const cases: [string, RequestInit, number][] = [
             ['index.html', { headers: { ...iframe, cookie: 'rentnerproxy_session=expired' } }, 404],
             ['index.html', { headers: { ...iframe, cookie: 'rentnerproxy_session=viewer' } }, 404],
+            [
+                'index.html',
+                { headers: { ...iframe, cookie: 'rentnerproxy_session=other-owner' } },
+                404,
+            ],
             ['index.html', { headers: { ...iframe, cookie: '' } }, 404],
             ['index.html?debug=1', { headers: iframe }, 404],
             ['index.html', { headers: { ...session, 'sec-fetch-dest': 'document' } }, 403],
@@ -178,13 +242,13 @@ describe('app UI dev preview files', () => {
         ]
         for (const [path, init, status] of cases) {
             // oxlint-disable-next-line no-await-in-loop -- Each case reads its own response.
-            expect((await serve(path, init)).status, path).toBe(status)
+            expect((await serveFrame(path, init)).status, path).toBe(status)
         }
         delete process.env.APP_UI_DEV_DIR
-        expect((await serve('index.html', { headers: iframe })).status).toBe(404)
+        expect((await serveFrame('index.html', { headers: iframe })).status).toBe(404)
         process.env.APP_UI_DEV_DIR = ui
         process.env.NODE_ENV = 'production'
-        expect((await serve('assets/app.js', { headers: script })).status).toBe(404)
+        expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
     })
 })
 

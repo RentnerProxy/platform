@@ -31,13 +31,15 @@ export default function AppUiDevPreviewPage(props: AppUiDevPreviewPageProps) {
                 {t('appUi.devPreview.reload')}
             </button>
         </div>
-    ) : (
+    ) : state.frame ? (
         <AppFrameView
             key={state.mount}
             {...state.frame}
             slot={dialog ? 'proxyHostTab' : 'navigation'}
             fill={dialog}
         />
+    ) : (
+        <output className="block text-sm text-muted">{t('appUi.loading')}</output>
     )
 
     return (

@@ -7,6 +7,7 @@ export interface AppUiDevPreviewStatus {
     readonly directory: string | null
     /** The app's local dev host for operations, or null when operations are unavailable. */
     readonly api: string | null
+    readonly documentPath: string | null
 }
 
 export interface AppUiDevPreviewPageProps {
@@ -30,7 +31,7 @@ export interface AppUiDevPreviewLogicResult {
         readonly mount: number
         readonly ended: string | undefined
         readonly dialogOpen: boolean
-        readonly frame: Omit<AppFrameViewProps, 'fill' | 'slot'>
+        readonly frame: Omit<AppFrameViewProps, 'fill' | 'slot'> | undefined
     }
     readonly setter: {
         readonly setDraft: (draft: AppUiDevPreviewSearch) => void
