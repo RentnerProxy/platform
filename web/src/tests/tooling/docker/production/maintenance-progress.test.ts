@@ -106,4 +106,21 @@ test('publishes the bounded root journal as allowlisted receipts with latest pro
     expect(publish.mock.calls[0]![0]).toBe(join('/run/rentnerproxy/maintenance', 'progress.json'))
     expect(publish.mock.calls[1]![0]).toBe(join(storage.controlRoot, 'app-ui-admission.json'))
     expect(publish.mock.calls[1]![1]).toBe(true)
+
+    await writeMaintenanceProgress(current)
+    const admissionPath = join(storage.controlRoot, 'app-ui-admission.json')
+    publish
+        .mockImplementationOnce(async () => undefined)
+        .mockImplementationOnce(async (path, value) => {
+            expect([path, value]).toEqual([admissionPath, true])
+            throw new Error('admission directory sync failed after rename')
+        })
+    await expect(
+        writeMaintenanceProgress(null, [{ ...current, state: 'succeeded', phase: 'complete' }]),
+    ).rejects.toThrow('admission directory sync failed after rename')
+
+    publish.mockClear()
+    await writeMaintenanceProgress(current)
+    expect(publish.mock.calls[0]?.slice(0, 2)).toEqual([admissionPath, false])
+    expect(publish.mock.calls[1]?.[0]).toBe(join('/run/rentnerproxy/maintenance', 'progress.json'))
 })

@@ -119,6 +119,8 @@ export async function writeMaintenanceProgress(
     }
     await writePrivateJson(path, observation, { gid: 10002, mode: 0o440 })
     if (allowAssets && assetsAdmitted !== true) {
+        // A failure after rename can leave the file changed. Recheck it on the next observation.
+        assetsAdmitted = undefined
         await writePrivateJson(appUiAdmissionPath, true)
         assetsAdmitted = true
     }
