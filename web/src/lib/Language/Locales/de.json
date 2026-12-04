@@ -386,6 +386,7 @@
                 "empty": "Es gibt noch keine Proxy-Hosts zur Auswahl.",
                 "required": "Wähle mindestens einen Proxy-Host aus.",
                 "loadFailed": "Die Proxy-Hosts konnten nicht geladen werden.",
+                "loadMore": "Weitere Proxy-Hosts laden",
                 "disabled": "{{hostname}} (inaktiv)",
                 "all": "Alle Proxy-Hosts",
                 "allHint": "Die App erhält diese Berechtigung auch für später angelegte Proxy-Hosts.",

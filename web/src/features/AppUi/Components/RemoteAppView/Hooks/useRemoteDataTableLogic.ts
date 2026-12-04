@@ -29,6 +29,10 @@ import useRemoteProperties from './useRemoteProperties.ts'
 const getRowId = (row: RemoteTableRow) => row.id
 const dateFilter = createDateRangeFilter<RemoteTableRow>()
 
+function readCell(row: RemoteTableRow, columnId: string): RemoteTableCellValue | undefined {
+    return Object.hasOwn(row.cells, columnId) ? row.cells[columnId] : undefined
+}
+
 /** The value a cell sorts and filters by; time columns sort as dates. */
 function sortValue(column: RemoteTableColumn, cell: RemoteTableCellValue | undefined) {
     if (cell === undefined || cell === null) return undefined
@@ -114,14 +118,14 @@ export default function useRemoteDataTableLogic(
                         ? dateFilter
                         : column.filter?.type === 'select'
                           ? (row, _id, value) =>
-                                choiceValue(row.original.cells[column.id]) === String(value)
+                                choiceValue(readCell(row.original, column.id)) === String(value)
                           : (row, _id, value) =>
-                                cellText(column, row.original.cells[column.id], formats)
+                                cellText(column, readCell(row.original, column.id), formats)
                                     .toLocaleLowerCase(locale)
                                     .includes(String(value).toLocaleLowerCase(locale))
                 return {
                     id: column.id,
-                    accessorFn: (row) => sortValue(column, row.cells[column.id]),
+                    accessorFn: (row) => sortValue(column, readCell(row, column.id)),
                     header: column.header,
                     enableSorting: column.sortable === true,
                     enableColumnFilter: column.filter !== undefined,
@@ -134,7 +138,7 @@ export default function useRemoteDataTableLogic(
                     cell: ({ row }) =>
                         createElement(RemoteTableCell, {
                             kind: column.kind,
-                            cell: row.original.cells[column.id],
+                            cell: readCell(row.original, column.id),
                             formats,
                         }),
                 }
@@ -190,7 +194,7 @@ export default function useRemoteDataTableLogic(
         () => (row, _id, value) => {
             const search = String(value).trim().toLocaleLowerCase(locale)
             return appColumns
-                .map((column) => cellText(column, row.original.cells[column.id], formats))
+                .map((column) => cellText(column, readCell(row.original, column.id), formats))
                 .join(' ')
                 .toLocaleLowerCase(locale)
                 .includes(search)

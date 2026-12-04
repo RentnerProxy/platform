@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import AppUiFrame from '@/features/AppUi/AppUiFrame.tsx'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
+import AppPage from '@/features/AppUi/Components/AppPage.tsx'
 import NativeAppUi from '@/features/AppUi/NativeAppUi.tsx'
 import { requirePermissionRoute } from '@/features/Auth/route-guards.ts'
 import { appPageRoute } from '@/lib/AppUi/page-access.ts'
@@ -43,9 +44,8 @@ function ApplicationRoute() {
     if (app.native) return <NativeAppUi app={app} route={activeRoute} onNavigate={openRoute} />
 
     return (
-        <section>
-            <h1 className="mb-6 font-display text-4xl text-ink">{app.name}</h1>
+        <AppPage title={app.name}>
             <AppUiFrame app={app} slot={slot} route={activeRoute} onNavigate={openRoute} />
-        </section>
+        </AppPage>
     )
 }

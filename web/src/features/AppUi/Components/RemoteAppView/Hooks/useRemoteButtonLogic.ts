@@ -8,6 +8,7 @@ export default function useRemoteButtonLogic(
     press: () => void,
 ): RemoteButtonLogicResult {
     const [confirming, setConfirming] = useState(false)
+    if (!confirms && confirming) setConfirming(false)
     return {
         state: { confirming },
         handler: {

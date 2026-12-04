@@ -1,5 +1,5 @@
 import type { InputMessages } from '@rentnerkev/inputs'
-import type { SelectMessages } from '@rentnerkev/select'
+import type { SelectLocale, SelectMessages } from '@rentnerkev/select'
 import type { RestoreMaintenanceDisplay } from '@/lib/Backups/Types/backups.types.ts'
 
 import type { AppLanguage } from '@/shared/Language/Types/language.types.ts'
@@ -23,6 +23,7 @@ export interface AuthenticatedLayoutLogicResult {
         readonly navigationGroupPreferences: NavigationGroupPreferences
         readonly language: AppLanguage
         readonly inputMessages: InputMessages
+        readonly selectLocale: SelectLocale
         readonly selectMessages: SelectMessages
         readonly selectNonce: string | undefined
         readonly toastMessages: {

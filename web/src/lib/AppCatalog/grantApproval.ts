@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { appRecordId } from '@/lib/AppUi/identifiers.ts'
 import {
     APP_CATALOG_MAX_GRANTS,
     type CatalogApprovedGrant,
@@ -44,6 +46,25 @@ export type GrantScopeKey = (typeof grantScopes)[keyof typeof grantScopes] | 'un
 
 /** A platform proxy host the Owner can select for an approval. */
 export type CatalogProxyHost = { id: string; hostname: string; enabled: boolean }
+export type CatalogProxyHostPage = { hosts: CatalogProxyHost[]; nextAfter: string | null }
+
+const proxyHostId = z.uuid()
+export const catalogProxyHostQuery = z.union([
+    z.strictObject({
+        after: z
+            .string()
+            .regex(/^[a-z0-9][a-z0-9.-]{0,252}$/u)
+            .optional(),
+    }),
+    z.strictObject({
+        // Older grant records can name missing resources. Query only valid database IDs.
+        ids: z
+            .array(appRecordId)
+            .max(APP_CATALOG_MAX_GRANTS)
+            .transform((ids) => ids.filter((id) => proxyHostId.safeParse(id).success)),
+    }),
+])
+export type CatalogProxyHostQuery = z.output<typeof catalogProxyHostQuery>
 
 /** The Owner's decision for one requested grant while the approval dialog is open. */
 export type GrantDraftItem = {

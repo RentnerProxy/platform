@@ -87,10 +87,10 @@ function NativeErrorProbe() {
 }
 
 function LocalizedControlsProbe() {
-    const { language, t, inputMessages, selectMessages } = useControlLocalization()
+    const { language, t, inputMessages, selectLocale, selectMessages } = useControlLocalization()
     return (
         <InputProvider locale={language} messages={inputMessages}>
-            <SelectProvider locale="en" messages={selectMessages}>
+            <SelectProvider locale={selectLocale} messages={selectMessages}>
                 <PasswordInput aria-label="Test password" value="" onChange={() => undefined} />
                 <CustomSelect<string>
                     aria-label="Test selection"
@@ -101,6 +101,22 @@ function LocalizedControlsProbe() {
                 />
             </SelectProvider>
         </InputProvider>
+    )
+}
+
+function RemovableOptionProbe() {
+    const { selectLocale, selectMessages } = useControlLocalization()
+    return (
+        <SelectProvider locale={selectLocale} messages={selectMessages}>
+            <CustomSelect<string>
+                aria-label="Test selection"
+                multiple
+                removableSelectedItems
+                value={['one']}
+                options={[{ value: 'one', label: 'Example' }]}
+                onValueChange={() => undefined}
+            />
+        </SelectProvider>
     )
 }
 
@@ -136,6 +152,19 @@ afterEach(async () => {
 })
 
 describe('authenticated language UI', () => {
+    test.each([
+        ['de', 'Example entfernen'],
+        ['fr', 'Supprimer Example'],
+        ['es', 'Eliminar Example'],
+        ['it', 'Remove Example'],
+    ] as const)(
+        'uses the supported select locale or its English fallback for %s',
+        async (language, removeLabel) => {
+            const container = await render(withTestLanguage(<RemovableOptionProbe />, language))
+            expect(container.querySelector(`button[aria-label="${removeLabel}"]`)).not.toBeNull()
+        },
+    )
+
     test.each(['it', 'pt', 'nl', 'pl'] as const)(
         'localizes password controls and empty select messages in %s',
         async (language) => {

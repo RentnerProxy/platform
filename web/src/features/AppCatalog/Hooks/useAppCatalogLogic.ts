@@ -17,6 +17,7 @@ import { revokeGrantRequest } from '@/lib/AppCatalog/grantApproval.ts'
 import {
     catalogBlockedRelease,
     catalogInstallationActions,
+    compareCatalogVersions,
 } from '@/lib/AppCatalog/installationActions.ts'
 import { keepCatalogProgress, type CatalogQueryResult } from '@/lib/AppCatalog/installProgress.ts'
 import {
@@ -141,11 +142,13 @@ export default function useAppCatalogLogic() {
         (lifecycle?.status === 'failed' && isPackageSourceOutage(lifecycle.error))
     const catalogEntries = snapshot?.entries ?? []
     const catalogNames = new Map(catalogEntries.map((entry) => [entry.appId, entry]))
-    const availableReleases = new Map<string, CatalogRelease>(
-        catalogEntries
-            .filter((entry) => entry.availability === 'available')
-            .map(({ appId, version, archiveSha256 }) => [appId, { version, archiveSha256 }]),
-    )
+    const availableReleases = new Map<string, CatalogRelease>()
+    for (const { appId, version, archiveSha256, availability } of catalogEntries) {
+        if (availability !== 'available') continue
+        const latest = availableReleases.get(appId)
+        if (!latest || compareCatalogVersions(version, latest.version) >= 0)
+            availableReleases.set(appId, { version, archiveSha256 })
+    }
     const accessibleApps = new Map(inventory?.apps.map((app) => [app.installationId, app]))
     const installedAppIds = new Set(snapshot?.installations.map((row) => row.appId))
     const installations: CatalogInstallationView[] = (snapshot?.installations ?? []).map(

@@ -388,6 +388,7 @@
                 "empty": "Il n’y a encore aucun hôte proxy à sélectionner.",
                 "required": "Sélectionnez au moins un hôte proxy.",
                 "loadFailed": "Les hôtes proxy n’ont pas pu être chargés.",
+                "loadMore": "Charger plus d’hôtes proxy",
                 "disabled": "{{hostname}} (inactif)",
                 "all": "Tous les hôtes proxy",
                 "allHint": "L’application reçoit aussi cette autorisation pour les hôtes proxy créés plus tard.",

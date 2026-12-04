@@ -1,6 +1,10 @@
 import { useCallback, useContext, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 
-import type { RemoteFieldRule, RemoteFormValue } from '@/lib/AppUi/remote-forms.ts'
+import {
+    readRemoteFormValue,
+    type RemoteFieldRule,
+    type RemoteFormValue,
+} from '@/lib/AppUi/remote-forms.ts'
 import type { RemoteUiElementEntry } from '@/lib/AppUi/remote-tree.ts'
 import { RemoteDialogContext, RemoteFormContext } from '../remoteElementContexts.ts'
 import type { RemoteFieldBinding } from '../Types/remote-app-view.types.ts'
@@ -59,12 +63,13 @@ export function useRemoteFieldBinding<Value extends RemoteFormValue>({
     const { forms, idPrefix } = useRemoteAppView()
     const formId = useContext(RemoteFormContext)
     const form = useRemoteFormState(formId)
-    const [local, setLocal] = useState<Value>(own ?? empty)
+    const ownValue = own === undefined ? empty : own
+    const [local, setLocal] = useState<Value>(ownValue)
     const [seen, setSeen] = useState(own)
     // A new value from the app replaces what the user typed into a field outside a form.
     if (!Object.is(seen, own)) {
         setSeen(own)
-        setLocal(own ?? empty)
+        setLocal(ownValue)
     }
 
     useLayoutEffect(
@@ -86,9 +91,11 @@ export function useRemoteFieldBinding<Value extends RemoteFormValue>({
         if (formId !== undefined) forms.submit(formId)
     }, [formId, forms])
     const inForm = formId !== undefined && form !== undefined
+    const value = inForm ? read(readRemoteFormValue(form.draft, name)) : local
     return {
         submit,
-        value: inForm ? (read(form.draft[name]) ?? own ?? empty) : local,
+        value: value === undefined ? ownValue : value,
+        resetCount: form?.resetCount,
         setValue,
         readOnly: readOnly || (inForm && form.readonly),
         disabled: disabled || (inForm && (form.pending || form.awaiting)),

@@ -1,7 +1,7 @@
 import { createServerFn, createServerOnlyFn } from '@tanstack/react-start'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import type { CatalogSnapshot } from '@/lib/AppCatalog/contract.ts'
-import type { CatalogProxyHost } from '@/lib/AppCatalog/grantApproval.ts'
+import { catalogProxyHostQuery, type CatalogProxyHostPage } from '@/lib/AppCatalog/grantApproval.ts'
 import { appRecordId } from '@/lib/AppUi/identifiers.ts'
 import { requireOwnerSessionService } from '@/server/Auth/Access/authorization.service.ts'
 import { withCatalogHandoffState } from '@/server/AppRuntime/catalog/handoffs.server.ts'
@@ -56,17 +56,17 @@ export const getAppCatalogCrashLogHandler = createServerFn({ method: 'GET' })
     })
 
 /** The proxy hosts an Owner can approve for an app that requests access to selected hosts. */
-export const getAppCatalogProxyHostsHandler = createServerFn({ method: 'GET' }).handler(
-    async (): Promise<CatalogProxyHost[] | 'forbidden'> => {
+export const getAppCatalogProxyHostsHandler = createServerFn({ method: 'GET' })
+    .validator(catalogProxyHostQuery)
+    .handler(async ({ data }): Promise<CatalogProxyHostPage | 'forbidden'> => {
         setResponseHeader('Cache-Control', 'private, no-store')
         try {
             await requireOwnerSessionService()
         } catch {
             return 'forbidden'
         }
-        return listCatalogProxyHosts()
-    },
-)
+        return listCatalogProxyHosts(data)
+    })
 
 export const installAppCatalogHandler = createServerOnlyFn(handleCatalogInstall)
 export const manageAppCatalogHandler = createServerOnlyFn(handleCatalogLifecycle)

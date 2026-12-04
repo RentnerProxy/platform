@@ -367,6 +367,7 @@
                 "empty": "Er zijn nog geen proxyhosts om te selecteren.",
                 "required": "Selecteer ten minste één proxyhost.",
                 "loadFailed": "De proxyhosts konden niet worden geladen.",
+                "loadMore": "Meer proxyhosts laden",
                 "disabled": "{{hostname}} (inactief)",
                 "all": "Alle proxyhosts",
                 "allHint": "De app krijgt deze machtiging ook voor proxyhosts die later worden aangemaakt.",

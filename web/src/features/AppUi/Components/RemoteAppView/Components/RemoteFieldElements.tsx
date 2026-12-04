@@ -1,9 +1,9 @@
-import { uiKitCatalog } from '@rentnerproxy/app-contracts'
+import { uiKitCatalog, uiKitLimits } from '@rentnerproxy/app-contracts'
 import { EmailInput, NumberInput, Textarea, TextInput } from '@rentnerkev/inputs'
 import { CustomSelect } from '@rentnerkev/select/select'
 import { CustomTooltip } from '@rentnerkev/tooltips/tooltip'
 import { CircleHelp } from 'lucide-react'
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import type { RemoteFieldRule, RemoteFormValue } from '@/lib/AppUi/remote-forms.ts'
 import OptionToggle from '@/shared/Forms/OptionToggle.tsx'
@@ -103,7 +103,7 @@ export function RemoteTextField({ entry, emit }: RemoteElementProps) {
         disabled: field.disabled,
         placeholder: props.placeholder,
         minLength,
-        maxLength,
+        maxLength: maxLength ?? uiKitLimits.textLength,
         locale,
         onValueChange: (value: string) => {
             field.setValue(value)
@@ -128,9 +128,9 @@ export function RemoteNumberField({ entry, emit }: RemoteElementProps) {
     const props = useRemoteProperties(uiKitCatalog['ui-number-field'].properties, entry)
     const { locale } = useTranslationStore()
     const { required, min, max, step, unit } = props
-    // What the user types may be no number yet, such as a lone minus sign; it stays as typed.
-    const [text, setText] = useState<string | undefined>(undefined)
-    const unreadable = text !== undefined && text.trim() !== '' && !Number.isFinite(Number(text))
+    const input = useRef<HTMLInputElement>(null)
+    const [text, setText] = useState<{ value: string; unreadable: boolean }>()
+    const unreadable = text?.unreadable ?? false
     const rule = useMemo<RemoteFieldRule>(
         () => ({ kind: 'number', required: required === true, min, max, step, unreadable }),
         [max, min, required, step, unreadable],
@@ -145,12 +145,19 @@ export function RemoteNumberField({ entry, emit }: RemoteElementProps) {
         read: readNumber,
         rule,
     })
-    const [shown, setShown] = useState<number | null | undefined>(undefined)
-    if (!Object.is(shown, field.value)) {
-        setShown(field.value)
-        if (text === undefined || unreadable || Number(text || 'NaN') !== field.value)
-            setText(formatNumber(field.value))
+    const { value: fieldValue, resetCount } = field
+    const [shown, setShown] = useState({ value: fieldValue, resetCount })
+    const reset = shown.resetCount !== resetCount
+    if (reset || !Object.is(shown.value, fieldValue)) {
+        setShown({ value: fieldValue, resetCount })
+        if (reset || unreadable || Number(text?.value || 'NaN') !== fieldValue) setText(undefined)
     }
+    useLayoutEffect(() => {
+        // A browser can keep incomplete text on screen even when the controlled value is empty.
+        if (resetCount === undefined) return
+        const element = input.current
+        if (element?.validity.badInput) element.value = ''
+    }, [resetCount])
     const unitLabel = useMemo(() => {
         if (unit === undefined || unit === 'count') return undefined
         return new Intl.NumberFormat(locale, {
@@ -164,6 +171,7 @@ export function RemoteNumberField({ entry, emit }: RemoteElementProps) {
 
     return (
         <NumberInput
+            ref={input}
             id={field.id}
             name={props.name}
             label={
@@ -174,7 +182,7 @@ export function RemoteNumberField({ entry, emit }: RemoteElementProps) {
             }
             description={props.description}
             error={props.error ?? null}
-            value={text ?? formatNumber(field.value)}
+            value={text?.value ?? formatNumber(fieldValue)}
             required={required === true}
             readOnly={field.readOnly}
             disabled={field.disabled}
@@ -184,10 +192,15 @@ export function RemoteNumberField({ entry, emit }: RemoteElementProps) {
             locale={locale}
             validationMode="external"
             aria-invalid={unreadable ? true : undefined}
-            onValueChange={(value) => {
-                setText(value)
+            // React's change event can miss input when the native value is still empty.
+            onChange={() => {}}
+            onInput={({ currentTarget: { validity, value } }) => {
+                if (field.readOnly || field.disabled) return
                 const parsed = value.trim() === '' ? null : Number(value)
-                if (parsed !== null && !Number.isFinite(parsed)) return
+                const incomplete =
+                    validity.badInput || (parsed !== null && !Number.isFinite(parsed))
+                setText({ value, unreadable: incomplete })
+                if (incomplete) return
                 field.setValue(parsed)
                 emit('change', { value: parsed })
             }}

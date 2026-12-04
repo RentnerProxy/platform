@@ -141,6 +141,9 @@ test('renders app forms and tables in the host and reuses the view across routes
     try {
         await render('overview')
         await waitFor(() => container.querySelector('input[value="Gude!"]') !== null)
+        expect([...container.querySelectorAll('h1')].map((heading) => heading.textContent)).toEqual(
+            [app.name],
+        )
         const greeting = container.querySelector('input[value="Gude!"]')
         expect(greeting).not.toBeNull()
         expect(greeting?.hasAttribute('readonly')).toBe(true)
