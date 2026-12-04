@@ -48,14 +48,18 @@ export type RemoteFormState = RemoteFormProps & {
     readonly canSubmit: boolean
 }
 
+type RemoteFieldKind = RemoteFieldRule['kind']
+type CarriedField = { readonly value: RemoteFormValue; readonly kind: RemoteFieldKind }
+type CarriedFields = Readonly<Record<string, CarriedField>>
+
 /** Fields the user changed but did not save, per form ID, carried to a new app generation. */
-export type RemoteFormDrafts = ReadonlyMap<string, RemoteFormValues>
+export type RemoteFormDrafts = ReadonlyMap<string, CarriedFields>
 
 /** What the drafts carried from the previous app generation became in this one. */
 export type RemoteFormCarry = {
     /** Forms whose carried changes were set again. */
     readonly restored: number
-    /** Changed fields the new generation's forms no longer have. */
+    /** Changed fields without a compatible, writable field in the new form. */
     readonly dropped: readonly string[]
 }
 
@@ -116,9 +120,13 @@ function sameValues(left: RemoteFormValues, right: RemoteFormValues) {
 type FormRecord = {
     props: RemoteFormProps | undefined
     draft: RemoteFormValues
+    draftKinds: Map<string, RemoteFieldKind>
     scope: string
     attachments: number
-    fields: Map<string, { readonly name: string; readonly rule: RemoteFieldRule }>
+    fields: Map<
+        string,
+        { readonly name: string; readonly rule: RemoteFieldRule; readonly writable: boolean }
+    >
     handlers: RemoteFormHandlers | undefined
     awaiting: boolean
     timer: ReturnType<typeof setTimeout> | undefined
@@ -134,7 +142,7 @@ export function createRemoteFormStore({
     const forms = new Map<string, FormRecord>()
     const listeners = new Set<() => void>()
     // Drafts of the previous app generation, waiting for their form to arrive.
-    let carried = new Map<string, RemoteFormValues>()
+    let carried = new Map<string, CarriedFields>()
     let carry: RemoteFormCarry = { restored: 0, dropped: [] }
 
     function snapshot(form: FormRecord): RemoteFormState | undefined {
@@ -161,9 +169,13 @@ export function createRemoteFormStore({
         }
     }
 
+    function notifyListeners() {
+        for (const listener of listeners) listener()
+    }
+
     function changed(form: FormRecord) {
         form.snapshot = snapshot(form)
-        for (const listener of listeners) listener()
+        notifyListeners()
     }
 
     function settle(form: FormRecord) {
@@ -179,6 +191,7 @@ export function createRemoteFormStore({
         const form: FormRecord = {
             props: undefined,
             draft: {},
+            draftKinds: new Map(),
             scope: '',
             attachments: 0,
             fields: new Map(),
@@ -195,12 +208,60 @@ export function createRemoteFormStore({
         if (form.attachments > 0 || form.fields.size > 0 || forms.get(id) !== form) return
         settle(form)
         forms.delete(id)
-        for (const listener of listeners) listener()
+        notifyListeners()
     }
 
     function notifyChange(form: FormRecord) {
         const state = form.snapshot
         if (state) form.handlers?.change(state.draft, state.dirty, state.valid)
+    }
+
+    function restoreCarried(id: string, form: FormRecord) {
+        const { props } = form
+        const pending = carried.get(id)
+        if (!props || form.attachments === 0 || !pending) return false
+        carried.delete(id)
+
+        const writableFields = new Map<string, Set<RemoteFieldKind>>()
+        for (const { name, rule, writable } of form.fields.values()) {
+            if (!writable) continue
+            const kinds = writableFields.get(name) ?? new Set<RemoteFieldKind>()
+            kinds.add(rule.kind)
+            writableFields.set(name, kinds)
+        }
+        const restored = { ...form.draft }
+        const dropped: string[] = []
+        let accepted = false
+        for (const [name, { value, kind }] of Object.entries(pending)) {
+            if (
+                props.readonly ||
+                !Object.hasOwn(props.values, name) ||
+                !writableFields.get(name)?.has(kind)
+            ) {
+                dropped.push(name)
+                continue
+            }
+            accepted = true
+            restored[name] = value
+            form.draftKinds.set(name, kind)
+        }
+        if (accepted || dropped.length > 0) {
+            carry = {
+                restored: carry.restored + (accepted ? 1 : 0),
+                dropped: [...carry.dropped, ...dropped],
+            }
+        }
+        if (sameValues(form.draft, restored)) return false
+        form.draft = restored
+        return true
+    }
+
+    function reconcileCarried(id: string, form: FormRecord) {
+        const previousCarry = carry
+        if (restoreCarried(id, form)) {
+            changed(form)
+            notifyChange(form)
+        } else if (carry !== previousCarry) notifyListeners()
     }
 
     return {
@@ -239,34 +300,16 @@ export function createRemoteFormStore({
                 previous.pending === props.pending &&
                 previous.conflict === props.conflict &&
                 previous.submittable === props.submittable
-            )
-                return
-            // Any update of the form answers a submit that is still awaited.
-            settle(form)
-            const pending = previous ? undefined : carried.get(id)
-            if (pending) {
-                // The user's unsaved changes from the previous generation return on the fields
-                // the new one still has; the rest is reported, never sent.
-                carried.delete(id)
-                const restored: Record<string, RemoteFormValue> = { ...props.values }
-                const dropped: string[] = []
-                for (const [name, value] of Object.entries(pending)) {
-                    if (Object.hasOwn(props.values, name)) restored[name] = value
-                    else dropped.push(name)
-                }
-                form.draft = restored
-                carry = {
-                    restored:
-                        carry.restored + (dropped.length < Object.keys(pending).length ? 1 : 0),
-                    dropped: [...carry.dropped, ...dropped],
-                }
-                form.props = props
-                changed(form)
-                notifyChange(form)
+            ) {
+                reconcileCarried(id, form)
                 return
             }
-            if (!previous || previous.version !== props.version) form.draft = props.values
-            else if (!sameValues(previous.values, props.values)) {
+            // Any update of the form answers a submit that is still awaited.
+            settle(form)
+            if (!previous || previous.version !== props.version) {
+                form.draft = props.values
+                form.draftKinds.clear()
+            } else if (!sameValues(previous.values, props.values)) {
                 // Fields the user left untouched follow the new saved values.
                 const rebased: Record<string, RemoteFormValue> = { ...props.values }
                 for (const [name, value] of Object.entries(form.draft))
@@ -274,25 +317,35 @@ export function createRemoteFormStore({
                 form.draft = rebased
             }
             form.props = props
+            const restored = restoreCarried(id, form)
             changed(form)
+            if (restored) notifyChange(form)
         },
 
-        registerField(id: string, node: string, name: string, rule: RemoteFieldRule) {
+        registerField(
+            id: string,
+            node: string,
+            name: string,
+            rule: RemoteFieldRule,
+            writable: boolean,
+        ) {
             const form = ensure(id)
-            form.fields.set(node, { name, rule })
+            const field = { name, rule, writable }
+            form.fields.set(node, field)
             changed(form)
             return () => {
-                if (form.fields.get(node)?.rule !== rule) return
+                if (form.fields.get(node) !== field) return
                 form.fields.delete(node)
                 changed(form)
                 release(id, form)
             }
         },
 
-        setValue(id: string, name: string, value: RemoteFormValue) {
+        setValue(id: string, name: string, value: RemoteFormValue, kind: RemoteFieldKind) {
             const form = forms.get(id)
             if (!form?.props || Object.is(form.draft[name], value)) return
             form.draft = { ...form.draft, [name]: value }
+            form.draftKinds.set(name, kind)
             changed(form)
             notifyChange(form)
         },
@@ -301,6 +354,7 @@ export function createRemoteFormStore({
             const form = forms.get(id)
             if (!form?.props || form.draft === form.props.values) return
             form.draft = form.props.values
+            form.draftKinds.clear()
             changed(form)
             notifyChange(form)
         },
@@ -322,23 +376,30 @@ export function createRemoteFormStore({
 
         /** The fields the user changed and did not save, per form, for the next generation. */
         unsavedDrafts(): RemoteFormDrafts {
-            const drafts = new Map<string, RemoteFormValues>()
+            const drafts = new Map<string, CarriedFields>()
             for (const [id, form] of forms) {
                 const { props } = form
                 if (!props) continue
-                const changedFields = Object.entries(form.draft).filter(
-                    ([name, value]) => !Object.is(value, props.values[name]),
-                )
-                if (changedFields.length > 0) drafts.set(id, Object.fromEntries(changedFields))
+                const changedFields = new Map<string, CarriedField>()
+                for (const [name, kind] of form.draftKinds) {
+                    const value = form.draft[name]
+                    if (value !== undefined && !Object.is(value, props.values[name]))
+                        changedFields.set(name, { value, kind })
+                }
+                if (changedFields.size > 0) drafts.set(id, Object.fromEntries(changedFields))
             }
             // Drafts that never found their form in this generation travel on unchanged.
             for (const [id, values] of carried) if (!drafts.has(id)) drafts.set(id, values)
             return drafts
         },
 
-        /** Takes the previous generation's unsaved drafts; each returns when its form arrives. */
+        /** Takes the previous generation's drafts for forms already drawn or arriving later. */
         carry(drafts: RemoteFormDrafts) {
             carried = new Map(drafts)
+            for (const id of carried.keys()) {
+                const form = forms.get(id)
+                if (form) reconcileCarried(id, form)
+            }
         },
 
         /** What the carried drafts became so far. */

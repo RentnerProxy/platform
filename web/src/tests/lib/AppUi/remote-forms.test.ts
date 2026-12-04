@@ -29,7 +29,7 @@ function form() {
     const submit = mock(() => {})
     const change = mock(() => {})
     const detach = store.attach('policy', 'dialog')
-    store.registerField('policy', '7', 'interval', intervalRule)
+    store.registerField('policy', '7', 'interval', intervalRule, true)
     store.sync('policy', saved, { submit, change })
     return { store, submit, change, detach }
 }
@@ -74,11 +74,11 @@ describe('remote form drafts', () => {
             canSubmit: false,
         })
 
-        store.setValue('policy', 'interval', 120)
+        store.setValue('policy', 'interval', 120, 'number')
         expect(store.get('policy')).toMatchObject({ dirty: true, valid: true, canSubmit: true })
         expect(change).toHaveBeenLastCalledWith({ ...saved.values, interval: 120 }, true, true)
 
-        store.setValue('policy', 'interval', 45)
+        store.setValue('policy', 'interval', 45, 'number')
         expect(store.get('policy')).toMatchObject({ dirty: true, valid: false, canSubmit: false })
 
         store.discard('policy')
@@ -88,7 +88,7 @@ describe('remote form drafts', () => {
 
     test('submits once until the app answers, and a new version resets the draft', async () => {
         const { store, submit } = form()
-        store.setValue('policy', 'interval', 120)
+        store.setValue('policy', 'interval', 120, 'number')
         expect(store.submit('policy')).toBe(true)
         expect(submit).toHaveBeenCalledWith({ ...saved.values, interval: 120 }, 'v1')
         expect(store.get('policy')).toMatchObject({ awaiting: true, canSubmit: false })
@@ -107,7 +107,7 @@ describe('remote form drafts', () => {
         expect(store.blocksClose('dialog')).toBe(false)
 
         // A submit the app never answers unblocks saving again.
-        store.setValue('policy', 'interval', 150)
+        store.setValue('policy', 'interval', 150, 'number')
         expect(store.submit('policy')).toBe(true)
         await Bun.sleep(40)
         expect(store.get('policy')).toMatchObject({ awaiting: false, canSubmit: true })
@@ -115,7 +115,7 @@ describe('remote form drafts', () => {
 
     test('keeps edited fields when the same version brings new values', () => {
         const { store, submit } = form()
-        store.setValue('policy', 'interval', 120)
+        store.setValue('policy', 'interval', 120, 'number')
         store.sync(
             'policy',
             { ...saved, values: { ...saved.values, interval: 90, domain: 'www.example.com' } },
@@ -137,7 +137,7 @@ describe('remote form drafts', () => {
         ]) {
             const { store, submit } = form()
             store.sync('policy', { ...saved, ...props }, { submit, change: () => {} })
-            store.setValue('policy', 'interval', 120)
+            store.setValue('policy', 'interval', 120, 'number')
             expect(store.submit('policy')).toBe(false)
             expect(submit).not.toHaveBeenCalled()
         }
@@ -145,7 +145,7 @@ describe('remote form drafts', () => {
 
     test('lets fields register before their form and forgets a form nothing uses', () => {
         const store = createRemoteFormStore()
-        const unregister = store.registerField('later', '3', 'interval', intervalRule)
+        const unregister = store.registerField('later', '3', 'interval', intervalRule, true)
         expect(store.get('later')).toBeUndefined()
         const detach = store.attach('later', '')
         store.sync('later', { ...saved, values: {} }, { submit: () => {}, change: () => {} })
@@ -167,7 +167,7 @@ describe('remote form drafts', () => {
         const { store } = form()
         const other = store.attach('other', '')
         store.sync('other', saved, { submit: () => {}, change: () => {} })
-        store.setValue('other', 'interval', 120)
+        store.setValue('other', 'interval', 120, 'number')
         expect(store.blocksClose('dialog')).toBe(false)
         expect(store.blocksClose('')).toBe(true)
         other()
@@ -177,11 +177,14 @@ describe('remote form drafts', () => {
 describe('drafts carried across app generations', () => {
     test('only changed fields travel, and they return when the same form arrives again', () => {
         const old = form()
-        old.store.setValue('policy', 'interval', 120)
-        old.store.setValue('policy', 'domain', 'www.example.com')
+        old.store.setValue('policy', 'interval', 120, 'number')
+        old.store.setValue('policy', 'domain', 'www.example.com', 'text')
         const drafts = old.store.unsavedDrafts()
         expect(Object.fromEntries(drafts)).toEqual({
-            policy: { interval: 120, domain: 'www.example.com' },
+            policy: {
+                interval: { value: 120, kind: 'number' },
+                domain: { value: 'www.example.com', kind: 'text' },
+            },
         })
 
         // The new generation's form has the interval but no domain field anymore.
@@ -189,7 +192,7 @@ describe('drafts carried across app generations', () => {
         next.carry(drafts)
         const change = mock(() => {})
         next.attach('policy', 'dialog')
-        next.registerField('policy', '7', 'interval', intervalRule)
+        next.registerField('policy', '7', 'interval', intervalRule, true)
         next.sync(
             'policy',
             { ...saved, values: { interval: 60, enabled: true }, version: 'v2' },
@@ -209,6 +212,62 @@ describe('drafts carried across app generations', () => {
             { submit: () => {}, change },
         )
         expect(next.get('policy')?.draft).toEqual({ interval: 90, enabled: true })
+        expect(next.unsavedDrafts().size).toBe(0)
+    })
+
+    test.each(['readonly form', 'readonly field', 'changed field type'] as const)(
+        'drops carried fields for a %s and notifies the notice without emitting a change',
+        (scenario) => {
+            const store = createRemoteFormStore()
+            const change = mock(() => {})
+            store.attach('policy', 'dialog')
+            const rule: RemoteFieldRule =
+                scenario === 'changed field type'
+                    ? {
+                          kind: 'select',
+                          required: true,
+                          options: ['app.example.com', 'www.example.com'],
+                      }
+                    : { kind: 'text', required: true }
+            store.registerField('policy', '7', 'domain', rule, scenario !== 'readonly field')
+            store.sync(
+                'policy',
+                { ...saved, readonly: scenario === 'readonly form' },
+                { submit: () => {}, change },
+            )
+            const listener = mock(() => store.carryResult())
+            const unsubscribe = store.subscribe(listener)
+            store.carry(new Map([['policy', { domain: { value: 'www.example.com', kind: 'text' } }]]))
+
+            expect(store.get('policy')).toMatchObject({ draft: saved.values, dirty: false })
+            expect(change).not.toHaveBeenCalled()
+            expect(listener).toHaveBeenCalledTimes(1)
+            expect(listener.mock.results[0]?.value).toEqual({ restored: 0, dropped: ['domain'] })
+            expect(store.unsavedDrafts().size).toBe(0)
+            unsubscribe()
+        },
+    )
+
+    test('keeps the active form revision and outstanding submit while restoring a draft', () => {
+        const { store, submit, change } = form()
+        store.setValue('policy', 'domain', 'www.example.com', 'text')
+        expect(store.submit('policy')).toBe(true)
+        store.carry(new Map([['policy', { interval: { value: 45, kind: 'number' } }]]))
+
+        const draft = { ...saved.values, domain: 'www.example.com', interval: 45 }
+        expect(store.get('policy')).toMatchObject({
+            draft,
+            version: 'v1',
+            awaiting: true,
+            dirty: true,
+            valid: false,
+            canSubmit: false,
+        })
+        expect(change).toHaveBeenLastCalledWith(draft, true, false)
+        expect(store.carryResult()).toEqual({ restored: 1, dropped: [] })
+        store.sync('policy', { ...saved, version: 'v2' }, { submit, change })
+        expect(store.get('policy')).toMatchObject({ draft: saved.values, awaiting: false })
+        expect(store.unsavedDrafts().size).toBe(0)
     })
 
     test('a clean form carries nothing, and drafts whose form never came travel on', () => {
@@ -216,8 +275,9 @@ describe('drafts carried across app generations', () => {
         expect(clean.store.unsavedDrafts().size).toBe(0)
 
         const waiting = createRemoteFormStore()
-        waiting.carry(new Map([['other', { note: 'kept' }]]))
-        expect(Object.fromEntries(waiting.unsavedDrafts())).toEqual({ other: { note: 'kept' } })
+        const drafts = new Map([['other', { note: { value: 'kept', kind: 'text' } }]] as const)
+        waiting.carry(drafts)
+        expect(waiting.unsavedDrafts()).toEqual(drafts)
         expect(waiting.carryResult()).toEqual({ restored: 0, dropped: [] })
     })
 })
@@ -226,7 +286,7 @@ describe('the draft handoff of one frame', () => {
     test('passes drafts once, and only to a view of the same session, app, slot and host', async () => {
         const { draftHandoff } = await import('@/features/AppUi/appDraftHandoffContext.ts')
         const kept = { current: null }
-        const drafts = new Map([['policy', { interval: 120 }]])
+        const drafts = new Map([['policy', { interval: { value: 120, kind: 'number' } }]] as const)
         const hostA = draftHandoff('["session",1,"proxyHostTab","a"]', kept)
         hostA.keep(drafts)
         expect(hostA.take()).toBe(drafts)
