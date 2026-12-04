@@ -250,6 +250,32 @@ describe('appUiExtensions', () => {
         expect(isAppUiRouteAllowed(actionOnly, 'checks', action.id)).toBeTrue()
     })
 
+    test('keeps a partially granted route closed on a surface with no entry for it', () => {
+        const app = source({
+            version: '1.0.0',
+            extensions: [
+                page,
+                { ...page, id: 'configure-checks', permission: 'write' },
+                action,
+                { ...action, id: 'configure-monitoring', permission: 'write' },
+            ],
+        })
+        const summary = {
+            slots: [...app.slots],
+            routes: [...app.routes],
+            ...appUiExtensions(app, ['read']),
+        }
+
+        expect(summary).toMatchObject({
+            deniedRoutes: ['details'],
+            deniedHostActionRoutes: ['checks'],
+        })
+        expect(appPageRoute(summary, 'checks', undefined)?.route).toBe('checks')
+        expect(appPageRoute(summary, 'details', undefined)).toBeUndefined()
+        expect(isAppUiRouteAllowed(summary, 'details', action.id)).toBeTrue()
+        expect(isAppUiRouteAllowed(summary, 'checks', action.id)).toBeFalse()
+    })
+
     test('keeps one apps entry for a slot-only navigation app and no host extensions', () => {
         expect(appUiExtensions(source(undefined, ['navigation', 'proxyHostTab']), [])).toEqual({
             pages: [

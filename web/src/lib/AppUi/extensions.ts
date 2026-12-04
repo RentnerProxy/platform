@@ -186,20 +186,18 @@ export function appUiExtensions(
     const hostActions = allowed(extensions.hostActions, heldKeys)
     const openPages = new Set(pages.map(({ route }) => route))
     const openActions = new Set(hostActions.map(({ route }) => route))
-    const refusedPages = extensions.pages
-        .map(({ route }) => route)
-        .filter((route) => !openPages.has(route))
-    const refusedActions = extensions.hostActions
-        .map(({ route }) => route)
-        .filter((route) => !openActions.has(route))
+    const openEntries = new Set([...pages, ...hostActions].map(({ id }) => id))
+    const refusedRoutes = [
+        ...new Set(
+            [...extensions.pages, ...extensions.hostActions]
+                .filter(({ id }) => !openEntries.has(id))
+                .map(({ route }) => route),
+        ),
+    ].toSorted()
     // A grant can open a shared route on its own surface. Without an offered entry on that
     // surface, keep any refused route closed rather than treating it as an internal route.
-    const deniedRoutes = [
-        ...new Set([...refusedPages, ...refusedActions.filter((route) => !openPages.has(route))]),
-    ].toSorted()
-    const deniedHostActionRoutes = [
-        ...new Set([...refusedActions, ...refusedPages.filter((route) => !openActions.has(route))]),
-    ].toSorted()
+    const deniedRoutes = refusedRoutes.filter((route) => !openPages.has(route))
+    const deniedHostActionRoutes = refusedRoutes.filter((route) => !openActions.has(route))
     const hostActionRoutesDiffer =
         deniedRoutes.length !== deniedHostActionRoutes.length ||
         deniedRoutes.some((route, index) => route !== deniedHostActionRoutes[index])
