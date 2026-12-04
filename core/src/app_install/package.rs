@@ -5,8 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rentnerproxy_app_contracts::{DownloadAsset, Package};
-use rentnerproxy_app_pipeline::package::execute;
+use rentnerproxy_app_contracts::{
+    DownloadAsset, Package, ProtocolContracts, UiExtensionError, check_ui_extensions_detailed,
+    ui_extensions_bytes,
+};
+use rentnerproxy_app_pipeline::package::{PackageExtensionError, execute};
 use rentnerproxy_artifacts::{
     FileIdentity, StreamVerification, file_identity, invalid, parse_json, read_file,
     validate_wire_json, verify_stream,
@@ -22,6 +25,7 @@ const DOWNLOAD_WORKSPACE: &str = ".download-";
 const PACKAGE_WORKSPACE: &str = ".stage-";
 pub(crate) const UI_ASSET_LIMIT: u64 = 8 * 1024 * 1024;
 pub(crate) const UI_DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
+const UI_EXTENSION_LIMIT: usize = 8 * 1024;
 
 // Bump the receipt filename version when the package verification rules change.
 #[derive(Deserialize, Serialize)]
@@ -38,7 +42,7 @@ pub(super) fn stage<R: Read>(
     store: &Path,
     package: &Package<'_>,
     target: &str,
-    allow_cache_replacement: bool,
+    catalog_stage: bool,
     fetch: impl FnOnce(&DownloadAsset<'_>) -> io::Result<R>,
 ) -> io::Result<PathBuf> {
     let asset = package.release_assets().archive;
@@ -59,9 +63,7 @@ pub(super) fn stage<R: Read>(
     let download_required = match fs::symlink_metadata(&archive) {
         Ok(metadata) if metadata.is_file() => match verify_archive(&archive, &identity) {
             Ok(()) => false,
-            Err(error) if allow_cache_replacement && error.kind() == io::ErrorKind::InvalidData => {
-                true
-            }
+            Err(error) if catalog_stage && error.kind() == io::ErrorKind::InvalidData => true,
             Err(error) => return Err(error),
         },
         Ok(_) => return Err(invalid("Invalid cached archive file")),
@@ -95,7 +97,8 @@ pub(super) fn stage<R: Read>(
         {
             return Err(invalid("Staged package differs from its verified archive"));
         }
-        verify_ui_package(&destination, package.manifest())?;
+        // A receipt can predate today's extension contract, even when it still proves the tree.
+        verify_ui_package(&destination, package.manifest(), catalog_stage)?;
         verify_abi(&receipt.linkage, target)?;
         filesystem::sync_directory(&packages)?;
         return Ok(destination);
@@ -119,7 +122,7 @@ pub(super) fn stage<R: Read>(
     {
         return Err(invalid("Packaged manifest differs from the signed catalog"));
     }
-    verify_ui_package(&tree, package.manifest())?;
+    verify_ui_package(&tree, package.manifest(), false)?;
     verify_abi(&checked["linkage"], target)?;
     filesystem::sync_tree(&tree)?;
     let tree_sha256 = filesystem::tree_digest(&tree)?;
@@ -152,17 +155,53 @@ pub(super) fn stage<R: Read>(
     Ok(destination)
 }
 
-fn verify_ui_package(directory: &Path, manifest: &Value) -> io::Result<()> {
-    if manifest.get("ui").is_none() {
+fn verify_ui_package(directory: &Path, manifest: &Value, check_extensions: bool) -> io::Result<()> {
+    let has_ui = manifest.get("ui").is_some();
+    if !has_ui && !check_extensions {
         return Ok(());
     }
     // The package validator has checked the relative paths and extracted entries.
     // Cached trees are checked against the protected receipt before reaching here.
-    let api = manifest["api"]
+    let path = manifest["api"]
         .as_str()
         .ok_or_else(|| invalid("UI package requires an OpenAPI document"))?;
-    parse_ui_api(&read_file(&directory.join(api), UI_DOCUMENT_LIMIT)?)?;
-    verify_ui_assets(&directory.join("ui"))
+    let bytes = read_file(&directory.join(path), UI_DOCUMENT_LIMIT)?;
+    let api = if has_ui {
+        parse_ui_api(&bytes)?
+    } else {
+        parse_api_document(&bytes)?
+    };
+    if check_extensions {
+        verify_ui_extensions(manifest, &api, path)?;
+    }
+    if has_ui {
+        verify_ui_assets(&directory.join("ui"))?;
+    }
+    Ok(())
+}
+
+fn verify_ui_extensions(manifest: &Value, api: &Value, path: &str) -> io::Result<()> {
+    let rejection = |issue| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            PackageExtensionError {
+                document: path.to_owned(),
+                issue,
+            },
+        )
+    };
+    if ui_extensions_bytes(api).is_some_and(|bytes| bytes > UI_EXTENSION_LIMIT) {
+        return Err(rejection(UiExtensionError {
+            pointer: "/x-rentnerproxy-extensions".to_owned(),
+            code: "extensionSizeLimit",
+            message: "UI extension JSON exceeds 8 KiB",
+        }));
+    }
+    let protocol = ProtocolContracts::new()
+        .map_err(|error| invalid(format!("Could not load UI extension contract: {error}")))?;
+    check_ui_extensions_detailed(&protocol, manifest, api)
+        .map(|_| ())
+        .map_err(rejection)
 }
 
 fn verify_ui_assets(directory: &Path) -> io::Result<()> {
@@ -181,8 +220,7 @@ fn verify_ui_assets(directory: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn parse_ui_api(bytes: &[u8]) -> io::Result<Value> {
-    let api = parse_json(bytes)?;
-    validate_wire_json(&api)?;
+    let api = parse_api_document(bytes)?;
     let patch = api["openapi"]
         .as_str()
         .and_then(|version| version.strip_prefix("3.1."));
@@ -191,6 +229,12 @@ pub(crate) fn parse_ui_api(bytes: &[u8]) -> io::Result<Value> {
     }) {
         return Err(invalid("UI packages require OpenAPI 3.1"));
     }
+    Ok(api)
+}
+
+fn parse_api_document(bytes: &[u8]) -> io::Result<Value> {
+    let api = parse_json(bytes)?;
+    validate_wire_json(&api)?;
     Ok(api)
 }
 
