@@ -73,7 +73,11 @@ export async function createAppRuntimeEventCursor(
     const plaintext = Buffer.alloc(16)
     plaintext.writeBigUInt64BE(position)
     plaintext.writeBigUInt64BE(BigInt(expiresAt), 8)
-    const { ciphertext, iv } = await encryptSecret(plaintext.toString('base64url'), context)
+    const { ciphertext, iv } = await encryptSecret(
+        plaintext.toString('base64url'),
+        context,
+        'event-cursor',
+    )
     return Buffer.concat([iv, ciphertext]).toString('base64url')
 }
 
@@ -91,6 +95,7 @@ export async function readAppRuntimeEventCursor(
                 ciphertext: decoded.subarray(12),
             },
             context,
+            'event-cursor',
         )
         const bytes = Buffer.from(plaintext, 'base64url')
         const position = bytes.readBigUInt64BE()

@@ -1,15 +1,22 @@
 // oxlint-disable no-await-in-loop -- Every stored secret and migration is checked before replacement.
 import { SQL } from 'bun'
 import { Database } from 'bun:sqlite'
-import { createDecipheriv, createHash } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { APP_ENCRYPTION_KEY_BYTES } from '../../web/src/config/auth-security.config.ts'
 import {
     APP_AWARE_BACKUP_VERSION,
     PORTABLE_APP_BACKUP_VERSION,
     isSupportedBackupVersion,
     supportedBackupFormatLabel,
 } from '../../web/src/lib/ApplicationVersion/backupCompatibility.ts'
+import {
+    decryptAppSecret,
+    hasEncryptedSecretDimensions,
+    importAppEncryptionKeyring,
+    storedSecretCiphertextOverhead,
+} from '../../web/src/lib/Auth/app-encryption.ts'
 import type {
     BackupAppDatabaseEvidence,
     BackupCertificateJobRow,
@@ -17,6 +24,7 @@ import type {
     BackupHandoffPartRow,
     BackupMigrationJournal,
     BackupMigrationRow,
+    BackupSecretReader,
     BackupTotpSecretRow,
 } from './Types/validate-backup.types.ts'
 
@@ -57,22 +65,21 @@ export async function assertCompatibleBackupHistory(
     }
 }
 
-export function decryptBackupSecret(
-    key: Buffer,
-    ciphertext: Buffer,
-    iv: Buffer,
-    context: string,
-): Buffer {
-    if (key.length !== 32 || iv.length !== 12 || ciphertext.length < 17) {
-        throw new Error('invalid encrypted backup secret')
-    }
-    try {
-        const decipher = createDecipheriv('aes-256-gcm', key, iv)
-        decipher.setAAD(Buffer.from(context, 'utf8'))
-        decipher.setAuthTag(ciphertext.subarray(ciphertext.length - 16))
-        return Buffer.concat([decipher.update(ciphertext.subarray(0, -16)), decipher.final()])
-    } catch {
-        throw new Error('backup application key cannot decrypt persisted secrets')
+export function createBackupSecretReader(key: Buffer): BackupSecretReader {
+    let keyring: ReturnType<typeof importAppEncryptionKeyring> | undefined
+    return async (ciphertext, iv, context) => {
+        const encrypted = { ciphertext, iv }
+        if (key.length !== APP_ENCRYPTION_KEY_BYTES || !hasEncryptedSecretDimensions(encrypted))
+            throw new Error('invalid encrypted backup secret')
+
+        try {
+            keyring ??= importAppEncryptionKeyring(new Uint8Array(key))
+            return Buffer.from(
+                await decryptAppSecret(await keyring, encrypted, context, 'stored-secret'),
+            )
+        } catch {
+            throw new Error('backup application key cannot decrypt persisted secrets')
+        }
     }
 }
 
@@ -213,9 +220,12 @@ export function assertBackupAppState(
     }
 }
 
-// LEGACY_HANDOFF_LIMITS.partBytes plus the AES-GCM tag. The runtime image ships this script
-// without the web configuration, so a test keeps the restated limit in sync.
-export const maximumHandoffPartCiphertextBytes = 262_144 + 16
+// Matches LEGACY_HANDOFF_LIMITS.partBytes without loading the handoff configuration.
+const maximumHandoffPartBytes = 262_144
+export const maximumHandoffPartCiphertextBytes =
+    maximumHandoffPartBytes + storedSecretCiphertextOverhead
+const maximumAppSecretBytes = 65_536
+const maximumAppSecretCiphertextBytes = maximumAppSecretBytes + storedSecretCiphertextOverhead
 const maximumHandoffRows = 64
 const invalidHandoffParts = () => new Error('Invalid legacy feature handoff parts')
 
@@ -260,7 +270,10 @@ export function assertLegacyHandoffParts(
 }
 
 /** Authenticate every stored handoff part with the backed-up key before anything is replaced. */
-export async function validateLegacyHandoffParts(sql: SQL, key: Buffer): Promise<void> {
+export async function validateLegacyHandoffParts(
+    sql: SQL,
+    decryptSecret: BackupSecretReader,
+): Promise<void> {
     const handoffs = await sql<unknown[]>`SELECT domain, installation_id, state, part_count
         FROM rentnerproxy.legacy_feature_handoffs ORDER BY domain LIMIT 65`
     const parts = await sql<unknown[]>`SELECT domain, count(*)::integer AS count,
@@ -281,13 +294,15 @@ export async function validateLegacyHandoffParts(sql: SQL, key: Buffer): Promise
             ORDER BY stored.domain, stored.sequence LIMIT 16`
         for (const row of rows) {
             if (!row.ciphertext) throw invalidHandoffParts()
-            const plaintext = decryptBackupSecret(
-                key,
-                Buffer.from(row.ciphertext),
-                Buffer.from(row.iv),
+            const plaintext = await decryptSecret(
+                row.ciphertext,
+                row.iv,
                 `legacy-feature-handoff:v1:${row.domain}:${row.installation_id}:${row.sequence}:${row.sha256}`,
             )
-            if (createHash('sha256').update(plaintext).digest('hex') !== row.sha256)
+            if (
+                plaintext.byteLength > maximumHandoffPartBytes ||
+                createHash('sha256').update(plaintext).digest('hex') !== row.sha256
+            )
                 throw invalidHandoffParts()
             domain = row.domain
             sequence = row.sequence
@@ -296,7 +311,10 @@ export async function validateLegacyHandoffParts(sql: SQL, key: Buffer): Promise
     }
 }
 
-export function validateNotificationBackupSecrets(key: Buffer, input: unknown): void {
+export async function validateNotificationBackupSecrets(
+    decryptSecret: BackupSecretReader,
+    input: unknown,
+): Promise<void> {
     try {
         if (typeof input === 'string' && input.length > 2 * 1_024 * 1_024) throw new Error()
         const value: unknown = typeof input === 'string' ? JSON.parse(input) : input
@@ -344,12 +362,7 @@ export function validateNotificationBackupSecrets(key: Buffer, input: unknown): 
                 nonce.toString('base64url') !== iv
             )
                 throw new Error()
-            decryptBackupSecret(
-                key,
-                encrypted,
-                nonce,
-                'rentnerproxy:notifications:v1:' + channel.id,
-            )
+            await decryptSecret(encrypted, nonce, 'rentnerproxy:notifications:v1:' + channel.id)
         }
     } catch {
         throw new Error('invalid encrypted notification backup configuration')
@@ -390,6 +403,7 @@ export async function validateDatabase(
         (await readFile(join(backupDirectory, 'app-encryption-key'), 'utf8')).trim(),
         'base64',
     )
+    const decryptSecret = createBackupSecretReader(key)
     const sql = new SQL({
         hostname: '127.0.0.1',
         ...(socketDirectory === undefined ? {} : { path: socketDirectory }),
@@ -456,33 +470,35 @@ export async function validateDatabase(
                         ciphertext: Uint8Array | null
                         iv: Uint8Array
                     }[]
-                >`SELECT installation_id, id, CASE WHEN octet_length(ciphertext) <= 65552 THEN ciphertext END AS ciphertext, iv
+                >`SELECT installation_id, id,
+                        CASE WHEN octet_length(ciphertext) <= ${maximumAppSecretCiphertextBytes}
+                            THEN ciphertext END AS ciphertext, iv
                      FROM rentnerproxy.app_runtime_secrets
                      WHERE (installation_id, id) > (${installation}, ${secret})
                      ORDER BY installation_id, id LIMIT 64`
                 for (const row of secrets) {
                     if (!row.ciphertext) throw new Error('Invalid application backup secret')
-                    decryptBackupSecret(
-                        key,
-                        Buffer.from(row.ciphertext),
-                        Buffer.from(row.iv),
+                    const plaintext = await decryptSecret(
+                        row.ciphertext,
+                        row.iv,
                         `app-runtime-secret:v1:${row.installation_id}:${row.id}`,
                     )
+                    if (plaintext.byteLength > maximumAppSecretBytes)
+                        throw new Error('Invalid application backup secret')
                     installation = row.installation_id
                     secret = row.id
                 }
                 if (secrets.length < 64) break
             }
         }
-        if (schema.handoffs) await validateLegacyHandoffParts(sql, key)
+        if (schema.handoffs) await validateLegacyHandoffParts(sql, decryptSecret)
         const factors = await sql<
             BackupTotpSecretRow[]
         >`select user_id, secret_ciphertext, secret_iv from rentnerproxy.user_totp_factors`
         for (const row of factors) {
-            decryptBackupSecret(
-                key,
-                Buffer.from(row.secret_ciphertext),
-                Buffer.from(row.secret_iv),
+            await decryptSecret(
+                row.secret_ciphertext,
+                row.secret_iv,
                 'rentnerproxy:totp:' + row.user_id,
             )
         }
@@ -490,10 +506,9 @@ export async function validateDatabase(
             BackupCertificateJobRow[]
         >`select id, request_ciphertext, request_iv from rentnerproxy.certificate_binding_jobs where request_ciphertext is not null`
         for (const row of jobs) {
-            decryptBackupSecret(
-                key,
-                Buffer.from(row.request_ciphertext),
-                Buffer.from(row.request_iv),
+            await decryptSecret(
+                row.request_ciphertext,
+                row.request_iv,
                 'certificate-binding-job:' + row.id,
             )
         }
@@ -501,7 +516,8 @@ export async function validateDatabase(
         const notificationSettings = await sql<
             { value: unknown }[]
         >`select value from rentnerproxy.system_settings where key = 'notification_configuration_v1'`
-        for (const row of notificationSettings) validateNotificationBackupSecrets(key, row.value)
+        for (const row of notificationSettings)
+            await validateNotificationBackupSecrets(decryptSecret, row.value)
         const settings = await sql<
             BackupCrowdSecSettingRow[]
         >`select value from rentnerproxy.system_settings where key = 'crowdsec_configuration_v1'`
@@ -518,8 +534,7 @@ export async function validateDatabase(
                 ) {
                     throw new Error('invalid encrypted backup secret')
                 }
-                decryptBackupSecret(
-                    key,
+                await decryptSecret(
                     Buffer.from(apiKey.ciphertext, 'base64url'),
                     Buffer.from(apiKey.iv, 'base64url'),
                     'crowdsec_configuration_v1:external_api_key',

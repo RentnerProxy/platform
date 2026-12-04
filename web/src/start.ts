@@ -7,14 +7,11 @@ import {
 } from '@tanstack/react-start'
 import { getRequestProtocol, setResponseHeaders } from '@tanstack/react-start/server'
 
-import {
-    getPublicOrigin,
-    getTrustProxyHeaders,
-    validateProductionEnvironment,
-} from '@/server/env.server.ts'
+import { getPublicOrigin, getTrustProxyHeaders } from '@/server/env.server.ts'
 import { startRealtimeValkey } from '@/server/WebSockets/realtimeValkey.service.ts'
 import { startWorkerLifecycle } from '@/server/Foundation/worker-lifecycle.server.ts'
 import { observeWorkerOperation } from '@/server/Foundation/worker-operation.ts'
+import { initializeProductionRuntime } from '@/server/production-startup.server.ts'
 import type { LegacyFeatureDomain } from '@/server/LegacyHandoff/Types/legacy-handoff.types.ts'
 import {
     applyAdminUiSecurityHeaders,
@@ -22,11 +19,9 @@ import {
     getAdminUiSecurityHeaders,
 } from '@/server/security-headers.ts'
 
-const validateProductionEnvironmentAtStartup = createServerOnlyFn(() => {
-    if (process.env.NODE_ENV === 'production') validateProductionEnvironment()
-})
+const initializeProductionRuntimeAtStartup = createServerOnlyFn(initializeProductionRuntime)
 
-if (typeof window === 'undefined') validateProductionEnvironmentAtStartup()
+if (typeof window === 'undefined') await initializeProductionRuntimeAtStartup()
 
 const startRealtimeEvents = createServerOnlyFn(startRealtimeValkey)
 if (typeof window === 'undefined') startRealtimeEvents()

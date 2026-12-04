@@ -8,6 +8,8 @@ import {
     withRestoreMaintenanceFence,
 } from '@/server/Backups/restore-maintenance.server.ts'
 
+export { initializeProductionRuntime } from '@/server/production-startup.server.ts'
+
 const serverEntry = createServerEntry({
     fetch: createStartHandler(defaultStreamHandler),
 })

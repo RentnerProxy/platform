@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createCipheriv, createHash } from 'node:crypto'
+import { createCipheriv, createHash, hkdfSync } from 'node:crypto'
 
 import {
     appDatabaseEvidenceSql,
@@ -7,7 +7,7 @@ import {
     assertCompatibleBackupHistory,
     assertLegacyHandoffParts,
     assertSupportedBackupVersion,
-    decryptBackupSecret,
+    createBackupSecretReader,
     isMigrationJournal,
     maximumHandoffPartCiphertextBytes,
     parseAppDatabaseEvidence,
@@ -23,6 +23,7 @@ import type {
 const fixtureKey = Buffer.alloc(32, 3)
 const fixtureIv = Buffer.alloc(12, 4)
 const fixtureContext = 'typed-backup-fixture'
+const readSecret = createBackupSecretReader(fixtureKey)
 
 const notificationId = '0198d98a-0000-7000-8000-000000000001'
 
@@ -55,42 +56,39 @@ function notificationConfiguration() {
 }
 
 describe('notification backup encryption contract', () => {
-    test('authenticates every destination with the configured channel-specific context', () => {
+    test('authenticates every destination with the configured channel-specific context', async () => {
         const configuration = notificationConfiguration()
         configuration.channels.push(notificationFixture('0198d98a-0000-7000-8000-000000000002'))
-        expect(() => validateNotificationBackupSecrets(fixtureKey, configuration)).not.toThrow()
-        expect(() =>
-            validateNotificationBackupSecrets(fixtureKey, JSON.stringify(configuration)),
-        ).not.toThrow()
-        expect(() =>
-            validateNotificationBackupSecrets(fixtureKey, { ...configuration, channels: [] }),
-        ).not.toThrow()
-        expect(() =>
-            validateNotificationBackupSecrets(fixtureKey, {
-                ...configuration,
-                revision: 4_294_967_295,
-            }),
-        ).not.toThrow()
+        await validateNotificationBackupSecrets(readSecret, configuration)
+        await validateNotificationBackupSecrets(readSecret, JSON.stringify(configuration))
+        await validateNotificationBackupSecrets(readSecret, { ...configuration, channels: [] })
+        await validateNotificationBackupSecrets(readSecret, {
+            ...configuration,
+            revision: 4_294_967_295,
+        })
     })
 
-    test('rejects a wrong backup key or channel attribution without exposing secrets', () => {
+    test('rejects a wrong backup key or channel attribution without exposing secrets', async () => {
         const configuration = notificationConfiguration()
-        expect(() => validateNotificationBackupSecrets(Buffer.alloc(32, 8), configuration)).toThrow(
-            'invalid encrypted notification backup configuration',
-        )
+        await expect(
+            validateNotificationBackupSecrets(
+                createBackupSecretReader(Buffer.alloc(32, 8)),
+                configuration,
+            ),
+        ).rejects.toThrow('invalid encrypted notification backup configuration')
         configuration.channels[0]!.id = '0198d98a-0000-7000-8000-000000000002'
-        expect(() => validateNotificationBackupSecrets(fixtureKey, configuration)).toThrow(
+        await expect(validateNotificationBackupSecrets(readSecret, configuration)).rejects.toThrow(
             'invalid encrypted notification backup configuration',
         )
     })
 
-    test('checks later channels even when disabled and the first is valid', () => {
+    test('checks later channels even when disabled and the first is valid', async () => {
         const configuration = notificationConfiguration()
         configuration.enabled = false
         const corrupt = notificationFixture('0198d98a-0000-7000-8000-000000000002')
         corrupt.destination.ciphertext = Buffer.alloc(32).toString('base64url')
         configuration.channels.push(corrupt)
-        expect(() => validateNotificationBackupSecrets(fixtureKey, configuration)).toThrow(
+        await expect(validateNotificationBackupSecrets(readSecret, configuration)).rejects.toThrow(
             'invalid encrypted notification backup configuration',
         )
     })
@@ -151,57 +149,63 @@ describe('notification backup encryption contract', () => {
             ],
         },
         { ...notificationConfiguration(), extra: 'A'.repeat(2 * 1_024 * 1_024) },
-    ])('rejects malformed or oversized notification storage %#', (configuration) => {
-        expect(() => validateNotificationBackupSecrets(fixtureKey, configuration)).toThrow(
+    ])('rejects malformed or oversized notification storage %#', async (configuration) => {
+        await expect(validateNotificationBackupSecrets(readSecret, configuration)).rejects.toThrow(
             'invalid encrypted notification backup configuration',
         )
     })
 })
 
-function encryptedFixture(): Buffer {
-    const cipher = createCipheriv('aes-256-gcm', fixtureKey, fixtureIv)
+function encryptedFixture(versioned = false): Buffer {
+    const key = versioned
+        ? Buffer.from(
+              hkdfSync('sha256', fixtureKey, 'rentnerproxy:app-encryption:v1', 'stored-secret', 32),
+          )
+        : fixtureKey
+    const cipher = createCipheriv('aes-256-gcm', key, fixtureIv)
     cipher.setAAD(Buffer.from(fixtureContext, 'utf8'))
-    return Buffer.concat([cipher.update('synthetic fixture'), cipher.final(), cipher.getAuthTag()])
+    const payload = [cipher.update('synthetic fixture'), cipher.final(), cipher.getAuthTag()]
+    if (versioned) payload.unshift(Buffer.from('5250534502', 'hex'))
+    return Buffer.concat(payload)
 }
 
 describe('typed backup secret validation', () => {
-    test('authenticates ciphertext with its original key and context', () => {
-        expect(
-            decryptBackupSecret(
-                fixtureKey,
-                encryptedFixture(),
-                fixtureIv,
-                fixtureContext,
-            ).toString(),
-        ).toBe('synthetic fixture')
+    test.each([false, true])(
+        'authenticates ciphertext with its original key and context (v2: %s)',
+        async (versioned) => {
+            expect(
+                (
+                    await readSecret(encryptedFixture(versioned), fixtureIv, fixtureContext)
+                ).toString(),
+            ).toBe('synthetic fixture')
+        },
+    )
+
+    test('rejects a different key or context', async () => {
+        const ciphertext = encryptedFixture()
+        await expect(
+            createBackupSecretReader(Buffer.alloc(32, 5))(ciphertext, fixtureIv, fixtureContext),
+        ).rejects.toThrow('backup application key cannot decrypt persisted secrets')
+        await expect(
+            readSecret(ciphertext, fixtureIv, 'different-fixture-context'),
+        ).rejects.toThrow('backup application key cannot decrypt persisted secrets')
     })
 
-    test('rejects a different key or context', () => {
-        const ciphertext = encryptedFixture()
-        for (const [key, context] of [
-            [Buffer.alloc(32, 5), fixtureContext],
-            [fixtureKey, 'different-fixture-context'],
-        ] as const) {
-            expect(() => decryptBackupSecret(key, ciphertext, fixtureIv, context)).toThrow(
-                'backup application key cannot decrypt persisted secrets',
-            )
-        }
-    })
-
-    test('rejects modified ciphertext', () => {
-        const ciphertext = encryptedFixture()
-        ciphertext[0] = (ciphertext[0] ?? 0) ^ 1
-        expect(() =>
-            decryptBackupSecret(fixtureKey, ciphertext, fixtureIv, fixtureContext),
-        ).toThrow('backup application key cannot decrypt persisted secrets')
+    test.each([false, true])('rejects modified ciphertext (v2: %s)', async (versioned) => {
+        const ciphertext = encryptedFixture(versioned)
+        const last = ciphertext.length - 1
+        ciphertext[last] = (ciphertext[last] ?? 0) ^ 1
+        await expect(readSecret(ciphertext, fixtureIv, fixtureContext)).rejects.toThrow(
+            'backup application key cannot decrypt persisted secrets',
+        )
     })
 
     test.each([
         [Buffer.alloc(31), fixtureIv, encryptedFixture()],
         [fixtureKey, Buffer.alloc(11), encryptedFixture()],
         [fixtureKey, fixtureIv, Buffer.alloc(16)],
-    ])('rejects invalid key, IV or ciphertext dimensions %#', (key, iv, ciphertext) => {
-        expect(() => decryptBackupSecret(key, ciphertext, iv, fixtureContext)).toThrow(
+    ])('rejects invalid key, IV or ciphertext dimensions %#', async (key, iv, ciphertext) => {
+        await expect(createBackupSecretReader(key)(ciphertext, iv, fixtureContext)).rejects.toThrow(
             'invalid encrypted backup secret',
         )
     })
@@ -466,8 +470,8 @@ describe('legacy feature handoff parts in a backup', () => {
         expect(() => assertLegacyHandoffParts([], [])).not.toThrow()
     })
 
-    test('restates the runtime part limit plus the authentication tag', () => {
-        expect(maximumHandoffPartCiphertextBytes).toBe(LEGACY_HANDOFF_LIMITS.partBytes + 16)
+    test('includes the runtime part limit, version marker, and authentication tag', () => {
+        expect(maximumHandoffPartCiphertextBytes).toBe(LEGACY_HANDOFF_LIMITS.partBytes + 16 + 5)
     })
 
     test.each([

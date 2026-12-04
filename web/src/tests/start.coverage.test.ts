@@ -7,7 +7,14 @@ const admissionsById = new Map<string, () => Promise<boolean>>()
 const platformOwned = mock(async (domain: string) => domain !== 'crowdsec')
 const appOwned = mock(async (domain: string) => domain === 'crowdsec')
 const loaders: Promise<unknown>[] = []
-const validate = mock(() => {})
+const key = new Uint8Array(32).fill(7)
+const validate = mock(() => key)
+const encryptionStarted = Promise.withResolvers<void>()
+const encryptionReady = Promise.withResolvers<void>()
+const initializeEncryption = mock((_key: Uint8Array) => {
+    encryptionStarted.resolve()
+    return encryptionReady.promise
+})
 const realtime = mock(() => {})
 const handlers: ((input: {
     next: (options: unknown) => Promise<{ response: Response }>
@@ -65,6 +72,9 @@ await mock.module('@/server/env.server.ts', () => ({
     getPublicOrigin: () => 'https://appliance.example.test',
     getTrustProxyHeaders: () => true,
     validateProductionEnvironment: validate,
+}))
+await mock.module('@/server/Auth/Core/encryption.server.ts', () => ({
+    initializeAppEncryption: initializeEncryption,
 }))
 await mock.module('@/server/WebSockets/realtimeValkey.service.ts', () => ({
     startRealtimeValkey: realtime,
@@ -131,7 +141,13 @@ test('server bootstrap validates production, binds every worker and coalesces te
     const clear = spyOn(globalThis, 'clearInterval')
     let cleanup: Worker | undefined
     try {
-        const { startInstance } = await import('@/start.ts')
+        const startup = import('@/start.ts')
+        await encryptionStarted.promise
+        expect(initializeEncryption).toHaveBeenCalledWith(key)
+        expect(realtime).not.toHaveBeenCalled()
+        expect(loaders).toHaveLength(0)
+        encryptionReady.resolve()
+        const { startInstance } = await startup
         await Promise.all(loaders)
         expect(validate).toHaveBeenCalledTimes(1)
         expect(realtime).toHaveBeenCalledTimes(1)

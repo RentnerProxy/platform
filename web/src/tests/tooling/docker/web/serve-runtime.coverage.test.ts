@@ -21,7 +21,7 @@ afterEach(async () => {
     )
 })
 
-async function fixture(port: number, application = true, drainFailure = false) {
+async function fixture(port: number, application = true, drainFailure = false, startupFailure = false) {
     const directory = await mkdtemp(prefix)
     fixtures.push(directory)
     const code = join(directory, 'code')
@@ -39,6 +39,7 @@ async function fixture(port: number, application = true, drainFailure = false) {
         `
         import {writeFile} from 'node:fs/promises'
         process.on('rentnerproxy:shutdown',pending=>pending.push(writeFile(${JSON.stringify(marker)},'completed').then(()=>{if(${drainFailure})throw new Error('worker drain failed')})))
+        export async function initializeProductionRuntime() { if(${startupFailure}) throw new Error('key initialization failed') }
         export default ${application ? `{fetch(request){return Response.json({path:new URL(request.url).pathname,ip:request.ip??null})}}` : '{}'}
     `,
     )
@@ -131,6 +132,17 @@ test.each([
         expect(await context.child.exited).toBe(1)
     },
 )
+
+test('web launcher exits before opening its listener on key initialization failure', async () => {
+    const context = await fixture(3000, true, false, true)
+    const timer = setTimeout(() => context.child.kill('SIGKILL'), 3_000)
+    try {
+        expect(await context.child.exited).toBe(1)
+        expect(await new Response(context.child.stderr).text()).toContain('key initialization failed')
+    } finally {
+        clearTimeout(timer)
+    }
+})
 
 test.skipIf(process.platform !== 'linux')(
     'web launcher reports a failed worker drain as unsuccessful shutdown',

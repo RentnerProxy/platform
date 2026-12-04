@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import {
     appDatabaseEvidenceSql,
     assertBackupAppState,
+    createBackupSecretReader,
     parseAppDatabaseEvidence,
     validateLegacyHandoffParts,
 } from '../../../../docker/web/validate-backup.ts'
@@ -24,6 +25,7 @@ const isolatedDatabaseUrl =
 const integrationTest = isolatedDatabaseUrl === null ? test.skip : test
 
 const key = Buffer.alloc(32, 41)
+const readSecret = createBackupSecretReader(key)
 const installation = 'backup-greeting'
 const handoffParts = 20
 
@@ -135,7 +137,7 @@ describe('backup app state validation against a migrated database', () => {
                     expect(() => assertBackupAppState(journal(2), evidence)).not.toThrow()
                     expect(() => assertBackupAppState(journal(5), evidence)).not.toThrow()
                 }
-                await validateLegacyHandoffParts(client, key)
+                await validateLegacyHandoffParts(client, readSecret)
             })
         },
         60_000,
@@ -172,26 +174,29 @@ describe('backup app state validation against a migrated database', () => {
             await withMigratedDatabase(async (client) => {
                 await seedApp(client)
                 await expect(
-                    validateLegacyHandoffParts(client, Buffer.alloc(32, 42)),
+                    validateLegacyHandoffParts(
+                        client,
+                        createBackupSecretReader(Buffer.alloc(32, 42)),
+                    ),
                 ).rejects.toThrow('backup application key cannot decrypt persisted secrets')
                 await client`DELETE FROM rentnerproxy.legacy_feature_handoff_parts
                     WHERE domain = 'dns' AND sequence = 7`
-                await expect(validateLegacyHandoffParts(client, key)).rejects.toThrow(
+                await expect(validateLegacyHandoffParts(client, readSecret)).rejects.toThrow(
                     'Invalid legacy feature handoff parts',
                 )
                 await client`UPDATE rentnerproxy.legacy_feature_handoffs
                     SET part_count = ${handoffParts - 1} WHERE domain = 'dns'`
-                await expect(validateLegacyHandoffParts(client, key)).rejects.toThrow(
+                await expect(validateLegacyHandoffParts(client, readSecret)).rejects.toThrow(
                     'Invalid legacy feature handoff parts',
                 )
                 await client`DELETE FROM rentnerproxy.legacy_feature_handoff_parts`
                 await client`UPDATE rentnerproxy.legacy_feature_handoffs SET part_count = 0`
-                await validateLegacyHandoffParts(client, key)
+                await validateLegacyHandoffParts(client, readSecret)
                 const stray = seal('legacy-feature-handoff:v1:oidc:x:0:' + 'c'.repeat(64), 'x')
                 await client`INSERT INTO rentnerproxy.legacy_feature_handoff_parts
                         (domain, sequence, sha256, ciphertext, iv)
                     VALUES ('oidc', 0, ${'c'.repeat(64)}, ${stray.ciphertext}, ${stray.iv})`
-                await expect(validateLegacyHandoffParts(client, key)).rejects.toThrow(
+                await expect(validateLegacyHandoffParts(client, readSecret)).rejects.toThrow(
                     'Invalid legacy feature handoff parts',
                 )
             })
