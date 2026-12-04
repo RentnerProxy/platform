@@ -103,6 +103,20 @@ const appUiBinding = z.strictObject({
     installationId: appRecordId,
     generation: appGenerationSchema,
 })
+const frameToken = z.string().regex(appUiTokenPattern)
+const frameSource = z.strictObject({
+    document: z.string().refine(validUiPackagePath),
+    assetToken: frameToken,
+    frameToken,
+})
+const frameGrant = appUiBinding.extend({
+    appId: appIdSchema,
+    uid: appUidSchema,
+    document: frameSource.shape.document,
+    sessionId: z.uuid(),
+    expiresAt: z.number().int().positive(),
+    assetLease: z.strictObject({ id: z.uuid(), bootstrapExpiresAt: z.number().int() }).optional(),
+})
 export const appUiSession = z.strictObject({ sessionId: z.uuid() })
 export const appUiOpenInput = appUiBinding.extend({
     ...appUiSession.shape,
@@ -123,7 +137,7 @@ const appUiPayload = z.custom<AppUiPayload>(
         isAppWireJson(value),
 )
 export const appUiFrameProof = appUiBinding.extend({
-    frameToken: z.string().regex(appUiTokenPattern),
+    frameToken,
 })
 const appUiCallInput = appUiFrameProof.extend({
     requestId: appRecordId,
@@ -266,6 +280,56 @@ export function nativeAppUis(signal: AbortSignal) {
 
 export function nativeAppUi(binding: Binding, signal: AbortSignal) {
     return nativeAppRuntimeJson(nativeApp, nativePath(binding) + '/metadata', signal)
+}
+
+export function nativeAppUiFrameSource(
+    { installationId, generation }: Binding,
+    sessionId: string,
+    expiresAt: number,
+    origin: string,
+    signal: AbortSignal,
+) {
+    return nativeFrameRequest(frameSource, '/v1/frames/mint', signal, {
+        installationId,
+        generation,
+        sessionId,
+        expiresAt,
+        origin,
+    })
+}
+
+export function nativeAppUiFrameGrant(
+    token: string,
+    origin: string,
+    use: 'asset' | 'rpc',
+    signal: AbortSignal,
+) {
+    if (!appUiTokenPattern.test(token)) return Promise.resolve(null)
+    return nativeFrameRequest(frameGrant, '/v1/frames/open', signal, { token, origin, use }).catch(
+        (error: unknown) => {
+            if (error === uiProblems.missing) return null
+            throw error
+        },
+    )
+}
+
+function nativeFrameRequest<T>(
+    schema: z.ZodType<T>,
+    path: string,
+    signal: AbortSignal,
+    body: Record<string, unknown>,
+) {
+    return nativeAppRuntimeJson(
+        schema,
+        path,
+        signal,
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        },
+        3 * 1024,
+    )
 }
 
 export function nativeAppUiAsset(binding: Binding, path: string, signal: AbortSignal) {

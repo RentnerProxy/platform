@@ -1528,7 +1528,7 @@ async fn boot(mut arguments: impl Iterator<Item = String>) -> io::Result<()> {
         .await??;
     let (catalog, mut installations) = catalog::Endpoint::new(config.clone());
     let ui_catalog = catalog.clone();
-    let ui = ui::Registry::default();
+    let ui = ui::Registry::with_frame_encryption();
     let mut manager = Manager {
         listener: None,
         config,

@@ -47,7 +47,7 @@ pub(super) struct Metadata {
     pub uid: u32,
     archive_sha256: String,
     name: String,
-    entrypoint: String,
+    pub(super) entrypoint: String,
     slots: Vec<String>,
     permission_keys: Vec<String>,
     routes: Vec<String>,

@@ -525,7 +525,8 @@ start_web() {
 start_app_manager() {
     app_manager_restart_at=-1
     [[ -n ${RENTNERPROXY_APP_INSTALLER_CONFIG:-} || -f /usr/share/rentnerproxy/app-catalog/root.json ]] || return 0
-    start_child app-manager env RENTNERPROXY_CONTROLLER_TOKEN_FILE="$controller_token_file" \
+    start_child app-manager env APP_ENCRYPTION_KEY_FILE="$controller_app_key_file" \
+        RENTNERPROXY_CONTROLLER_TOKEN_FILE="$controller_token_file" \
         /usr/local/bin/rentnerproxy-controller --app-manager
     app_manager_started_at=$SECONDS
 }

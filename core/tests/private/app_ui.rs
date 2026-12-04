@@ -542,7 +542,12 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     assert!(bind_path(&path).is_err());
     fs::set_permissions(parent, Permissions::from_mode(0o710)).unwrap();
     let listener = bind_path(&path).unwrap();
-    let registry = Registry::default();
+    let registry = Registry {
+        frame_keys: Some(Arc::new(
+            frame_tokens::FrameKeys::from_root(&[24; 32]).unwrap(),
+        )),
+        ..Registry::default()
+    };
     let service = registry.clone();
     let (endpoint, mut requests, release) = catalog::tests::ready_endpoint();
     let _server = Task(tokio::spawn(async move {
@@ -589,6 +594,7 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     assert_eq!(broker.lease_calls.load(Ordering::Acquire), 1);
     assert_confirmed_lease(&client, &demo, &broker).await;
     assert_metadata_and_assets(&client).await;
+    assert_frame_requests(&client).await;
     assert_invalid_requests(&client).await;
     assert_invocation(&client, &demo, &broker).await;
     assert_provider_invocations(&client, &registry, &app_root).await;
@@ -931,6 +937,51 @@ async fn assert_catalog_requests(
     let pending = client.get("/v1/catalog").await;
     pending.assert(200);
     assert_eq!(pending.json()["install"]["status"], "installing");
+}
+
+async fn assert_frame_requests(client: &Client) {
+    let origin = "https://appliance.example.test";
+    let session_id = "39def303-0df8-428d-b68e-28310601e96e";
+    let expires_at = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64)
+        + 60_000;
+    let post = |path, data: Value| async move {
+        client
+            .request(
+                "POST",
+                path,
+                "Content-Type: application/json\r\n",
+                &serde_json::to_vec(&data).unwrap(),
+            )
+            .await
+    };
+    let mint = |generation| {
+        value!({
+            "installationId": "demo", "generation": generation,
+            "sessionId": session_id, "expiresAt": expires_at, "origin": origin,
+        })
+    };
+    post("/v1/frames/mint", mint(2)).await.assert(412);
+    let source = post("/v1/frames/mint", mint(1)).await;
+    source.assert(200);
+    let source = source.json();
+    assert_eq!(source["document"], "index.html");
+    assert_ne!(source["frameToken"], source["assetToken"]);
+    for (field, usage) in [("frameToken", "rpc"), ("assetToken", "asset")] {
+        let open = |origin: &str| value!({"token": source[field], "origin": origin, "use": usage});
+        let grant = post("/v1/frames/open", open(origin)).await;
+        grant.assert(200);
+        let grant = grant.json();
+        assert_eq!(grant["sessionId"], session_id);
+        assert_eq!(grant["installationId"], "demo");
+        assert_eq!(grant["expiresAt"], expires_at);
+        assert_eq!(grant["assetLease"]["bootstrapExpiresAt"], expires_at);
+        post("/v1/frames/open", open("https://other.example.test"))
+            .await
+            .assert(404);
+    }
 }
 
 async fn assert_metadata_and_assets(client: &Client) {

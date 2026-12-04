@@ -387,7 +387,12 @@ test_app_manager_restart() (
         "$production_directory/entrypoint.sh")
     RENTNERPROXY_APP_INSTALLER_CONFIG=fixture
     controller_token_file=fixture
+    controller_app_key_file=fixture-app-key
     start_child() {
+        if [[ $1 == app-manager ]]; then
+            [[ $2 == env && $3 == APP_ENCRYPTION_KEY_FILE=fixture-app-key ]] \
+                || fail 'app manager did not receive the protected app key file'
+        fi
         command sleep 120 &
         cleanup_pids+=("$!")
         child_pids+=("$!")

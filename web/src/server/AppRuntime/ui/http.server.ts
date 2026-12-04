@@ -47,7 +47,13 @@ export async function serveAppUiHttp(request: Request, url: URL): Promise<Respon
         if (!sessionId) throw uiProblems.frameRevoked
         const input = await readAppUiCall(request, signal)
         requestId = input.requestId
-        const grant = await requireAppUiFrameGrant(input.frameToken, input, sessionId, origin)
+        const grant = await requireAppUiFrameGrant(
+            input.frameToken,
+            input,
+            sessionId,
+            origin,
+            signal,
+        )
         const payload = await executeAppUiCall(sessionId, input, grant, signal)
         return Response.json({ ok: true, payload }, { headers: safeResponseHeaders() })
     } catch (error) {

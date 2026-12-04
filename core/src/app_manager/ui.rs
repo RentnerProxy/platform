@@ -1,3 +1,5 @@
+mod frame_tokens;
+mod frames;
 mod package;
 mod providers;
 
@@ -74,6 +76,7 @@ pub(super) struct Registry {
     entries: Arc<Mutex<BTreeMap<String, Arc<Entry>>>>,
     lists: Arc<Semaphore>,
     providers: providers::Registry,
+    frame_keys: Option<Arc<frame_tokens::FrameKeys>>,
     pub(super) crash_logs: crash_log::CrashLogs,
 }
 
@@ -105,12 +108,28 @@ impl Default for Registry {
             entries: Arc::default(),
             lists: Arc::new(Semaphore::new(MAX_LIST_REQUESTS)),
             providers: providers::Registry::default(),
+            frame_keys: None,
             crash_logs: crash_log::CrashLogs::default(),
         }
     }
 }
 
 impl Registry {
+    pub(super) fn with_frame_encryption() -> Self {
+        let frame_keys = crate::runtime::encryption_key_from_environment()
+            .ok()
+            .map(zeroize::Zeroizing::new)
+            .and_then(|root| frame_tokens::FrameKeys::from_root(&root).ok())
+            .map(Arc::new);
+        if frame_keys.is_none() {
+            eprintln!("App UI frame encryption is unavailable");
+        }
+        Self {
+            frame_keys,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn publish(&self, package: Package) -> Option<Publication> {
         self.publish_in(package, Path::new(APP_ROOT))
     }
@@ -348,6 +367,9 @@ async fn handle(
     }
     if parts.method != Method::POST {
         return Err(StatusCode::NOT_FOUND);
+    }
+    if matches!(path, "/v1/frames/mint" | "/v1/frames/open") {
+        return frames::handle(&registry, path, &parts.headers, incoming).await;
     }
     if path == "/v1/catalog/target-check" {
         if !header_value(&parts.headers, header::CONTENT_TYPE.as_str()).is_some_and(json_media_type)
