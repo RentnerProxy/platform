@@ -401,6 +401,11 @@
             "close": "Sluiten"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Toch sluiten",
+                "discardWarning": "Niet-opgeslagen wijzigingen kunnen verloren gaan. Een lopende opslagbewerking kan nog worden voltooid.",
+                "unansweredClose": "Het dialoogvenster is nog open. Wil je het nu sluiten?"
+            },
             "states": {
                 "loading": "Laden…",
                 "empty": "Hier staat nog niets",

@@ -422,6 +422,11 @@
             "close": "Fermer"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Fermer quand même",
+                "discardWarning": "Les modifications non enregistrées peuvent être perdues. Un enregistrement en cours peut encore se terminer.",
+                "unansweredClose": "La boîte de dialogue est toujours ouverte. Voulez-vous la fermer maintenant ?"
+            },
             "states": {
                 "loading": "Chargement…",
                 "empty": "Rien pour l’instant",
