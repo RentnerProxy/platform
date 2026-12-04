@@ -30,6 +30,8 @@ mod backup_envelope;
 #[cfg(target_os = "linux")]
 mod cgroup_v2;
 mod config;
+#[cfg(target_os = "linux")]
+mod management_ingress;
 mod models;
 mod npm_import;
 mod pem;
@@ -50,6 +52,8 @@ pub use application::{healthcheck, run};
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use backup_envelope::run_backup_envelope;
+#[cfg(target_os = "linux")]
+pub use management_ingress::run_management_ingress;
 pub use npm_import::run_read_npm_sqlite;
 pub use runtime::run_check_backup_state;
 

@@ -40,7 +40,8 @@ start_backup_agent() {
     fi
     install -d -m 0750 -o root -g rentnerproxy "$backup_control_directory"
     # /run can survive a stop/start. Discard readiness evidence from the previous boot.
-    rm -f -- "$backup_control_directory/agent.sock" "$backup_control_directory/restore-restarted.json"
+    rm -f -- "$backup_control_directory/agent.sock" "$backup_control_directory/restore-restarted.json" \
+        "$backup_control_directory/app-ui-admission.json"
     # No controller has started in this process namespace yet.
     rm -f -- "$backup_control_directory/controller-maintenance-request.json" \
         "$backup_control_directory/controller-maintenance-receipt.json" \
@@ -92,7 +93,7 @@ backup_stop_consumer_phase() {
     local -a stopping=() targets=() critical=()
     for index in "${!child_pids[@]}"; do
         case $phase:${child_names[$index]} in
-            apps:app-manager|application:web|application:controller|controller:controller|web:web|crowdsec:crowdsec-supervisor)
+            apps:app-manager|application:ingress|application:web|application:controller|controller:controller|web:ingress|web:web|crowdsec:crowdsec-supervisor)
                 stopping+=("$index")
                 targets+=("${child_pids[$index]}")
                 ;;
@@ -189,6 +190,8 @@ perform_managed_restore() {
     start_crowdsec_supervisor
     start_controller
     run_migrations
+    apply_app_ui_authority
+    start_management_ingress
     start_web
     wait_for_web_readiness
     backup_write_result "$id" success
@@ -226,6 +229,7 @@ perform_managed_backup() {
     rm -f -- "$crowdsec_control_directory/status.json"
     start_crowdsec_supervisor
     start_controller
+    start_management_ingress
     start_web
     wait_for_web_readiness
     backup_write_result "$id" "$outcome"

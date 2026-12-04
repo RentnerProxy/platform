@@ -32,10 +32,12 @@ export async function serveAppUiHttp(request: Request, url: URL): Promise<Respon
         const origin = getPublicOrigin()
         if (!appUiEnabled() || !origin) throw uiProblems.missing
         const signal = appUiSignal(request)
-        if (url.pathname !== APP_UI_PREFIX + 'call')
+        if (url.pathname !== APP_UI_PREFIX + 'call') {
+            if (process.env.RENTNERPROXY_MANAGEMENT_SOCKET === '1') throw uiProblems.missing
             return await serveAppUiAsset(request, url, origin, signal, () =>
                 requestSessionId(request),
             )
+        }
         if (
             request.method !== 'POST' ||
             url.search ||

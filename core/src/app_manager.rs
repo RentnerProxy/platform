@@ -1529,6 +1529,7 @@ async fn boot(mut arguments: impl Iterator<Item = String>) -> io::Result<()> {
     let (catalog, mut installations) = catalog::Endpoint::new(config.clone());
     let ui_catalog = catalog.clone();
     let ui = ui::Registry::with_frame_encryption();
+    let assets = ui.clone();
     let mut manager = Manager {
         listener: None,
         config,
@@ -1551,6 +1552,12 @@ async fn boot(mut arguments: impl Iterator<Item = String>) -> io::Result<()> {
             Err(error) => Err(io::Error::other(error)),
         },
         result = manager.serve(&catalog, &mut installations) => result,
+        () = async move {
+            if let Err(error) = ui::assets::serve(assets).await {
+                eprintln!("Application UI assets unavailable: {error}");
+            }
+            std::future::pending::<()>().await;
+        } => Ok(()),
         () = async move {
             let result = match ui::bind() {
                 Ok(listener) => ui::serve(listener, ui, ui_catalog).await,

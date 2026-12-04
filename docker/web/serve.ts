@@ -2,6 +2,7 @@ import { createRuntimeFetch } from './request-context.ts'
 import { createStaticAssetFetch } from './static-assets.ts'
 import { createLiveWebSocketRuntime } from '../../web/dist/server/realtimeWebSocket.js'
 import { readDeploymentEnvironmentVariable } from '../../web/src/lib/Environment/deployment-environment.ts'
+import { chmod, lstat, unlink } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 const { default: application, initializeProductionRuntime } =
@@ -9,23 +10,41 @@ const { default: application, initializeProductionRuntime } =
 
 const port = Number.parseInt(process.env.PORT ?? '3000', 10)
 const hostname = process.env.HOST ?? '0.0.0.0'
+const managementSocket =
+    process.env.RENTNERPROXY_MANAGEMENT_SOCKET === '1'
+        ? '/run/rentnerproxy/management/web/web.sock'
+        : undefined
 const clientRoot = fileURLToPath(new URL('../../web/dist/client/', import.meta.url))
 
-if (!Number.isInteger(port) || port < 1 || port > 65_535 || !application?.fetch) {
+if (
+    (!managementSocket && (!Number.isInteger(port) || port < 1 || port > 65_535)) ||
+    !application?.fetch
+) {
     process.exit(1)
 }
 
 await initializeProductionRuntime()
 
-const runtimeFetch = createRuntimeFetch(application)
+if (managementSocket) {
+    const previous = await lstat(managementSocket).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+    })
+    if (previous) {
+        if (!previous.isSocket() || previous.uid !== process.getuid?.())
+            throw new Error('Unsafe management web socket')
+        await unlink(managementSocket)
+    }
+}
+
+const runtimeFetch = createRuntimeFetch(application, managementSocket !== undefined)
 const live = createLiveWebSocketRuntime({
     allowedOrigin: readDeploymentEnvironmentVariable('PUBLIC_ORIGIN') ?? 'http://localhost:5173',
     readSnapshot: (request) => application.fetch(request),
 })
 const staticAssetFetch = createStaticAssetFetch(clientRoot, runtimeFetch)
 const server = Bun.serve({
-    hostname,
-    port,
+    ...(managementSocket ? { unix: managementSocket } : { hostname, port }),
 
     maxRequestBodySize: 12 * 1024 * 1024,
     websocket: live.websocket,
@@ -42,6 +61,8 @@ const server = Bun.serve({
         return staticAssetFetch(request, bunServer)
     },
 })
+
+if (managementSocket) await chmod(managementSocket, 0o660)
 
 let shuttingDown = false
 

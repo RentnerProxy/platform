@@ -210,8 +210,11 @@ monitor_runtime_health() {
     check_dependency_health Valkey probe_valkey_health
     check_dependency_health backups curl --silent --fail --max-time 2 --output /dev/null \
         --unix-socket "$backup_control_directory/agent.sock" http://localhost/status
-    if curl --silent --fail --max-time 2 --output /dev/null http://127.0.0.1:3000/health/live; then
+    if curl --silent --fail --max-time 2 --output /dev/null \
+        --unix-socket "$management_web_socket" http://localhost/health/live; then
         web_health_failures=0
+        check_dependency_health ingress curl --silent --fail --max-time 2 --output /dev/null \
+            http://127.0.0.1:3000/health/live
     else
         web_health_failures=$((web_health_failures + 1))
         log "web liveness degraded ($web_health_failures/3)"

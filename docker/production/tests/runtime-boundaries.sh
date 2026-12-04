@@ -44,7 +44,18 @@ test_environment() (
     load_function "$entrypoint" start_child
     load_function "$entrypoint" run_web
     load_function "$entrypoint" start_web
+    load_function "$entrypoint" start_management_ingress
     source "$source_directory/production/fault-supervisor.sh"
+    (
+        local layout_ready=false
+        initialize_management_layout() { layout_ready=true; }
+        start_child() {
+            "$layout_ready" || fail 'ingress launched before its socket layout'
+            [[ $* == 'ingress env -i /usr/local/bin/gosu rentnerproxy-ingress /usr/local/bin/rentnerproxy-controller --management-ingress' ]] \
+                || fail 'ingress inherited service credentials or the wrong identity'
+        }
+        start_management_ingress
+    )
     for variant in configured empty unset; do
         (
             case $variant in
@@ -72,6 +83,7 @@ test_environment() (
                         unset) [[ ! -v SMTP_USER && ! -v SMTP_PASSWORD ]] ;;
                     esac
                     [[ $RENTNERPROXY_PROXY_PUBLIC_HTTPS_PORT == 1443 ]]
+                    [[ $RENTNERPROXY_MANAGEMENT_SOCKET == 1 ]]
                 ' fixture "$variant"
             }
             exec() { "$@"; }
@@ -248,7 +260,9 @@ test_filesystem() (
                     case ${arguments[$index]} in
                         root) arguments[$index]=0 ;;
                         rentnerproxy) arguments[$index]=10001 ;;
+                        rentnerproxy-web) arguments[$index]=10002 ;;
                         crowdsec) arguments[$index]=10003 ;;
+                        rentnerproxy-ingress) arguments[$index]=10004 ;;
                     esac ;;
             esac
         done
@@ -266,6 +280,24 @@ test_filesystem() (
     }
     load_function "$entrypoint" initialize_crowdsec_layout
     load_function "$entrypoint" initialize_controller_app_key
+    load_function "$entrypoint" initialize_management_layout
+
+    local management_web_socket="$scratch/management/web.sock"
+    initialize_management_layout
+    initialize_management_layout
+    [[ $(stat -c '%u:%g:%a' "$scratch/management") == 0:0:755 \
+        && $(stat -c '%u:%g:%a' "$scratch/management/web") == 10002:10004:2750 \
+        && $(readlink "$management_web_socket") == web/web.sock ]] || fail 'incorrect management socket layout'
+    setpriv --reuid=10002 --regid=10002 --clear-groups -- touch "$scratch/management/web/web.sock"
+    chmod 0660 "$scratch/management/web/web.sock"
+    setpriv --reuid=10004 --regid=10004 --clear-groups -- test -w "$management_web_socket" \
+        || fail 'ingress cannot reach the web endpoint'
+    if setpriv --reuid=10004 --regid=10004 --clear-groups -- test -w "$scratch/management/web"; then
+        fail 'ingress can replace the web endpoint'
+    fi
+    if setpriv --reuid=20000 --regid=20000 --clear-groups -- test -w "$management_web_socket"; then
+        fail 'app UID can reach the private web endpoint'
+    fi
 
     local crowdsec_directory="$scratch/crowdsec" protected="$scratch/protected"
     install -d -m 0700 -o rentnerproxy -g rentnerproxy "$protected"
@@ -336,17 +368,17 @@ test_shutdown() (
         declare -a child_pids=() child_names=()
         trap shutdown_children EXIT
         trap on_shutdown_signal INT TERM
-        for name in postgres valkey crowdsec-supervisor controller web; do
+        for name in postgres valkey crowdsec-supervisor controller web ingress; do
             start_child "$name" bash -c '
                 name=$1; scratch=$2
                 stopped() {
                     case $name in
-                        web|controller)
+                        web|controller|ingress|crowdsec-supervisor)
                             [[ ! -e $scratch/postgres-stopped && ! -e $scratch/valkey-stopped ]] || touch "$scratch/ordering-error"
                             touch "$scratch/$name-stopped"
                             ;;
                         *)
-                            [[ -e $scratch/web-stopped && -e $scratch/controller-stopped ]] || touch "$scratch/ordering-error"
+                            [[ -e $scratch/web-stopped && -e $scratch/controller-stopped && -e $scratch/ingress-stopped ]] || touch "$scratch/ordering-error"
                             touch "$scratch/$name-stopped"
                             ;;
                     esac
@@ -361,7 +393,7 @@ test_shutdown() (
         wait -n "${child_pids[@]}"
     ) &
     supervisor_pid=$!
-    for name in supervisor postgres valkey crowdsec-supervisor controller web; do
+    for name in supervisor postgres valkey crowdsec-supervisor controller web ingress; do
         local attempt
         for attempt in $(seq 1 100); do
             [[ -e $scratch/$name-ready ]] && break
@@ -372,7 +404,7 @@ test_shutdown() (
     kill -TERM "$supervisor_pid"
     wait "$supervisor_pid" || fail 'supervisor signal exit failed'
     [[ ! -e $scratch/ordering-error ]] || fail 'state services stopped before consumers'
-    for name in postgres valkey crowdsec-supervisor controller web; do
+    for name in postgres valkey crowdsec-supervisor controller web ingress; do
         [[ -e $scratch/$name-stopped ]] || fail "$name did not receive TERM"
     done
     # Exercise the forced fallback deterministically without waiting 25s or

@@ -30,6 +30,7 @@ async function boot(migrationStatus: number) {
         // The guard holds forever; the first sleep proves it stayed after checking children.
         'sleep() { printf \'HELD %s\\n\' "$supervisor_phase"; exit 3; }',
         `run_migrations() { return ${migrationStatus}; }`,
+        "apply_app_ui_authority() { printf 'APP AUTHORITY READY\\n'; }",
         await startupGuard(),
         'migrate_or_hold_proxy',
         "printf 'WEB STARTED\\n'",
@@ -49,18 +50,20 @@ test.skipIf(Bun.which('bash') === null)(
     'a newer database keeps only the proxy running while other migration failures stop the appliance',
     async () => {
         const migrated = await boot(0)
-        expect(migrated).toEqual({ stdout: 'WEB STARTED\n', exitCode: 0 })
+        expect(migrated).toEqual({ stdout: 'APP AUTHORITY READY\nWEB STARTED\n', exitCode: 0 })
 
         const newer = await boot(DATABASE_NEWER_THAN_IMAGE_EXIT_CODE)
         expect(newer.exitCode).toBe(3)
         expect(newer.stdout).toContain('LOG database is newer than this image')
         expect(newer.stdout).toContain('CHECK\nHELD proxy-only\n')
         expect(newer.stdout).not.toContain('WEB STARTED')
+        expect(newer.stdout).not.toContain('APP AUTHORITY READY')
 
         const failed = await boot(1)
         expect(failed.exitCode).toBe(1)
         expect(failed.stdout).toContain('FATAL database migrations failed with status 1')
         expect(failed.stdout).not.toContain('WEB STARTED')
+        expect(failed.stdout).not.toContain('APP AUTHORITY READY')
     },
 )
 

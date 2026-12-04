@@ -44,8 +44,12 @@ import {
     mergeRestoreSessionsSql,
 } from '../../../scripts/backup/restore-session-continuity.ts'
 import { stateArchiveExclusions } from '../../../scripts/backup/controller-state-archive.ts'
-import { managedBackupStateSchema } from '../../../web/src/lib/Backups/validation.ts'
+import {
+    managedBackupStateSchema,
+    managedRestoreResultSchema,
+} from '../../../web/src/lib/Backups/validation.ts'
 import { readDeploymentEnvironmentVariable } from '../../../web/src/lib/Environment/deployment-environment.ts'
+import { advanceRestoreAdmission } from '../../../web/src/server/Backups/restore-admission.ts'
 import {
     beginProductionRestore,
     completeProductionRestore,
@@ -69,6 +73,9 @@ import type {
 
 export const maintenanceRoot = '/run/rentnerproxy/maintenance'
 const phaseFile = join(controlRoot, 'restore-progress.json')
+const appUiAdmissionPath = join(controlRoot, 'app-ui-admission.json')
+let assetRestoreWaiting = new Set<string>()
+let assetsAdmitted: boolean | undefined
 
 export class PortableBackupRequiresOfflineRestore extends Error {
     constructor() {
@@ -95,12 +102,26 @@ export async function writeMaintenanceProgress(
                 entry.operation === 'restore' && !['queued', 'running'].includes(entry.state),
         )
         .slice(-100)
-        .map(({ id, operation: kind, state, phase }) => ({ id, operation: kind, state, phase }))
-    await writePrivateJson(
-        path,
-        { maintenance: operation, restoreResults },
-        { gid: 10002, mode: 0o440 },
-    )
+        .map(({ id, operation: kind, state, phase }) =>
+            managedRestoreResultSchema.parse({ id, operation: kind, state, phase }),
+        )
+    const observation = { maintenance: operation, restoreResults }
+    let allowAssets = false
+    try {
+        assetRestoreWaiting = advanceRestoreAdmission(assetRestoreWaiting, observation)
+        allowAssets = assetRestoreWaiting.size === 0
+    } catch {
+        // Keep the gate closed if the bounded journal cannot prove recovery.
+    }
+    if (!allowAssets && assetsAdmitted !== false) {
+        await writePrivateJson(appUiAdmissionPath, false)
+        assetsAdmitted = false
+    }
+    await writePrivateJson(path, observation, { gid: 10002, mode: 0o440 })
+    if (allowAssets && assetsAdmitted !== true) {
+        await writePrivateJson(appUiAdmissionPath, true)
+        assetsAdmitted = true
+    }
 }
 
 export async function awaitWebQuiescence(id: string, signal?: AbortSignal) {

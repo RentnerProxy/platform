@@ -44,7 +44,7 @@ struct FrameSource<'a> {
     frame_token: String,
 }
 
-fn now_ms() -> Result<u64, StatusCode> {
+pub(super) fn now_ms() -> Result<u64, StatusCode> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

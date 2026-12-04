@@ -107,6 +107,7 @@ test_maintenance() (
                 [[ $scenario != recovery_failed ]] || fatal 'failed recovery fixture'
             }
             start_app_manager() { record apps; }
+            start_management_ingress() { record restart-ingress; }
             start_web() { record restart-web; }
             wait_for_web_readiness() { record ready; }
             perform_managed_backup
@@ -131,6 +132,7 @@ stop-retained-caddy
 writer-check
 restart-crowdsec
 restart-controller
+restart-ingress
 restart-web
 ready
 result 12345678-1234-4234-8234-123456789abc $scenario
@@ -161,10 +163,10 @@ test_drain() (
     local mode index
     for mode in graceful forced abnormal; do
         (
-            declare -a child_pids=(101 102 103 104 105 106)
-            declare -a child_names=(web postgres controller valkey crowdsec-supervisor backups)
+            declare -a child_pids=(101 102 103 104 105 106 107)
+            declare -a child_names=(web postgres controller valkey crowdsec-supervisor backups ingress)
             appliance_drain() {
-                [[ $* == "application 101 103 -- 102 104 106" ]] || fail 'drain selected incorrect targets or critical processes'
+                [[ $* == "application 101 103 107 -- 102 104 106" ]] || fail 'drain selected incorrect targets or critical processes'
                 [[ $mode != forced ]]
             }
             wait() { [[ $mode != abnormal ]]; }
@@ -174,12 +176,28 @@ test_drain() (
                 [[ $mode != graceful ]] || fail 'graceful drain was rejected'
             fi
             if [[ $mode == forced ]]; then
-                [[ ${#child_pids[@]} == 6 ]] || fail 'unsafe drain lost child ownership before teardown'
+                [[ ${#child_pids[@]} == 7 ]] || fail 'unsafe drain lost child ownership before teardown'
             else
                 [[ ${child_names[*]} == 'postgres valkey crowdsec-supervisor backups' ]] || fail 'reaped children still owned'
             fi
         )
     done
+    (
+        declare -a child_pids=(101 102 103 104 105 106)
+        declare -a child_names=(web postgres ingress app-manager valkey backups)
+        appliance_drain() {
+            case $1 in
+                apps) [[ $* == 'apps 104 -- 102 105 106' ]] || fail 'restore stopped a management status consumer' ;;
+                web) [[ $* == 'web 101 103 -- 102 105 106' ]] || fail 'management ingress outlived full web drain' ;;
+                *) fail 'unexpected backup phase' ;;
+            esac
+        }
+        wait() { :; }
+        backup_stop_consumer_phase apps
+        [[ ${child_names[*]} == 'web postgres ingress valkey backups' ]] || fail 'management status unavailable during restore'
+        backup_stop_consumer_phase web
+        [[ ${child_names[*]} == 'postgres valkey backups' ]] || fail 'full backup retained management consumers'
+    )
     printf 'PASS: bounded consumer drain preserves state services and removes only reaped children\n'
 )
 
@@ -267,9 +285,21 @@ test_process_guard() (
     valkey_pid=$!
     declare -a child_pids=("$valkey_pid") child_names=(valkey)
     backup_assert_consumers_stopped || fail 'the owned Valkey PID was not exempted'
-    setsid setpriv --reuid=10001 --regid=10001 --clear-groups -- sleep 30 &
+    setpriv --reuid=10004 --regid=10004 --clear-groups -- sleep 30 &
     survivor_pid=$!
     local attempt
+    for attempt in $(seq 1 100); do
+        if grep -q $'^Uid:\t10004\t' "/proc/$survivor_pid/status"; then break; fi
+        sleep 0.01
+    done
+    grep -q $'^Uid:\t10004\t' "/proc/$survivor_pid/status" || fail 'ingress fixture did not drop identity'
+    appliance_supervision verify-backup preserve-web "$valkey_pid" 0 || fail 'restore status lost ingress'
+    if appliance_supervision verify-backup all "$valkey_pid" 0; then fail 'full backup admitted ingress'; fi
+    kill -KILL "$survivor_pid"
+    wait "$survivor_pid" 2>/dev/null || true
+    survivor_pid=''
+    setsid setpriv --reuid=10001 --regid=10001 --clear-groups -- sleep 30 &
+    survivor_pid=$!
     for attempt in $(seq 1 100); do
         if grep -q $'^Uid:\t10001\t' "/proc/$survivor_pid/status"; then break; fi
         sleep 0.01
@@ -308,8 +338,10 @@ test_startup_admission() (
         initialize_postgres_data_directory() { :; }
         start_postgres() { :; }
         start_valkey() { :; }
-        run_migrations() { :; }
-        start_web() { touch "$scratch/web-started"; }
+        run_migrations() { touch "$scratch/migrated"; }
+        apply_app_ui_authority() { [[ -e $scratch/migrated ]] || fail 'provisioned authority before migrations'; touch "$scratch/authority"; }
+        start_management_ingress() { [[ -e $scratch/authority ]] || fail 'ingress admitted before authority provisioning'; touch "$scratch/ingress"; }
+        start_web() { [[ -e $scratch/ingress ]] || fail 'web started before ingress'; touch "$scratch/web-started"; }
         start_app_manager() { [[ -e $scratch/restore-confirmed ]] || fail 'apps resumed before restore completion'; }
         timeout() {
             [[ $1 == --signal=TERM && $2 == --kill-after=1s && $3 == 5s ]] \
@@ -346,6 +378,23 @@ test_startup_admission() (
     )
     [[ -e $scratch/maintenance-started ]] || fail 'queued catch-up was not processed after readiness'
     printf 'PASS: queued catch-up waits for initial web readiness before maintenance admission\n'
+)
+
+test_authority_provisioning() (
+    local applications=0 migrations=0
+    load_function "$entrypoint" migrate_or_hold_proxy
+    load_function "$entrypoint" apply_app_ui_authority
+    run_migrations() { migrations=$((migrations + 1)); }
+    gosu() {
+        [[ $* == 'postgres psql --no-psqlrc --no-password --host=/var/run/postgresql --username=postgres --dbname=rentnerproxy --set=ON_ERROR_STOP=1 --single-transaction --file=/usr/local/etc/rentnerproxy/ui-authority.sql' ]] \
+            || fail 'authority grants escaped their atomic local provisioning command'
+        [[ $migrations == $((applications + 1)) ]] || fail 'authority provisioning did not follow migrations'
+        applications=$((applications + 1))
+    }
+    migrate_or_hold_proxy
+    migrate_or_hold_proxy
+    [[ $applications == 2 ]] || fail 'a current schema skipped authority provisioning'
+    printf 'PASS: repeated startup reprovisions the asset authority after migrations\n'
 )
 
 test_readiness_polling() (
@@ -403,7 +452,7 @@ test_restore_maintenance() (
     local scratch scenario scenario_pid
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/rentnerproxy-restore-maintenance.XXXXXX")
     trap 'rm -rf -- "$scratch"' EXIT
-    for scenario in success execution_failed controller_failed layout_failed web_failed; do
+    for scenario in success execution_failed controller_failed layout_failed authority_failed web_failed; do
         mkdir "$scratch/$scenario"
         (
             set -e
@@ -445,6 +494,8 @@ test_restore_maintenance() (
             start_crowdsec_supervisor() { record crowdsec; }
             start_controller() { record controller; }
             run_migrations() { record migrations; }
+            apply_app_ui_authority() { record authority; [[ $scenario != authority_failed ]]; }
+            start_management_ingress() { record ingress; }
             start_app_manager() { record apps; }
             start_web() { record web; }
             wait_for_web_readiness() { record ready; [[ $scenario != web_failed ]] || fatal 'restored web failed readiness'; }
@@ -458,11 +509,15 @@ test_restore_maintenance() (
         fi
         case $scenario in
             success)
-                [[ $(cat "$scratch/$scenario/events") == $'drain apps\ndrain controller\ndrain crowdsec\nwriter-check\nrestore\nstate-check\ndrain web\nstop-retained-caddy\nfinal-writer-check\nlayout\nsecrets\ncrowdsec\ncontroller\nmigrations\nweb\nready\nresult success\napps' ]] \
+                [[ $(cat "$scratch/$scenario/events") == $'drain apps\ndrain controller\ndrain crowdsec\nwriter-check\nrestore\nstate-check\ndrain web\nstop-retained-caddy\nfinal-writer-check\nlayout\nsecrets\ncrowdsec\ncontroller\nmigrations\nauthority\ningress\nweb\nready\nresult success\napps' ]] \
                     || fail 'restore lost writer fences, maintenance web continuity, key reload or verified success ordering'
                 ;;
             execution_failed)
                 [[ $(cat "$scratch/$scenario/events") != *$'drain web'* ]] || fail 'failed replacement restarted consumers'
+                ;;
+            authority_failed)
+                [[ $(cat "$scratch/$scenario/events") == *$'migrations\nauthority\nresult recovery_failed' ]] \
+                    || fail 'failed restore authorization provisioning admitted management or app-manager'
                 ;;
             layout_failed)
                 [[ $(cat "$scratch/$scenario/events") == $'drain apps\ndrain controller\ndrain crowdsec\nwriter-check\nrestore\nstate-check\ndrain web\nstop-retained-caddy\nfinal-writer-check\nlayout\nresult recovery_failed' ]] \
@@ -481,12 +536,12 @@ test_restart_proof_reset() (
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/rentnerproxy-restore-proof.XXXXXX")
     trap 'rm -rf -- "$scratch"' EXIT
     local backup_control_directory="$scratch" backup_state_directory="$scratch" app_directory=dummy-app
-    touch "$scratch/agent.sock" "$scratch/restore-restarted.json"
+    touch "$scratch/agent.sock" "$scratch/restore-restarted.json" "$scratch/app-ui-admission.json"
     load_function "$backup_supervisor" start_backup_agent
     initialize_backup_lock() { :; }
     install() { :; }
     start_child() {
-        [[ ! -e $scratch/agent.sock && ! -e $scratch/restore-restarted.json ]] \
+        [[ ! -e $scratch/agent.sock && ! -e $scratch/restore-restarted.json && ! -e $scratch/app-ui-admission.json ]] \
             || fail 'new agent accepted readiness evidence from the previous boot'
         touch "$scratch/new-agent"
     }
@@ -559,6 +614,7 @@ test_drain
 test_export_outcome
 test_export_interruption
 test_startup_admission
+test_authority_provisioning
 test_readiness_polling
 test_restart_proof_reset
 test_restore_maintenance

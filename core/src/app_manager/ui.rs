@@ -1,3 +1,5 @@
+pub(super) mod assets;
+mod authority;
 mod frame_tokens;
 mod frames;
 mod package;
