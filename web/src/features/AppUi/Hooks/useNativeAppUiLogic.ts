@@ -96,8 +96,7 @@ export function useNativeAppUiLogic(app: AppUiSummary) {
     }
 
     const pages =
-        source.data?.presentation.pages.filter(({ route }) => isAppUiRouteAllowed(app, route)) ??
-        []
+        source.data?.presentation.pages.filter(({ route }) => isAppUiRouteAllowed(app, route)) ?? []
     return { state: { source, scope, pages }, handler: { call } }
 }
 

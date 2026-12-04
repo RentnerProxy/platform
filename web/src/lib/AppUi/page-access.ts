@@ -14,7 +14,7 @@ export function isAppUiRouteAllowed(
     const deniedRoutes =
         hostActionId === undefined
             ? app.deniedRoutes
-            : app.deniedHostActionRoutes ?? app.deniedRoutes
+            : (app.deniedHostActionRoutes ?? app.deniedRoutes)
     return app.routes.includes(route) && !deniedRoutes?.includes(route)
 }
 

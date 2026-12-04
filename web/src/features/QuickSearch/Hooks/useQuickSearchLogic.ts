@@ -228,8 +228,7 @@ export default function useQuickSearchLogic({
                     to: result.to,
                     params: {
                         installationId: app.installationId,
-                        routeId:
-                            page?.route === appPageDefaultRoute(app) ? undefined : page?.route,
+                        routeId: page?.route === appPageDefaultRoute(app) ? undefined : page?.route,
                     },
                     search: slot ? { slot } : {},
                 })

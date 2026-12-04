@@ -80,7 +80,14 @@ const opening: PooledFrameState = { phase: 'opening' }
  * One key per document: the session, app generation, slot, host, action and route it
  * starts on. A frame opened for one action never shows up in the dialog of another.
  */
-export function appFrameKey({ sessionId, app, slot, hostId, hostActionId, route }: AppFrameRequest) {
+export function appFrameKey({
+    sessionId,
+    app,
+    slot,
+    hostId,
+    hostActionId,
+    route,
+}: AppFrameRequest) {
     return JSON.stringify([
         sessionId,
         app.installationId,
