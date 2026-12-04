@@ -53,14 +53,17 @@ beforeEach(() => {
 
 afterEach(() => mock.restore())
 
-function browserCall(
-    { site = 'same-origin', requestOrigin = origin, cookie = sessionCookie, body = input }: {
-        site?: string
-        requestOrigin?: string
-        cookie?: string | null
-        body?: object
-    } = {},
-) {
+function browserCall({
+    site = 'same-origin',
+    requestOrigin = origin,
+    cookie = sessionCookie,
+    body = input,
+}: {
+    site?: string
+    requestOrigin?: string
+    cookie?: string | null
+    body?: object
+} = {}) {
     return serveAppUiHttp(
         new Request(callUrl, {
             method: 'POST',
@@ -89,7 +92,9 @@ test('dispatches the authenticated session and frame binding only over the priva
         unix: '/run/rentnerproxy/app-ui/web.sock',
         redirect: 'error',
     })
-    expect(new Headers(options?.headers)).toEqual(new Headers({ 'Content-Type': 'application/json' }))
+    expect(new Headers(options?.headers)).toEqual(
+        new Headers({ 'Content-Type': 'application/json' }),
+    )
     expect(JSON.parse(String(options?.body))).toEqual({
         sessionId,
         idempotencyKey: input.idempotencyKey,
@@ -100,11 +105,14 @@ test('dispatches the authenticated session and frame binding only over the priva
 
 test('passes the client key unchanged for the core to scope across frame and host-table calls', async () => {
     const signal = AbortSignal.timeout(1_000)
-    await nativeAppUiCall(input, sessionId, { kind: 'frame', token: input.frameToken, origin }, signal)
+    await nativeAppUiCall(
+        input,
+        sessionId,
+        { kind: 'frame', token: input.frameToken, origin },
+        signal,
+    )
     await nativeAppUiCall(input, otherSessionId, { kind: 'hostTable' }, signal)
-    expect(
-        fetchCall.mock.calls.map(([, options]) => JSON.parse(String(options?.body))),
-    ).toEqual([
+    expect(fetchCall.mock.calls.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
         {
             sessionId,
             idempotencyKey: input.idempotencyKey,
@@ -121,24 +129,29 @@ test('passes the client key unchanged for the core to scope across frame and hos
     expect(fetchCall.mock.calls.every(([, options]) => options?.signal === signal)).toBe(true)
 })
 
-test.each([
-    { requestOrigin: 'https://elsewhere.example.test' },
-    { site: 'cross-site' },
-])('rejects a foreign browser call before resolving the session or dispatching it', async (options) => {
-    const response = await browserCall(options)
-    expect(response.status).toBe(403)
-    expect(lookupSession).not.toHaveBeenCalled()
-    expect(fetchCall).not.toHaveBeenCalled()
-})
+test.each([{ requestOrigin: 'https://elsewhere.example.test' }, { site: 'cross-site' }])(
+    'rejects a foreign browser call before resolving the session or dispatching it',
+    async (options) => {
+        const response = await browserCall(options)
+        expect(response.status).toBe(403)
+        expect(lookupSession).not.toHaveBeenCalled()
+        expect(fetchCall).not.toHaveBeenCalled()
+    },
+)
 
-test.each([null, 'unrecognized-cookie'])('rejects a call without an authenticated session (%s)', async (cookie) => {
-    const response = await browserCall({ cookie })
-    expect(response.status).toBe(401)
-    expect(fetchCall).not.toHaveBeenCalled()
-})
+test.each([null, 'unrecognized-cookie'])(
+    'rejects a call without an authenticated session (%s)',
+    async (cookie) => {
+        const response = await browserCall({ cookie })
+        expect(response.status).toBe(401)
+        expect(fetchCall).not.toHaveBeenCalled()
+    },
+)
 
 test('rejects browser-supplied session and binding fields', async () => {
-    const response = await browserCall({ body: { ...input, sessionId: otherSessionId, binding: { kind: 'hostTable' } } })
+    const response = await browserCall({
+        body: { ...input, sessionId: otherSessionId, binding: { kind: 'hostTable' } },
+    })
     expect(response.status).toBe(400)
     expect(fetchCall).not.toHaveBeenCalled()
 })

@@ -163,19 +163,21 @@ describe('readAppHostTables', () => {
                 ],
             },
         ])
-        expect(calls).toEqual([{
-            input: {
-                installationId: 'watcher',
-                generation: 4,
-                operationId: 'get-cells',
-                idempotencyKey: expect.stringMatching(
-                    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-                ),
-                payload: { proxyHostIds: [hostA, hostB] },
+        expect(calls).toEqual([
+            {
+                input: {
+                    installationId: 'watcher',
+                    generation: 4,
+                    operationId: 'get-cells',
+                    idempotencyKey: expect.stringMatching(
+                        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+                    ),
+                    payload: { proxyHostIds: [hostA, hostB] },
+                },
+                sessionId,
+                binding: { kind: 'hostTable' },
             },
-            sessionId,
-            binding: { kind: 'hostTable' },
-        }])
+        ])
     })
 
     test('leaves out apps without host extensions or without access for this user', async () => {
@@ -249,10 +251,16 @@ describe('readAppHostTables', () => {
             ['failing', 'unavailable'],
             ['state', 'available'],
         ])
-        expect(calls.filter(({ input }) => input.installationId === 'one').map(({ input }) => input.operationId))
-            .toEqual(['plain', 'unknown-operation'])
-        expect(calls.filter(({ input }) => input.installationId === 'two').map(({ input }) => input.operationId))
-            .toEqual(['failing', 'get-cells'])
+        expect(
+            calls
+                .filter(({ input }) => input.installationId === 'one')
+                .map(({ input }) => input.operationId),
+        ).toEqual(['plain', 'unknown-operation'])
+        expect(
+            calls
+                .filter(({ input }) => input.installationId === 'two')
+                .map(({ input }) => input.operationId),
+        ).toEqual(['failing', 'get-cells'])
     })
 
     test('a late or oversized answer leaves only the columns of that app unavailable', async () => {
