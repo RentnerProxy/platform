@@ -165,7 +165,8 @@ test('a host action dialog ignores navigation to a refused route', async () => {
         ...app,
         routes: ['overview', 'details', 'settings'],
         hostActions: [{ id: 'inspect', route: 'overview', title: 'Inspect host' }],
-        deniedRoutes: ['settings'],
+        deniedRoutes: ['overview'],
+        deniedHostActionRoutes: ['settings'],
     }
     apps = [dialogApp]
     const container = document.createElement('div')

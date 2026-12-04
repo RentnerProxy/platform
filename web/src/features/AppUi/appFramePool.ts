@@ -24,6 +24,7 @@ export interface AppFrameRequest {
     readonly sessionId: string
     readonly slot: AppUiSlot | undefined
     readonly hostId: string | undefined
+    readonly hostActionId?: string | undefined
     readonly route: string
 }
 
@@ -76,16 +77,17 @@ type Entry = PooledFrame & {
 const opening: PooledFrameState = { phase: 'opening' }
 
 /**
- * One key per document: the session, the app generation, the slot, the host and the route it
+ * One key per document: the session, app generation, slot, host, action and route it
  * starts on. A frame opened for one action never shows up in the dialog of another.
  */
-export function appFrameKey({ sessionId, app, slot, hostId, route }: AppFrameRequest) {
+export function appFrameKey({ sessionId, app, slot, hostId, hostActionId, route }: AppFrameRequest) {
     return JSON.stringify([
         sessionId,
         app.installationId,
         app.generation,
         slot ?? null,
         hostId ?? null,
+        hostActionId ?? null,
         route,
     ])
 }

@@ -20,7 +20,9 @@ export default function useAppHostActionDialogLogic({
     const [navigation, setNavigation] = useState<{ action: string; route: string }>()
     // The app may navigate inside the dialog; a new action starts at its own route again.
     const route =
-        app && navigation?.action === actionId && isAppUiRouteAllowed(app, navigation.route)
+        app &&
+        navigation?.action === actionId &&
+        isAppUiRouteAllowed(app, navigation.route, actionId)
             ? navigation.route
             : action?.route
 

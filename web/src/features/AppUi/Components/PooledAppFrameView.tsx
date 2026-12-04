@@ -50,7 +50,7 @@ export default function PooledAppFrameView({
     const { t, locale } = useTranslationStore()
     const { app } = request
     const handleNavigate = (target: string) => {
-        if (isAppUiRouteAllowed(app, target)) onNavigate(target)
+        if (isAppUiRouteAllowed(app, target, request.hostActionId)) onNavigate(target)
     }
     const view = useRef<PooledFrameView>({ route: request.route, onNavigate: handleNavigate })
     useLayoutEffect(() => {

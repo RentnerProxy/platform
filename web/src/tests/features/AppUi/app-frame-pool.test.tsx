@@ -19,7 +19,10 @@ const app: AppUiSummary = {
     events: [],
     permissionKeys: ['monitoring-read'],
     hostColumns: [],
-    hostActions: [],
+    hostActions: [
+        { id: 'inspect', route: 'host', title: 'Inspect' },
+        { id: 'summary', route: 'overview', title: 'Summary' },
+    ],
     pages: [],
 }
 const request = {
@@ -27,6 +30,7 @@ const request = {
     sessionId: 'session-1',
     slot: 'proxyHostTab' as const,
     hostId: '01a0a457-893a-7a46-a5ac-243e83ef9129',
+    hostActionId: 'inspect',
     route: 'host',
 }
 
@@ -195,6 +199,7 @@ describe('pooled app frames in the page', () => {
 
         // The user opens the row menu: the frame opens hidden and connects.
         await act(async () => pool.prewarm(request))
+        expect(appFrameKey(request)).not.toBe(appFrameKey({ ...request, hostActionId: undefined }))
         await render(false)
         expect(openFrame).toHaveBeenCalledTimes(1)
         const frame = container.querySelector('iframe')
@@ -247,7 +252,11 @@ describe('pooled app frames in the page', () => {
 
         callbacks.onNavigate('overview')
         expect(onNavigate).toHaveBeenCalledWith('overview')
-        await render(true, { ...app, deniedRoutes: ['overview'] })
+        await render(true, {
+            ...app,
+            hostActions: app.hostActions.filter(({ id }) => id === request.hostActionId),
+            deniedHostActionRoutes: ['overview'],
+        })
         callbacks.onNavigate('overview')
         expect(onNavigate).toHaveBeenCalledTimes(1)
         expect(bindFrame).toHaveBeenCalledTimes(1)

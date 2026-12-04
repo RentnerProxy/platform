@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { callAppUi } from '@/lib/AppUi/client.ts'
 import type { AppUiPayload, AppUiSummary } from '@/lib/AppUi/contract.ts'
+import { isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 import { useAppUi } from '../AppUiProvider.tsx'
 import { openAppUiHandler } from '../middleware.ts'
 
@@ -94,7 +95,10 @@ export function useNativeAppUiLogic(app: AppUiSummary) {
         return result.payload
     }
 
-    return { state: { source, scope }, handler: { call } }
+    const pages =
+        source.data?.presentation.pages.filter(({ route }) => isAppUiRouteAllowed(app, route)) ??
+        []
+    return { state: { source, scope, pages }, handler: { call } }
 }
 
 export type NativeAppSession = Pick<ReturnType<typeof useNativeAppUiLogic>, 'handler'> & {

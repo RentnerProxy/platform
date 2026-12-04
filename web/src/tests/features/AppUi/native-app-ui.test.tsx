@@ -100,12 +100,16 @@ function mountApp() {
     const root = createRoot(container)
     const client = new QueryClient()
     const onNavigate = mock(() => {})
-    const render = async (route: string, generation = app.generation) => {
+    const render = async (route: string, generation = app.generation, deniedRoutes?: string[]) => {
         await act(async () =>
             root.render(
                 withTestLanguage(
                     <QueryClientProvider client={client}>
-                        <App app={{ ...app, generation }} route={route} onNavigate={onNavigate} />
+                        <App
+                            app={{ ...app, generation, ...(deniedRoutes && { deniedRoutes }) }}
+                            route={route}
+                            onNavigate={onNavigate}
+                        />
                     </QueryClientProvider>,
                 ),
             ),
@@ -157,6 +161,23 @@ test('renders app forms and tables in the host and reuses the view across routes
         await waitFor(() => container.querySelector('input[value="Gude!"]') !== null)
         expect(container.querySelector('input[value="Gude!"]')).not.toBe(greeting)
         expect(open).toHaveBeenCalledTimes(2)
+    } finally {
+        await unmount()
+    }
+})
+
+test('removes a refused native page when the inventory changes', async () => {
+    const { container, render, unmount } = mountApp()
+    try {
+        await render('overview')
+        await waitFor(() => container.querySelectorAll('nav button').length === 2)
+        expect(container.querySelector('table')).not.toBeNull()
+
+        await render('overview', app.generation, ['details'])
+        expect(
+            [...container.querySelectorAll('nav button')].map((button) => button.textContent),
+        ).toEqual(['Overview'])
+        expect(container.querySelector('table')).toBeNull()
     } finally {
         await unmount()
     }

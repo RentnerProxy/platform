@@ -7,6 +7,7 @@ import {
     resolveAppExtensions,
     type AppExtensionSource,
 } from '@/lib/AppUi/extensions.ts'
+import { appPageRoute, isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 
 const page = {
     target: 'app.page',
@@ -224,18 +225,29 @@ describe('appUiExtensions', () => {
         })
     })
 
-    test('keeps a shared page and host action route closed without both grants', () => {
+    test('opens a shared route only on surfaces with a granted entry', () => {
         const app = source({
             version: '1.0.0',
-            extensions: [page, { ...action, entry: page.entry, permission: 'write' }],
+            extensions: [
+                page,
+                { ...page, id: 'public', entry: 'overview', permission: undefined },
+                { ...action, entry: page.entry, permission: 'write' },
+            ],
         })
         expect(appUiExtensions(app, ['read', 'write']).deniedRoutes).toEqual([])
-        for (const key of ['read', 'write']) {
-            const result = appUiExtensions(app, [key])
-            expect(result.deniedRoutes).toEqual(['checks'])
-            expect(result.pages).toEqual([])
-            expect(result.hostActions).toEqual([])
-        }
+        const summary = { slots: [...app.slots], routes: [...app.routes] }
+
+        const pageOnly = { ...summary, ...appUiExtensions(app, ['read']) }
+        expect(pageOnly.pages.map(({ route }) => route)).toEqual(['checks', 'overview'])
+        expect(pageOnly.hostActions).toEqual([])
+        expect(appPageRoute(pageOnly, 'checks', undefined)?.route).toBe('checks')
+        expect(isAppUiRouteAllowed(pageOnly, 'checks', 'another-action')).toBeFalse()
+
+        const actionOnly = { ...summary, ...appUiExtensions(app, ['write']) }
+        expect(actionOnly.pages.map(({ route }) => route)).toEqual(['overview'])
+        expect(actionOnly.hostActions.map(({ route }) => route)).toEqual(['checks'])
+        expect(appPageRoute(actionOnly, 'checks', undefined)).toBeUndefined()
+        expect(isAppUiRouteAllowed(actionOnly, 'checks', action.id)).toBeTrue()
     })
 
     test('keeps one apps entry for a slot-only navigation app and no host extensions', () => {

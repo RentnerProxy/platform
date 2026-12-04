@@ -19,8 +19,8 @@ export default function NativeAppUi({
 }) {
     const { t, locale } = useTranslationStore()
     const { state, handler } = useNativeAppUiLogic(app)
-    const { source, scope } = state
-    const activePage = source.data?.presentation.pages.find((page) => page.route === route)
+    const { source, scope, pages } = state
+    const activePage = pages.find((page) => page.route === route)
     const session: NativeAppSession | undefined = source.data && {
         scope,
         handler,
@@ -52,7 +52,7 @@ export default function NativeAppUi({
             ) : (
                 <>
                     <nav aria-label={app.name} className="mb-6 flex flex-wrap gap-2">
-                        {source.data.presentation.pages.map((page) => (
+                        {pages.map((page) => (
                             <button
                                 key={page.route}
                                 type="button"
@@ -67,7 +67,7 @@ export default function NativeAppUi({
                         ))}
                     </nav>
                     <div key={JSON.stringify(scope)}>
-                        {source.data.presentation.pages.map((page) => (
+                        {pages.map((page) => (
                             <div key={page.route} hidden={page.route !== route}>
                                 {page.kind === 'form' ? (
                                     <NativeAppForm

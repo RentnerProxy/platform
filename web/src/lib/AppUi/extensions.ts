@@ -155,8 +155,8 @@ function allowed<T extends { permission?: string }>(
 export interface AppUiExtensions {
     extensionCatalog?: string
     pages: AppUiPage[]
-    /** Entry routes blocked by a page or host action permission. */
     deniedRoutes: string[]
+    deniedHostActionRoutes?: string[]
     hostColumns: AppUiHostColumn[]
     hostActions: AppUiHostAction[]
 }
@@ -182,21 +182,32 @@ export function appUiExtensions(
             hostActions: [],
         }
     }
-    const allowedPages = allowed(extensions.pages, heldKeys)
-    const allowedActions = allowed(extensions.hostActions, heldKeys)
-    // Alternative entries of the same kind can share a route. A different surface cannot
-    // override a refusal, since the route can also be opened directly or within a frame.
-    const openPages = new Set(allowedPages.map(({ route }) => route))
-    const openActions = new Set(allowedActions.map(({ route }) => route))
-    const deniedRoutes = new Set([
-        ...extensions.pages.flatMap(({ route }) => (openPages.has(route) ? [] : [route])),
-        ...extensions.hostActions.flatMap(({ route }) => (openActions.has(route) ? [] : [route])),
-    ])
-    const hostActions = allowedActions.filter(({ route }) => !deniedRoutes.has(route))
+    const pages = allowed(extensions.pages, heldKeys)
+    const hostActions = allowed(extensions.hostActions, heldKeys)
+    const openPages = new Set(pages.map(({ route }) => route))
+    const openActions = new Set(hostActions.map(({ route }) => route))
+    const refusedPages = extensions.pages
+        .map(({ route }) => route)
+        .filter((route) => !openPages.has(route))
+    const refusedActions = extensions.hostActions
+        .map(({ route }) => route)
+        .filter((route) => !openActions.has(route))
+    // A grant can open a shared route on its own surface. Without an offered entry on that
+    // surface, keep any refused route closed rather than treating it as an internal route.
+    const deniedRoutes = [
+        ...new Set([...refusedPages, ...refusedActions.filter((route) => !openPages.has(route))]),
+    ].toSorted()
+    const deniedHostActionRoutes = [
+        ...new Set([...refusedActions, ...refusedPages.filter((route) => !openActions.has(route))]),
+    ].toSorted()
+    const hostActionRoutesDiffer =
+        deniedRoutes.length !== deniedHostActionRoutes.length ||
+        deniedRoutes.some((route, index) => route !== deniedHostActionRoutes[index])
     return {
         extensionCatalog: extensions.catalog,
-        pages: allowedPages.filter(({ route }) => !deniedRoutes.has(route)),
-        deniedRoutes: [...deniedRoutes].toSorted(),
+        pages,
+        deniedRoutes,
+        ...(hostActionRoutesDiffer && { deniedHostActionRoutes }),
         hostColumns: allowed(extensions.hostColumns, heldKeys).map(
             ({ operation: _operation, action, ...column }): AppUiHostColumn =>
                 action !== undefined && hostActions.some(({ id }) => id === action)

@@ -23,6 +23,7 @@ export default function AppFrameView({
     app,
     source,
     slot,
+    hostActionId,
     route,
     fill,
     theme,
@@ -49,7 +50,7 @@ export default function AppFrameView({
     // Keys match the manifest pattern, so the joined list changes exactly when the keys do.
     const permissionScope = app.permissionKeys.join(' ')
     const navigate = useEffectEvent((target: string) => {
-        if (isAppUiRouteAllowed(app, target)) onNavigate(target)
+        if (isAppUiRouteAllowed(app, target, hostActionId)) onNavigate(target)
     })
     const dialog = useEffectEvent(onDialog)
     const request = useEffectEvent(onApiRequest)

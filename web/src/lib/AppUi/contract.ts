@@ -78,10 +78,10 @@ export type AppUiSummary = {
      * slot has one page in the apps group, as before extensions existed.
      */
     pages: AppUiPage[]
-    /**
-     * Entry routes blocked by a page or host action permission.
-     */
+    /** Entry routes blocked in standalone pages and other app surfaces. */
     deniedRoutes?: string[]
+    /** Route denials for host action dialogs, when they differ from deniedRoutes. */
+    deniedHostActionRoutes?: string[]
     /** The proxy host table columns this user may see. */
     hostColumns: AppUiHostColumn[]
     /** The proxy host row actions this user may open. */

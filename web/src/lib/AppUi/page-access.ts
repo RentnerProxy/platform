@@ -7,10 +7,15 @@ type PageApp = Pick<
 >
 
 export function isAppUiRouteAllowed(
-    app: Pick<AppUiSummary, 'routes' | 'deniedRoutes'>,
+    app: Pick<AppUiSummary, 'routes' | 'deniedRoutes' | 'deniedHostActionRoutes'>,
     route: string,
+    hostActionId?: string,
 ): boolean {
-    return app.routes.includes(route) && !app.deniedRoutes?.includes(route)
+    const deniedRoutes =
+        hostActionId === undefined
+            ? app.deniedRoutes
+            : app.deniedHostActionRoutes ?? app.deniedRoutes
+    return app.routes.includes(route) && !deniedRoutes?.includes(route)
 }
 
 export function appPageDefaultRoute(app: PageApp): string | undefined {

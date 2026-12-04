@@ -12,13 +12,15 @@ import type { AppHostTableAction } from '../Types/app-host-table.types.ts'
 export default function usePrewarmAppHostAction() {
     const ui = useAppUi()
     return useCallback(
-        (hostId: string, action: Pick<AppHostTableAction, 'installationId' | 'route'>) => {
+        (hostId: string, action: Pick<AppHostTableAction, 'installationId' | 'actionId'>) => {
             const app = ui?.apps.find((entry) => entry.installationId === action.installationId)
+            const entry = app?.hostActions.find(({ id }) => id === action.actionId)
             if (
                 !ui?.sessionId ||
                 !app ||
+                !entry ||
                 !supportsRemoteRendering(app) ||
-                !isAppUiRouteAllowed(app, action.route)
+                !isAppUiRouteAllowed(app, entry.route, entry.id)
             )
                 return
             ui.framePool.prewarm({
@@ -26,7 +28,8 @@ export default function usePrewarmAppHostAction() {
                 sessionId: ui.sessionId,
                 slot: 'proxyHostTab',
                 hostId,
-                route: action.route,
+                hostActionId: entry.id,
+                route: entry.route,
             })
         },
         [ui],

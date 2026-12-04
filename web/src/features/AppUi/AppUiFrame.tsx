@@ -20,6 +20,7 @@ type FrameProps = {
     app: AppUiSummary
     slot?: AppUiSlot | undefined
     hostId?: string | undefined
+    hostActionId?: string | undefined
     route?: string | undefined
     onNavigate?: ((route: string) => void) | undefined
     /** Fill the height of a fixed-height container, such as a dialog body. */
@@ -28,7 +29,15 @@ type FrameProps = {
 
 type AppFrameSource = OpenedSource & { frameToken: string }
 
-export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill }: FrameProps) {
+export default function AppUiFrame({
+    app,
+    slot,
+    hostId,
+    hostActionId,
+    route,
+    onNavigate,
+    fill,
+}: FrameProps) {
     const sessionId = useAppUi()?.sessionId
     const [localRoute, setLocalRoute] = useState<string>()
     const [attempt, setAttempt] = useState(0)
@@ -36,21 +45,24 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
     const current =
         route ??
         [localRoute, defaultRoute, ...app.routes].find(
-            (candidate) => candidate !== undefined && isAppUiRouteAllowed(app, candidate),
+            (candidate) =>
+                candidate !== undefined && isAppUiRouteAllowed(app, candidate, hostActionId),
         )
     // A new generation, a reconnect or a retry remounts the view below; drafts the user did not
-    // save pass to the next view of the same session, app, slot and host, never to another.
+    // save pass to the next view for the same session, app, slot, host and action.
     const identity = JSON.stringify([
         sessionId ?? null,
         app.installationId,
         slot ?? null,
         hostId ?? null,
+        hostActionId ?? null,
     ])
     // A holder the views write after render, from their layout effects; never read while rendering.
     const [kept] = useState<KeptDrafts>(() => ({ current: null }))
     const handoff = useMemo(() => draftHandoff(identity, kept), [identity, kept])
 
-    if (!sessionId || current === undefined || !isAppUiRouteAllowed(app, current)) return null
+    if (!sessionId || current === undefined || !isAppUiRouteAllowed(app, current, hostActionId))
+        return null
 
     // Routing updates the open document through the bridge.
     return (
@@ -62,12 +74,14 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
                     app.generation,
                     slot,
                     hostId,
+                    hostActionId,
                     attempt,
                 ])}
                 sessionId={sessionId}
                 app={app}
                 slot={slot}
                 hostId={hostId}
+                hostActionId={hostActionId}
                 route={current}
                 fill={fill}
                 onNavigate={onNavigate ?? setLocalRoute}
@@ -100,11 +114,11 @@ function AppUiMount(props: MountProps) {
     )
     const showOwnFrame = useCallback(() => setPooled(false), [])
     if (!pooled || !pool) return <OwnFrameMount {...props} />
-    const { app, sessionId, slot, hostId, route, fill, onNavigate, onRetry } = props
+    const { app, sessionId, slot, hostId, hostActionId, route, fill, onNavigate, onRetry } = props
     return (
         <PooledAppFrameView
             pool={pool}
-            request={{ app, sessionId, slot, hostId, route }}
+            request={{ app, sessionId, slot, hostId, hostActionId, route }}
             theme={ui?.theme ?? 'light'}
             fill={fill}
             onNavigate={onNavigate}
@@ -119,6 +133,7 @@ function OwnFrameMount({
     sessionId,
     slot,
     hostId,
+    hostActionId,
     route,
     onNavigate,
     onRetry,
@@ -189,6 +204,7 @@ function OwnFrameMount({
             source={source}
             route={route}
             slot={slot}
+            hostActionId={hostActionId}
             fill={fill}
             onNavigate={onNavigate}
             onDisconnect={(reason) => {
@@ -203,6 +219,7 @@ function OpenedAppFrame({
     app,
     source,
     slot,
+    hostActionId,
     route,
     fill,
     onNavigate,
@@ -211,6 +228,7 @@ function OpenedAppFrame({
     app: AppUiSummary
     source: AppFrameSource
     slot: AppUiSlot | undefined
+    hostActionId: string | undefined
     route: string
     fill: boolean | undefined
     onNavigate: (route: string) => void
@@ -223,6 +241,7 @@ function OpenedAppFrame({
             app={app}
             source={source}
             slot={slot}
+            hostActionId={hostActionId}
             route={route}
             fill={fill}
             theme={ui?.theme ?? 'light'}
