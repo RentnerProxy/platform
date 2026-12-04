@@ -1,10 +1,10 @@
 use std::{fmt::Write, io};
 
 use aws_lc_rs::{
-    aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
+    aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey},
     hkdf::{HKDF_SHA256, Prk, Salt},
     hmac::{self, HMAC_SHA256},
-    rand::{SecureRandom, SystemRandom},
+    rand::{SystemRandom, generate},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::Url;
@@ -107,7 +107,9 @@ impl FrameAssetLease {
         if expires_at <= now_ms || expires_at > MAX_SAFE_INTEGER {
             return Err(invalid_grant());
         }
-        let mut bytes = random_bytes::<16>()?;
+        let mut bytes = generate::<[u8; 16]>(&SystemRandom::new())
+            .map_err(|_| crypto_unavailable())?
+            .expose();
         bytes[6] = (bytes[6] & 0x0f) | 0x40;
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
         let hex = format!("{:032x}", u128::from_be_bytes(bytes));
@@ -163,23 +165,13 @@ fn valid_uuid(value: &str) -> bool {
         })
 }
 
-fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
-    let mut bytes = [0; N];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| crypto_unavailable())?;
-    Ok(bytes)
-}
-
-fn derive_key(root: &Prk, use_: FrameUse) -> io::Result<LessSafeKey> {
+fn derive_key(root: &Prk, use_: FrameUse) -> io::Result<RandomizedNonceKey> {
     let info = [use_.purpose()];
     let mut bytes = Zeroizing::new([0; 32]);
     root.expand(&info, &AES_256_GCM)
         .and_then(|output| output.fill(bytes.as_mut()))
         .map_err(|_| crypto_unavailable())?;
-    UnboundKey::new(&AES_256_GCM, bytes.as_ref())
-        .map(LessSafeKey::new)
-        .map_err(|_| crypto_unavailable())
+    RandomizedNonceKey::new(&AES_256_GCM, bytes.as_ref()).map_err(|_| crypto_unavailable())
 }
 
 fn crypto_unavailable() -> io::Error {
@@ -191,8 +183,8 @@ fn invalid_grant() -> io::Error {
 }
 
 pub(super) struct FrameKeys {
-    asset: LessSafeKey,
-    rpc: LessSafeKey,
+    asset: RandomizedNonceKey,
+    rpc: RandomizedNonceKey,
     call_idempotency: hmac::Key,
 }
 
@@ -216,7 +208,7 @@ impl FrameKeys {
         encoded
     }
 
-    fn key(&self, use_: FrameUse) -> &LessSafeKey {
+    fn key(&self, use_: FrameUse) -> &RandomizedNonceKey {
         match use_ {
             FrameUse::Asset => &self.asset,
             FrameUse::Rpc => &self.rpc,
@@ -238,7 +230,7 @@ impl FrameKeys {
             return Err(invalid_grant());
         }
 
-        self.seal_payload(ciphertext, &context, use_, random_bytes::<NONCE_LEN>()?)
+        self.seal_payload(ciphertext, &context, use_)
     }
 
     fn seal_payload(
@@ -246,18 +238,14 @@ impl FrameKeys {
         mut ciphertext: Vec<u8>,
         context: &str,
         use_: FrameUse,
-        nonce: [u8; NONCE_LEN],
     ) -> io::Result<String> {
-        self.key(use_)
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(context.as_bytes()),
-                &mut ciphertext,
-            )
+        let nonce = self
+            .key(use_)
+            .seal_in_place_append_tag(Aad::from(context.as_bytes()), &mut ciphertext)
             .map_err(|_| crypto_unavailable())?;
         Ok(format!(
             "{}.{}",
-            URL_SAFE_NO_PAD.encode(nonce),
+            URL_SAFE_NO_PAD.encode(nonce.as_ref()),
             URL_SAFE_NO_PAD.encode(ciphertext)
         ))
     }
@@ -278,7 +266,7 @@ impl FrameKeys {
         {
             return None;
         }
-        let nonce = URL_SAFE_NO_PAD.decode(nonce).ok()?.try_into().ok()?;
+        let nonce = Nonce::try_assume_unique_for_key(&URL_SAFE_NO_PAD.decode(nonce).ok()?).ok()?;
         let mut ciphertext = URL_SAFE_NO_PAD.decode(ciphertext).ok()?;
         if ciphertext.len() <= AES_256_GCM.tag_len() {
             return None;
@@ -286,11 +274,7 @@ impl FrameKeys {
         let context = use_.context(origin)?;
         let plaintext = self
             .key(use_)
-            .open_in_place(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(context.as_bytes()),
-                &mut ciphertext,
-            )
+            .open_in_place(nonce, Aad::from(context.as_bytes()), &mut ciphertext)
             .ok()?;
         let grant = serde_json::from_slice::<FrameGrant>(plaintext).ok()?;
         (grant.expires_at > now_ms && grant.valid_for(use_)).then_some(grant)

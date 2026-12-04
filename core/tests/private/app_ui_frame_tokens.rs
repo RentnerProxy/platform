@@ -47,30 +47,14 @@ fn grant() -> FrameGrant {
 }
 
 #[test]
-fn both_uses_match_independent_webcrypto_vectors_in_both_directions() {
+fn reads_independent_webcrypto_vectors_for_both_uses() {
     let keys = keys();
     let grant = grant();
-    for (use_, origin, token, nonce) in [
-        (
-            FrameUse::Asset,
-            ASSET_ORIGIN,
-            ASSET_TOKEN,
-            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-        ),
-        (
-            FrameUse::Rpc,
-            RPC_ORIGIN,
-            RPC_TOKEN,
-            [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
-        ),
+    for (use_, origin, token) in [
+        (FrameUse::Asset, ASSET_ORIGIN, ASSET_TOKEN),
+        (FrameUse::Rpc, RPC_ORIGIN, RPC_TOKEN),
     ] {
         assert_eq!(keys.open(token, origin, use_, NOW).as_ref(), Some(&grant));
-        let context = use_.context(origin).expect("canonical origin");
-        let plaintext = serde_json::to_vec(&grant).expect("serialize fixture grant");
-        assert_eq!(
-            keys.seal_payload(plaintext, &context, use_, nonce).unwrap(),
-            token
-        );
     }
 }
 
@@ -150,14 +134,12 @@ fn ciphertext_read_limit_matches_the_bun_transport() {
     let mut candidate = serde_json::to_vec(&grant()).unwrap();
     candidate.resize(payload_limit, b' ');
     let valid = keys
-        .seal_payload(candidate.clone(), &context, use_, [4; 12])
+        .seal_payload(candidate.clone(), &context, use_)
         .unwrap();
     assert_eq!(valid.split_once('.').unwrap().1.len(), 1_024);
     assert_eq!(keys.open(&valid, ASSET_ORIGIN, use_, NOW), Some(grant()));
     candidate.push(b' ');
-    let too_large = keys
-        .seal_payload(candidate, &context, use_, [5; 12])
-        .unwrap();
+    let too_large = keys.seal_payload(candidate, &context, use_).unwrap();
     assert!(keys.open(&too_large, ASSET_ORIGIN, use_, NOW).is_none());
 }
 
@@ -185,17 +167,11 @@ fn authenticated_grants_still_require_valid_strict_claims() {
         ),
         ("unknownField", json!(true)),
     ];
-    for (index, (field, value)) in invalid_fields.into_iter().enumerate() {
+    for (field, value) in invalid_fields {
         let mut candidate = valid.clone();
         candidate[field] = value;
-        let nonce = [u8::try_from(index).unwrap(); 12];
         let token = keys
-            .seal_payload(
-                serde_json::to_vec(&candidate).unwrap(),
-                &context,
-                use_,
-                nonce,
-            )
+            .seal_payload(serde_json::to_vec(&candidate).unwrap(), &context, use_)
             .unwrap();
         assert!(
             keys.open(&token, RPC_ORIGIN, use_, NOW).is_none(),
@@ -207,7 +183,7 @@ fn authenticated_grants_still_require_valid_strict_claims() {
         .unwrap()
         .replacen('{', "{\"uid\":20001,", 1);
     let token = keys
-        .seal_payload(duplicate.into_bytes(), &context, use_, [0xfe; 12])
+        .seal_payload(duplicate.into_bytes(), &context, use_)
         .unwrap();
     assert!(keys.open(&token, RPC_ORIGIN, use_, NOW).is_none());
 }
