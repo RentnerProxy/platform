@@ -1,6 +1,17 @@
 use std::{
-    convert::Infallible, future::Future, io, net::IpAddr, path::PathBuf, process::ExitCode,
-    sync::Arc, time::Duration,
+    convert::Infallible,
+    future::Future,
+    io,
+    net::IpAddr,
+    path::PathBuf,
+    pin::Pin,
+    process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll},
+    time::Duration,
 };
 
 use axum::body::Body;
@@ -15,10 +26,10 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::{
-    io::copy_bidirectional,
+    io::{AsyncRead, AsyncWrite, ReadBuf, copy_bidirectional},
     net::{TcpListener, TcpStream, UnixStream},
     sync::{OwnedSemaphorePermit, Semaphore},
-    time::timeout,
+    time::{Instant, Sleep, sleep, timeout, timeout_at},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -31,8 +42,135 @@ const MAX_HEADERS: usize = 128;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-// The app gateway's request budget. Bun owns the longer backup preparation and streaming deadlines.
-const ASSET_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_WRITE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
+// Allow the asset service's 10s budget to produce its private HTTP problem response.
+const ASSET_RESPONSE_TIMEOUT: Duration = Duration::from_secs(12);
+
+#[derive(Default)]
+struct UpgradeHandshake {
+    established: AtomicBool,
+    close_client: CancellationToken,
+}
+
+impl UpgradeHandshake {
+    async fn finish<T, E>(
+        &self,
+        deadline: Instant,
+        upgrading: impl Future<Output = Result<T, E>>,
+    ) -> Option<T> {
+        match timeout_at(deadline, upgrading).await {
+            Ok(Ok(streams)) => {
+                self.established.store(true, Ordering::Relaxed);
+                Some(streams)
+            }
+            _ => {
+                // A partially written 101 is still owned by Hyper. Drop that HTTP connection
+                // as well as the pending relay so it cannot retain the admission permit.
+                self.close_client.cancel();
+                None
+            }
+        }
+    }
+}
+
+/// Bound a blocked HTTP write. No timer runs between chunks while the backend prepares data.
+/// A successful upgrade transfers the same buffered socket to the WebSocket relay.
+struct HttpWriteIo<T> {
+    stream: T,
+    handshake: Arc<UpgradeHandshake>,
+    write_timer: Option<Pin<Box<Sleep>>>,
+    flush_timer: Option<Pin<Box<Sleep>>>,
+}
+
+impl<T> HttpWriteIo<T> {
+    fn new(stream: T, handshake: Arc<UpgradeHandshake>) -> Self {
+        Self {
+            stream,
+            handshake,
+            write_timer: None,
+            flush_timer: None,
+        }
+    }
+
+    fn bound_write(
+        &mut self,
+        cx: &mut Context<'_>,
+        result: Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
+        if matches!(result, Poll::Ready(Ok(0))) {
+            return result;
+        }
+        if matches!(result, Poll::Ready(Ok(_))) {
+            self.flush_timer = None;
+        }
+        bound_pending(cx, result, &mut self.write_timer, &self.handshake)
+    }
+}
+
+fn bound_pending<T>(
+    cx: &mut Context<'_>,
+    result: Poll<io::Result<T>>,
+    timer: &mut Option<Pin<Box<Sleep>>>,
+    handshake: &UpgradeHandshake,
+) -> Poll<io::Result<T>> {
+    if result.is_ready() || handshake.established.load(Ordering::Relaxed) {
+        *timer = None;
+        return result;
+    }
+    let deadline = timer.get_or_insert_with(|| Box::pin(sleep(HTTP_WRITE_IDLE_TIMEOUT)));
+    if deadline.as_mut().poll(cx).is_ready() {
+        Poll::Ready(Err(io::ErrorKind::TimedOut.into()))
+    } else {
+        Poll::Pending
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for HttpWriteIo<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for HttpWriteIo<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.bound_write(cx, result)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
+        self.bound_write(cx, result)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let result = Pin::new(&mut this.stream).poll_flush(cx);
+        bound_pending(cx, result, &mut this.flush_timer, &this.handshake)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let result = Pin::new(&mut this.stream).poll_shutdown(cx);
+        bound_pending(cx, result, &mut this.flush_timer, &this.handshake)
+    }
+}
 
 struct Endpoint {
     path: PathBuf,
@@ -133,13 +271,19 @@ async fn serve_client(
     ingress: Ingress,
     draining: CancellationToken,
 ) {
-    let force_stop = ingress.force_stop.clone();
+    let force_stop = ingress.force_stop.child_token();
+    let handshake = Arc::new(UpgradeHandshake {
+        close_client: force_stop.clone(),
+        ..Default::default()
+    });
+    let stream = HttpWriteIo::new(stream, Arc::clone(&handshake));
     let service = service_fn(move |request| {
         let ingress = ingress.clone();
         let permit = Arc::clone(&permit);
+        let handshake = Arc::clone(&handshake);
         async move {
             Ok::<_, Infallible>(
-                forward(request, peer, permit, ingress)
+                forward(request, peer, permit, ingress, handshake)
                     .await
                     .unwrap_or_else(failure),
             )
@@ -155,6 +299,7 @@ async fn serve_client(
     tokio::pin!(connection);
     tokio::select! {
         _ = &mut connection => return,
+        () = force_stop.cancelled() => return,
         () = draining.cancelled() => connection.as_mut().graceful_shutdown(),
     }
     tokio::select! {
@@ -263,6 +408,7 @@ async fn forward(
     peer: IpAddr,
     permit: Arc<OwnedSemaphorePermit>,
     ingress: Ingress,
+    handshake: Arc<UpgradeHandshake>,
 ) -> Result<Response<Body>, StatusCode> {
     let uri = request.uri();
     if uri.scheme().is_some()
@@ -281,7 +427,7 @@ async fn forward(
         strip_hop_headers(request.headers_mut()).map_err(|()| StatusCode::BAD_REQUEST)?;
     let downstream = if live && upgrade_requested {
         set_websocket(request.headers_mut());
-        Some(upgrade::on(&mut request))
+        Some((upgrade::on(&mut request), Instant::now() + UPGRADE_TIMEOUT))
     } else {
         None
     };
@@ -323,8 +469,13 @@ async fn forward(
         }
     });
     let sending = sender.send_request(request);
-    let mut response = if asset {
-        timeout(ASSET_RESPONSE_TIMEOUT, sending)
+    let head_deadline = if asset {
+        Some(Instant::now() + ASSET_RESPONSE_TIMEOUT)
+    } else {
+        downstream.as_ref().map(|(_, deadline)| *deadline)
+    };
+    let mut response = if let Some(deadline) = head_deadline {
+        timeout_at(deadline, sending)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
     } else {
@@ -334,7 +485,7 @@ async fn forward(
     let upgraded =
         strip_hop_headers(response.headers_mut()).map_err(|()| StatusCode::BAD_GATEWAY)?;
     if response.status() == StatusCode::SWITCHING_PROTOCOLS {
-        let downstream = downstream
+        let (downstream, deadline) = downstream
             .filter(|_| upgraded)
             .ok_or(StatusCode::BAD_GATEWAY)?;
         set_websocket(response.headers_mut());
@@ -343,7 +494,9 @@ async fn forward(
         ingress.tasks.spawn(async move {
             let _slot = permit;
             let relay = async {
-                let (client, backend) = tokio::try_join!(downstream, upstream).ok()?;
+                let (client, backend) = handshake
+                    .finish(deadline, async { tokio::try_join!(downstream, upstream) })
+                    .await?;
                 copy_bidirectional(&mut TokioIo::new(client), &mut TokioIo::new(backend))
                     .await
                     .ok()

@@ -20,6 +20,89 @@ struct Fixture {
     _directory: TempDir,
 }
 
+#[tokio::test(start_paused = true)]
+async fn stalled_vectored_http_write_times_out_and_returns_its_slot() {
+    let (stream, _peer) = tokio::io::duplex(1);
+    let mut writer = HttpWriteIo::new(stream, Arc::default());
+    writer.write_u8(1).await.unwrap();
+    let slots = Arc::new(Semaphore::new(1));
+    let permit = slots.clone().try_acquire_owned().unwrap();
+    let waiting = tokio::spawn(async move {
+        let _permit = permit;
+        let buffers = [io::IoSlice::new(b"a"), io::IoSlice::new(b"b")];
+        std::future::poll_fn(|cx| {
+            let result = Pin::new(&mut writer).poll_write_vectored(cx, &buffers);
+            // A successful TCP-style flush does not move outstanding body bytes.
+            assert!(Pin::new(&mut writer).poll_flush(cx).is_ready());
+            result
+        })
+        .await
+    });
+    assert_eq!(slots.available_permits(), 0);
+    let result = timeout(HTTP_WRITE_IDLE_TIMEOUT + Duration::from_secs(1), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(slots.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn incomplete_upgrade_closes_http_at_its_handshake_deadline() {
+    let (stream, _peer) = tokio::io::duplex(1);
+    let handshake = Arc::<UpgradeHandshake>::default();
+    let mut writer = HttpWriteIo::new(stream, Arc::clone(&handshake));
+    writer.write_u8(1).await.unwrap();
+    let deadline = Instant::now() + UPGRADE_TIMEOUT;
+    assert!(
+        handshake
+            .finish(deadline, writer.write_u8(2))
+            .await
+            .is_none()
+    );
+    assert_eq!(Instant::now(), deadline);
+    assert!(handshake.close_client.is_cancelled());
+    assert!(!handshake.established.load(Ordering::Relaxed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn progressing_http_writes_can_outlast_multiple_idle_windows() {
+    let (stream, mut peer) = tokio::io::duplex(1);
+    let mut writer = HttpWriteIo::new(stream, Arc::default());
+    let sending = tokio::spawn(async move { writer.write_all(b"progress").await });
+    for expected in b"progress" {
+        sleep(HTTP_WRITE_IDLE_TIMEOUT / 2).await;
+        assert_eq!(peer.read_u8().await.unwrap(), *expected);
+    }
+    sending.await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_http_between_chunks_and_established_tunnel_writes_keep_their_lifecycle() {
+    let (stream, mut peer) = tokio::io::duplex(1);
+    let handshake = Arc::<UpgradeHandshake>::default();
+    let mut writer = HttpWriteIo::new(stream, Arc::clone(&handshake));
+    writer.write_u8(1).await.unwrap();
+    assert_eq!(peer.read_u8().await.unwrap(), 1);
+    sleep(HTTP_WRITE_IDLE_TIMEOUT * 2).await;
+    writer.write_u8(2).await.unwrap();
+    assert!(
+        handshake
+            .finish(
+                Instant::now() + UPGRADE_TIMEOUT,
+                std::future::ready(Ok::<_, io::Error>(()))
+            )
+            .await
+            .is_some()
+    );
+    let sending = tokio::spawn(async move { writer.write_u8(3).await });
+    sleep(HTTP_WRITE_IDLE_TIMEOUT * 2).await;
+    assert!(!sending.is_finished());
+    assert_eq!(peer.read_u8().await.unwrap(), 2);
+    sending.await.unwrap().unwrap();
+    assert_eq!(peer.read_u8().await.unwrap(), 3);
+}
+
 impl Fixture {
     async fn start() -> Self {
         Self::with_web_peer(|uid| uid).await
