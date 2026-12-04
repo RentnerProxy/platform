@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
-import type { AppUiOperationPolicy, NativeAppUi } from '@/server/AppRuntime/ui/transport.server.ts'
+import type { AppUiOperationCall, NativeAppUi } from '@/server/AppRuntime/ui/transport.server.ts'
 
 const capability = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' } as const
 const hostA = '0198d98a-0000-7000-8000-000000000001'
@@ -39,16 +39,17 @@ function app(installationId: string, extensions?: unknown[]): NativeAppUi {
     }
 }
 
-const resultsPolicy: AppUiOperationPolicy = {
-    permissionKey: 'read',
-    results: { capability, listField: 'cells', resourceIdField: 'proxyHostId' },
-}
 let apps: NativeAppUi[]
 /** The grants and held app keys each installation has for this user. */
 let access: Record<string, { grants: string[]; held: string[] }>
-let policies: Record<string, AppUiOperationPolicy>
 let answers: Record<string, (signal: AbortSignal) => unknown>
-const calls: { operationId: string; payload: unknown }[] = []
+const sessionId = '0198d98a-0000-7000-8000-000000000004'
+type NativeCall = typeof import('@/server/AppRuntime/ui/transport.server.ts').nativeAppUiCall
+const calls: {
+    input: AppUiOperationCall
+    sessionId: string
+    binding: Parameters<NativeCall>[2]
+}[] = []
 
 const realAuthority = await import('@/server/AppRuntime/authority.server.ts')
 const { AppRuntimeAuthorityError } = await import('@/server/AppRuntime/Types/authority.types.ts')
@@ -97,36 +98,34 @@ void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
     ...realTransport,
     appUiEnabled: () => true,
     nativeAppUis: () => Promise.resolve(apps),
-    nativeAppUiPolicy: ({ operationId }: { operationId: string }) => {
-        const policy = policies[operationId]
-        return policy ? Promise.resolve(policy) : Promise.reject(realTransport.uiProblems.missing)
-    },
     nativeAppUiCall: (
-        { operationId, payload }: { operationId: string; payload: unknown },
-        _userId: string,
+        input: AppUiOperationCall,
+        callerSessionId: string,
+        binding: Parameters<NativeCall>[2],
         signal: AbortSignal,
     ) => {
-        calls.push({ operationId, payload })
-        return Promise.resolve(answers[operationId]!(signal))
+        calls.push({ input, sessionId: callerSessionId, binding })
+        const answer = answers[input.operationId]
+        if (!answer) return Promise.reject(realTransport.uiProblems.missing)
+        return Promise.resolve(answer(signal))
     },
 }))
 
 const { readAppHostTables } = await import('@/server/AppRuntime/ui/host-table.server.ts')
 const read = (ids = [hostA, hostB, hostC], appTimeoutMs?: number) =>
-    readAppHostTables('session', ids, AbortSignal.timeout(1_000), {
+    readAppHostTables(sessionId, ids, AbortSignal.timeout(1_000), {
         ...(appTimeoutMs !== undefined && { appTimeoutMs }),
     })
 
 beforeEach(() => {
     calls.length = 0
     knownHostIds = [hostA, hostB, hostC]
-    policies = { 'get-cells': resultsPolicy }
     answers = {
         'get-cells': () => ({
             cells: [
                 { proxyHostId: hostA, status: { tone: 'positive', label: 'Healthy' } },
-                // The grants do not cover host C, so the platform drops its cell.
-                { proxyHostId: hostC, text: 'leaked' },
+                // A covered host that is not requested must never become a table cell.
+                { proxyHostId: hostC, text: 'Outside requested scope' },
             ],
         }),
     }
@@ -140,13 +139,13 @@ describe('readAppHostTables', () => {
         access = { watcher: { grants: ['all'], held: ['read'] } }
         const [table] = await read([hostA, hostB])
         expect(table?.coveredHostIds).toEqual([hostB])
-        expect(calls).toEqual([{ operationId: 'get-cells', payload: { proxyHostIds: [hostB] } }])
+        expect(calls.map(({ input }) => input.payload)).toEqual([{ proxyHostIds: [hostB] }])
     })
 
     test('keeps the requested order when the database returns IDs in a different order', async () => {
         const [table] = await read([hostB, hostA])
         expect(table?.coveredHostIds).toEqual([hostB, hostA])
-        expect(calls[0]?.payload).toEqual({ proxyHostIds: [hostB, hostA] })
+        expect(calls[0]?.input.payload).toEqual({ proxyHostIds: [hostB, hostA] })
     })
 
     test('asks each app about the hosts its grants cover and keeps only their cells', async () => {
@@ -164,9 +163,19 @@ describe('readAppHostTables', () => {
                 ],
             },
         ])
-        expect(calls).toEqual([
-            { operationId: 'get-cells', payload: { proxyHostIds: [hostA, hostB] } },
-        ])
+        expect(calls).toEqual([{
+            input: {
+                installationId: 'watcher',
+                generation: 4,
+                operationId: 'get-cells',
+                idempotencyKey: expect.stringMatching(
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+                ),
+                payload: { proxyHostIds: [hostA, hostB] },
+            },
+            sessionId,
+            binding: { kind: 'hostTable' },
+        }])
     })
 
     test('leaves out apps without host extensions or without access for this user', async () => {
@@ -217,30 +226,19 @@ describe('readAppHostTables', () => {
         expect(calls).toEqual([])
     })
 
-    test('marks a column unavailable without a host results filter or when its call fails', async () => {
-        policies = {
-            plain: { permissionKey: 'read' },
-            resource: {
-                ...resultsPolicy,
-                resource: { capability, resourceIdField: 'proxyHostId' },
-            },
-            other: {
-                permissionKey: 'read',
-                results: { capability, listField: 'hosts', resourceIdField: 'proxyHostId' },
-            },
-            failing: resultsPolicy,
-            'get-cells': resultsPolicy,
+    test('marks rejected and failed columns unavailable without withholding sibling columns', async () => {
+        answers.plain = () => {
+            throw realTransport.uiProblems.forbidden
         }
         answers.failing = () => {
             throw realTransport.uiProblems.upstream
         }
         apps = [
             app('one', [column('plain', 'plain'), column('missing', 'unknown-operation')]),
-            app('two', [column('resource', 'resource'), column('other', 'other')]),
-            app('three', [column('failing', 'failing'), column('state', 'get-cells')]),
+            app('two', [column('failing', 'failing'), column('state', 'get-cells')]),
         ]
         access = Object.fromEntries(
-            ['one', 'two', 'three'].map((id) => [id, { grants: [hostA], held: ['read'] }]),
+            ['one', 'two'].map((id) => [id, { grants: [hostA], held: ['read'] }]),
         )
         const tables = await read()
         expect(
@@ -248,12 +246,13 @@ describe('readAppHostTables', () => {
         ).toEqual([
             ['plain', 'unavailable'],
             ['missing', 'unavailable'],
-            ['resource', 'unavailable'],
-            ['other', 'unavailable'],
             ['failing', 'unavailable'],
             ['state', 'available'],
         ])
-        expect(calls.map(({ operationId }) => operationId)).toEqual(['failing', 'get-cells'])
+        expect(calls.filter(({ input }) => input.installationId === 'one').map(({ input }) => input.operationId))
+            .toEqual(['plain', 'unknown-operation'])
+        expect(calls.filter(({ input }) => input.installationId === 'two').map(({ input }) => input.operationId))
+            .toEqual(['failing', 'get-cells'])
     })
 
     test('a late or oversized answer leaves only the columns of that app unavailable', async () => {
@@ -262,16 +261,13 @@ describe('readAppHostTables', () => {
             slow: { grants: [hostA, hostB], held: ['read'] },
             large: { grants: [hostA, hostB], held: ['read'] },
         }
-        policies = {
-            'get-cells': resultsPolicy,
-            'get-late-cells': resultsPolicy,
-            'get-large-cells': resultsPolicy,
-        }
         // The slow app answers only when its deadline gives up on it.
         answers['get-late-cells'] = (signal) =>
-            new Promise((_resolve, reject) =>
-                signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
-            )
+            signal.aborted
+                ? Promise.reject(signal.reason)
+                : new Promise((_resolve, reject) =>
+                      signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+                  )
         answers['get-large-cells'] = () => {
             throw realTransport.uiProblems.tooLarge
         }
@@ -296,10 +292,13 @@ describe('readAppHostTables', () => {
         ])
     })
 
-    test('withholds the cells when the operation permission is missing', async () => {
+    test('withholds the cells when the core denies the operation permission', async () => {
         access = { watcher: { grants: [hostA], held: [] } }
         apps = [app('watcher', [column('state', 'get-cells')])]
+        answers['get-cells'] = () => {
+            throw realTransport.uiProblems.forbidden
+        }
         expect((await read())[0]?.columns).toEqual([{ id: 'state', status: 'unavailable' }])
-        expect(calls).toEqual([])
+        expect(calls).toHaveLength(1)
     })
 })

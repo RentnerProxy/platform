@@ -308,6 +308,16 @@ impl Client {
     }
 }
 
+async fn invoke_fixture(entry: &Arc<Entry>, body: &[u8]) -> Result<Value, StatusCode> {
+    let payload = json_object(body).ok_or(StatusCode::BAD_REQUEST)?;
+    let key = HeaderValue::from_static("caller-7");
+    protected(
+        entry,
+        entry.invoke("greeting", &key, Bytes::copy_from_slice(body), &payload),
+    )
+    .await
+}
+
 pub(in crate::app_manager) async fn fixture_request(
     method: &str,
     path: &str,
@@ -596,7 +606,7 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
     assert_metadata_and_assets(&client).await;
     assert_frame_requests(&client).await;
     assert_invalid_requests(&client).await;
-    assert_invocation(&client, &demo, &broker).await;
+    assert_invocation(&demo, &broker).await;
     assert_provider_invocations(&client, &registry, &app_root).await;
 
     let broker_path = &offline.entry.broker_socket;
@@ -635,14 +645,17 @@ async fn privileged_web_socket_serves_generation_scoped_ui() {
 
     broker.hold_calls.store(true, Ordering::Release);
     let inflight = tokio::spawn({
-        let client = client.clone();
-        async move { client.post(REQUEST_BODY).await }
+        let entry = Arc::clone(&demo.entry);
+        async move { invoke_fixture(&entry, REQUEST_BODY).await }
     });
     timeout(Duration::from_secs(3), broker.entered.notified())
         .await
         .unwrap();
     drop(demo);
-    inflight.await.unwrap().assert(412);
+    assert_eq!(
+        inflight.await.unwrap().unwrap_err(),
+        StatusCode::PRECONDITION_FAILED
+    );
     broker.release.notify_one();
     client
         .get(&format!("{INSTALLATION}/metadata"))
@@ -1065,12 +1078,9 @@ async fn assert_invalid_requests(client: &Client) {
         .await
         .assert(404);
     for headers in [
-        "Content-Type: application/json\r\n",
-        "Idempotency-Key: caller-7\r\n",
-        "Content-Type: application/json\r\nIdempotency-Key: spaces invalid\r\n",
-        "Content-Type: application/json\r\nIdempotency-Key: first\r\nIdempotency-Key: duplicate\r\n",
-        "Content-Type: text/plain\r\nIdempotency-Key: caller-7\r\n",
-        "Content-Type: application/json\r\nContent-Type: application/json\r\nIdempotency-Key: caller-7\r\n",
+        "",
+        "Content-Type: text/plain\r\n",
+        "Content-Type: application/json\r\nContent-Type: application/json\r\n",
     ] {
         client
             .request("POST", OPERATION, headers, REQUEST_BODY)
@@ -1082,20 +1092,19 @@ async fn assert_invalid_requests(client: &Client) {
             "POST",
             "/v1/apps/demo/1/operations/absent",
             "Content-Type: application/json\r\nIdempotency-Key: caller-7\r\n",
-            b"{}",
+            br#"{"sessionId":"39def303-0df8-428d-b68e-28310601e96e","idempotencyKey":"test","binding":{"kind":"hostTable"},"payload":{}}"#,
         )
         .await
         .assert(404);
     for body in [
         b"[".as_slice(),
-        br#"{"resourceId":"fixture","resourceId":"fixture","name":"Kevin"}"#.as_slice(),
-        br#"{"name":"Kevin"}"#.as_slice(),
-        br#"{"resourceId":"fixture","name":123}"#.as_slice(),
+        REQUEST_BODY,
+        br#"{"sessionId":"39def303-0df8-428d-b68e-28310601e96e","idempotencyKey":"test","binding":{"kind":"hostTable"},"payload":{"name":"one","name":"two"}}"#.as_slice(),
     ] {
         client.post(body).await.assert(400);
     }
     client
-        .post(&vec![b'x'; MAX_JSON_BYTES + 1])
+        .post(&vec![b'x'; MAX_JSON_BYTES + 4_097])
         .await
         .assert(413);
     let malformed = format!(
@@ -1104,14 +1113,19 @@ async fn assert_invalid_requests(client: &Client) {
     client.raw(malformed.into_bytes()).await.assert(400);
 }
 
-async fn assert_invocation(client: &Client, demo: &Publication, broker: &Broker) {
-    let reply = client.request(
-        "POST", OPERATION,
-        "Content-Type: application/json\r\nIdempotency-Key: caller-7\r\nCookie: ignored\r\nAuthorization: ignored\r\n",
-        REQUEST_BODY,
-    ).await;
-    reply.assert(200);
-    assert_eq!(reply.json(), value!({"greeting": "Gude Kevin"}));
+async fn assert_invocation(demo: &Publication, broker: &Broker) {
+    let entry = &demo.entry;
+    let reply = invoke_fixture(entry, REQUEST_BODY).await.unwrap();
+    assert_eq!(reply, value!({"greeting": "Gude Kevin"}));
+    for body in [
+        br#"{"name":"Kevin"}"#.as_slice(),
+        br#"{"resourceId":"fixture","name":123}"#,
+    ] {
+        assert_eq!(
+            invoke_fixture(entry, body).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+    }
     for (status, expected) in [
         (StatusCode::FORBIDDEN, 412),
         (StatusCode::CONFLICT, 409),
@@ -1123,9 +1137,13 @@ async fn assert_invocation(client: &Client, demo: &Publication, broker: &Broker)
             media: "text/plain",
             body: Bytes::from_static(b"private broker error"),
         };
-        let reply = client.post(REQUEST_BODY).await;
-        reply.assert(expected);
-        assert!(reply.body.is_empty());
+        assert_eq!(
+            invoke_fixture(entry, REQUEST_BODY)
+                .await
+                .unwrap_err()
+                .as_u16(),
+            expected
+        );
     }
     for (media, body) in [
         (
@@ -1150,14 +1168,20 @@ async fn assert_invocation(client: &Client, demo: &Publication, broker: &Broker)
             media,
             body,
         };
-        client.post(REQUEST_BODY).await.assert(502);
+        assert_eq!(
+            invoke_fixture(entry, REQUEST_BODY).await.unwrap_err(),
+            StatusCode::BAD_GATEWAY
+        );
     }
     let held = demo
         .entry
         .operations
         .try_acquire_many(MAX_OPERATIONS_PER_INSTALLATION as u32)
         .unwrap();
-    client.post(REQUEST_BODY).await.assert(429);
+    assert_eq!(
+        invoke_fixture(entry, REQUEST_BODY).await.unwrap_err(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
     drop(held);
     *broker.reply.lock().unwrap() = BrokerReply::success();
 }

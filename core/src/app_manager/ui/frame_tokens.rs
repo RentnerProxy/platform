@@ -1,8 +1,9 @@
-use std::io;
+use std::{fmt::Write, io};
 
 use aws_lc_rs::{
     aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
     hkdf::{HKDF_SHA256, Prk, Salt},
+    hmac::{self, HMAC_SHA256},
     rand::{SecureRandom, SystemRandom},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -192,15 +193,27 @@ fn invalid_grant() -> io::Error {
 pub(super) struct FrameKeys {
     asset: LessSafeKey,
     rpc: LessSafeKey,
+    call_idempotency: hmac::Key,
 }
 
 impl FrameKeys {
     pub(super) fn from_root(root: &[u8; 32]) -> io::Result<Self> {
+        let call_idempotency = hmac::Key::new(HMAC_SHA256, root);
         let root = Salt::new(HKDF_SHA256, KEY_SALT).extract(root);
         Ok(Self {
             asset: derive_key(&root, FrameUse::Asset)?,
             rpc: derive_key(&root, FrameUse::Rpc)?,
+            call_idempotency,
         })
+    }
+
+    pub(super) fn scope_call_idempotency(&self, scope: &[u8]) -> String {
+        let tag = hmac::sign(&self.call_idempotency, scope);
+        let mut encoded = String::with_capacity(2 * tag.as_ref().len());
+        for byte in tag.as_ref() {
+            write!(encoded, "{byte:02x}").expect("writing to String cannot fail");
+        }
+        encoded
     }
 
     fn key(&self, use_: FrameUse) -> &LessSafeKey {

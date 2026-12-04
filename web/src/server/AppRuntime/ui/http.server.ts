@@ -6,9 +6,14 @@ import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import { getSessionByTokenService } from '@/server/Auth/Access/sessions.service.ts'
 import { getPublicOrigin } from '@/server/env.server.ts'
 import { AppRuntimeProblem } from '../problem.ts'
-import { executeAppUiCall } from './access.server.ts'
-import { requireAppUiFrameGrant, serveAppUiAsset } from './assets.server.ts'
-import { appUiEnabled, appUiSignal, readAppUiCall, uiProblems } from './transport.server.ts'
+import { serveAppUiAsset } from './assets.server.ts'
+import {
+    appUiEnabled,
+    appUiSignal,
+    nativeAppUiCall,
+    readAppUiCall,
+    uiProblems,
+} from './transport.server.ts'
 
 async function requestSessionId(request: Request): Promise<string | undefined> {
     const token = new Bun.CookieMap(request.headers.get('cookie') ?? '').get(SESSION_COOKIE_NAME)
@@ -49,14 +54,12 @@ export async function serveAppUiHttp(request: Request, url: URL): Promise<Respon
         if (!sessionId) throw uiProblems.frameRevoked
         const input = await readAppUiCall(request, signal)
         requestId = input.requestId
-        const grant = await requireAppUiFrameGrant(
-            input.frameToken,
+        const payload = await nativeAppUiCall(
             input,
             sessionId,
-            origin,
+            { kind: 'frame', token: input.frameToken, origin },
             signal,
         )
-        const payload = await executeAppUiCall(sessionId, input, grant, signal)
         return Response.json({ ok: true, payload }, { headers: safeResponseHeaders() })
     } catch (error) {
         const problem = error instanceof AppRuntimeProblem ? error : uiProblems.unavailable

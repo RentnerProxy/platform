@@ -59,7 +59,7 @@ pub(in crate::app_manager) async fn serve(registry: Registry) -> io::Result<()> 
         .ok_or_else(|| io::Error::other("Invalid app UI origin"))?
         .into();
     let listener = bind(Path::new(SOCKET))?;
-    let authority = Authority::default();
+    let authority = registry.authority.clone();
     let blocking = Arc::new(Semaphore::new(MAX_FILE_READS));
     let mut connections = JoinSet::new();
     loop {
@@ -262,6 +262,7 @@ async fn handle(
 
 fn authority_status(error: AuthorizationError, document: bool) -> StatusCode {
     match error {
+        AuthorizationError::Invalid => StatusCode::BAD_REQUEST,
         AuthorizationError::Unauthorized if document => StatusCode::FORBIDDEN,
         AuthorizationError::Unauthorized => StatusCode::UNAUTHORIZED,
         AuthorizationError::Forbidden => StatusCode::FORBIDDEN,

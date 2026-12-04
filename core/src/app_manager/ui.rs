@@ -1,7 +1,9 @@
 pub(super) mod assets;
 mod authority;
+mod calls;
 mod frame_tokens;
 mod frames;
+mod operation_policy;
 mod package;
 mod providers;
 
@@ -79,6 +81,7 @@ pub(super) struct Registry {
     lists: Arc<Semaphore>,
     providers: providers::Registry,
     frame_keys: Option<Arc<frame_tokens::FrameKeys>>,
+    authority: authority::Authority,
     pub(super) crash_logs: crash_log::CrashLogs,
 }
 
@@ -111,6 +114,7 @@ impl Default for Registry {
             lists: Arc::new(Semaphore::new(MAX_LIST_REQUESTS)),
             providers: providers::Registry::default(),
             frame_keys: None,
+            authority: authority::Authority::default(),
             crash_logs: crash_log::CrashLogs::default(),
         }
     }
@@ -466,13 +470,10 @@ async fn handle(
     if !valid_id(id) {
         return Err(StatusCode::NOT_FOUND);
     }
-    let idempotency = header_value(&parts.headers, "idempotency-key")
-        .filter(|value| value.to_str().is_ok_and(valid_id))
-        .ok_or(StatusCode::BAD_REQUEST)?;
     if !header_value(&parts.headers, header::CONTENT_TYPE.as_str()).is_some_and(json_media_type) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    protected(&entry, entry.invoke(id, idempotency, incoming)).await
+    protected(&entry, calls::invoke(&registry, &entry, id, incoming)).await
 }
 
 fn selection<'a>(
@@ -705,17 +706,16 @@ impl Entry {
         &self,
         id: &str,
         idempotency: &HeaderValue,
-        incoming: Incoming,
-    ) -> Result<Response<Body>, StatusCode> {
+        body: Bytes,
+        payload: &Value,
+    ) -> Result<Value, StatusCode> {
         let operation = self
             .package
             .operations
             .get(id)
             .ok_or(StatusCode::NOT_FOUND)?;
         let _permit = self.operation_permit()?;
-        let body = read_body(incoming).await?;
-        let payload = json_object(&body).ok_or(StatusCode::BAD_REQUEST)?;
-        if !operation.access.valid_resource(&payload) || !operation.request.is_valid(&payload) {
+        if !operation.access.valid_resource(payload) || !operation.request.is_valid(payload) {
             return Err(StatusCode::BAD_REQUEST);
         }
         let request = self
@@ -748,7 +748,7 @@ impl Entry {
         if !operation.response.is_valid(&payload) {
             return Err(StatusCode::BAD_GATEWAY);
         }
-        response("application/json", body)
+        Ok(payload)
     }
 }
 

@@ -18,6 +18,10 @@ GRANT SELECT (role_id, permission_id) ON rentnerproxy.role_permissions TO rentne
 GRANT SELECT (id, key) ON rentnerproxy.permissions TO rentnerproxy_app_ui;
 GRANT SELECT (installation_id, generation, state, lease_expires_at, has_ui, ui_bridge_version, permission_keys)
     ON rentnerproxy.app_runtime_generations TO rentnerproxy_app_ui;
+GRANT SELECT (capabilities, provider_profiles, pending_grants)
+    ON rentnerproxy.app_runtime_generations TO rentnerproxy_app_ui;
+GRANT SELECT (installation_id, capability_id, scope, resource_id, allow_service, permission_key)
+    ON rentnerproxy.app_runtime_grants TO rentnerproxy_app_ui;
 GRANT SELECT (installation_id, role_id, key) ON rentnerproxy.app_runtime_role_permissions TO rentnerproxy_app_ui;
 
 -- Row locks require UPDATE rights in PostgreSQL. Expose fixed selectors with no arbitrary DML.

@@ -33,19 +33,15 @@ export async function importAppEncryptionKeyring(
         crypto.subtle.importKey('raw', root, 'AES-GCM', false, ['decrypt']),
         crypto.subtle.importKey('raw', root, 'HKDF', false, ['deriveKey']),
     ])
-    const [storedSecret, eventCursor, frameRpc, frameAsset] = await Promise.all([
+    const [storedSecret, eventCursor] = await Promise.all([
         deriveEncryptionKey(hkdf, 'stored-secret'),
         deriveEncryptionKey(hkdf, 'event-cursor'),
-        deriveEncryptionKey(hkdf, 'frame-rpc'),
-        deriveEncryptionKey(hkdf, 'frame-asset'),
     ])
     return {
         legacy,
         purposes: {
             'stored-secret': storedSecret,
             'event-cursor': eventCursor,
-            'frame-rpc': frameRpc,
-            'frame-asset': frameAsset,
         },
     }
 }

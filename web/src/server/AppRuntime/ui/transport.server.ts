@@ -1,10 +1,8 @@
 import '@tanstack/react-start/server-only'
 
-import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { APP_HOST_TABLE } from '@/config/app-extensions.config.ts'
 import type { AppUiPayload } from '@/lib/AppUi/contract.ts'
-import { getCachedAppEncryptionRoot } from '@/server/Auth/Core/encryption.server.ts'
 
 import {
     appCapabilitySchema,
@@ -227,6 +225,10 @@ async function nativeRequest(path: string, signal: AbortSignal, init?: RequestIn
         switch (response.status) {
             case 400:
                 throw uiProblems.invalid
+            case 401:
+                throw uiProblems.frameRevoked
+            case 403:
+                throw uiProblems.forbidden
             case 404:
                 throw uiProblems.missing
             case 409:
@@ -342,28 +344,21 @@ export function nativeAppUiPolicy(input: Binding & { operationId: string }, sign
     return nativeAppRuntimeJson(operationPolicy, path, signal)
 }
 
-export function nativeAppUiCall(input: AppUiOperationCall, userId: string, signal: AbortSignal) {
-    const key = getCachedAppEncryptionRoot()
-    if (!key) throw uiProblems.unavailable
-    const idempotencyKey = createHmac('sha256', key)
-        .update(
-            JSON.stringify([
-                'app-ui-idempotency:v1',
-                userId,
-                input.installationId,
-                input.generation,
-                input.operationId,
-                input.idempotencyKey,
-            ]),
-        )
-        .digest('hex')
+export function nativeAppUiCall(
+    input: AppUiOperationCall,
+    sessionId: string,
+    binding: { kind: 'hostTable' } | { kind: 'frame'; token: string; origin: string },
+    signal: AbortSignal,
+) {
     const path = nativePath(input) + '/operations/' + input.operationId
     return nativeAppRuntimeJson(appUiPayload, path, signal, {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Idempotency-Key': idempotencyKey,
-        },
-        body: JSON.stringify(input.payload),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            sessionId,
+            idempotencyKey: input.idempotencyKey,
+            binding,
+            payload: input.payload,
+        }),
     })
 }

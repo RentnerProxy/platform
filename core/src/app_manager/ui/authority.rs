@@ -11,9 +11,16 @@ use tokio::{net::UnixStream, sync::Semaphore, time::timeout};
 use tokio_postgres::{Client, Config, IsolationLevel, NoTls, Transaction, config::SslMode};
 use tokio_util::task::AbortOnDropHandle;
 
-use crate::app_ipc::filesystem::require_safe_parents;
+use crate::{
+    app_install::grants::{Capability, Grant, MAX_GRANTS},
+    app_ipc::filesystem::require_safe_parents,
+};
 
-use super::super::valid_id;
+use super::{
+    super::valid_id,
+    operation_policy::{Subject, decode_pending_grant, valid_declared_grant},
+    package::Access,
+};
 
 const DATABASE_SOCKET: &str = "/run/rentnerproxy/app-db/.s.PGSQL.5432";
 const DATABASE_UID: u32 = 999;
@@ -29,6 +36,7 @@ type Authorization<T> = Result<T, AuthorizationError>;
 pub(super) enum AuthorizationError {
     Unauthorized,
     Forbidden,
+    Invalid,
     NotFound,
     Preparing,
     Unavailable,
@@ -51,6 +59,28 @@ pub(super) struct Identity<'a> {
 pub(super) struct Principal {
     pub(super) user_id: String,
     pub(super) expires_at_ms: i64,
+}
+
+pub(super) struct AuthorizedCall {
+    pub(super) user_id: String,
+    pub(super) result: Option<Value>,
+}
+
+struct Call<'a> {
+    access: &'a Access,
+    payload: &'a Value,
+    result: Option<Value>,
+}
+
+impl Call<'_> {
+    fn needs_grants(&self) -> bool {
+        self.access.resource.is_some() || (self.result.is_some() && self.access.results.is_some())
+    }
+}
+
+struct Decision {
+    principal: Principal,
+    result: Option<Value>,
 }
 
 struct Connection {
@@ -102,6 +132,46 @@ impl Authority {
         session_id: &str,
         document_session_hash: Option<&str>,
     ) -> Authorization<Principal> {
+        self.snapshot(identity, session_id, document_session_hash, None)
+            .await
+            .map(|decision| decision.principal)
+    }
+
+    /// Authorize before a call and again after the app answers. Result filtering occurs
+    /// within the second transaction, under the same authorization locks.
+    pub(super) async fn authorize_call(
+        &self,
+        identity: Identity<'_>,
+        session_id: &str,
+        access: &Access,
+        payload: &Value,
+        result: Option<Value>,
+    ) -> Authorization<AuthorizedCall> {
+        let decision = self
+            .snapshot(
+                identity,
+                session_id,
+                None,
+                Some(Call {
+                    access,
+                    payload,
+                    result,
+                }),
+            )
+            .await?;
+        Ok(AuthorizedCall {
+            user_id: decision.principal.user_id,
+            result: decision.result,
+        })
+    }
+
+    async fn snapshot(
+        &self,
+        identity: Identity<'_>,
+        session_id: &str,
+        document_session_hash: Option<&str>,
+        call: Option<Call<'_>>,
+    ) -> Authorization<Decision> {
         if !valid_uuid(session_id)
             || !valid_app_id(identity.app_id)
             || !valid_id(identity.installation_id)
@@ -119,7 +189,7 @@ impl Authority {
 
         timeout(
             AUTHORIZATION_TIMEOUT,
-            self.authorize_bounded(identity, session_id, document_session_hash),
+            self.authorize_bounded(identity, session_id, document_session_hash, call),
         )
         .await
         .map_err(|_| AuthorizationError::Unavailable)?
@@ -130,7 +200,8 @@ impl Authority {
         identity: Identity<'_>,
         session_id: &str,
         document_session_hash: Option<&str>,
-    ) -> Authorization<Principal> {
+        call: Option<Call<'_>>,
+    ) -> Authorization<Decision> {
         let _permit = self
             .0
             .permits
@@ -146,8 +217,14 @@ impl Authority {
             .isolation_level(IsolationLevel::ReadCommitted)
             .start()
             .await?;
-        let result =
-            read_authority(&transaction, identity, session_id, document_session_hash).await;
+        let result = read_authority(
+            &transaction,
+            identity,
+            session_id,
+            document_session_hash,
+            call,
+        )
+        .await;
         transaction.rollback().await?;
         self.recycle(connection);
         result
@@ -211,7 +288,8 @@ async fn read_authority(
     identity: Identity<'_>,
     session_id: &str,
     document_session_hash: Option<&str>,
-) -> Authorization<Principal> {
+    call: Option<Call<'_>>,
+) -> Authorization<Decision> {
     transaction
         .query_one(
             "SELECT pg_catalog.pg_advisory_xact_lock_shared($1)",
@@ -318,25 +396,138 @@ async fn read_authority(
     if declared.len() > 64 || !declared.iter().all(|key| valid_permission(key)) {
         return Err(AuthorizationError::Unavailable);
     }
-    if !owner && !declared.is_empty() {
+    let app_permissions = if owner && call.is_some() {
+        declared
+            .iter()
+            .map(|key| format!("app:{}:{key}", identity.app_id))
+            .collect()
+    } else if !owner && !declared.is_empty() {
         // Foreign keys and the installation share lock keep assignments stable with the
         // other fields read during this authorization.
-        let assignment = transaction.query_opt(
-            "SELECT key FROM rentnerproxy.app_runtime_role_permissions
-             WHERE installation_id = $1 AND role_id = ANY ($2::text[]::uuid[]) AND key = ANY ($3::text[]) LIMIT 1",
-            &[&identity.installation_id, &role_ids, &declared],
-        ).await?;
-        if assignment.is_none() {
-            return Err(AuthorizationError::Forbidden);
+        if call.is_some() {
+            let rows = transaction.query(
+                "SELECT DISTINCT key FROM rentnerproxy.app_runtime_role_permissions
+                 WHERE installation_id = $1 AND role_id = ANY ($2::text[]::uuid[]) AND key = ANY ($3::text[])",
+                &[&identity.installation_id, &role_ids, &declared],
+            ).await?;
+            if rows.is_empty() {
+                return Err(AuthorizationError::Forbidden);
+            }
+            rows.into_iter()
+                .map(|row| {
+                    row.try_get::<_, String>(0)
+                        .map(|key| format!("app:{}:{key}", identity.app_id))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let assignment = transaction.query_opt(
+                "SELECT key FROM rentnerproxy.app_runtime_role_permissions
+                 WHERE installation_id = $1 AND role_id = ANY ($2::text[]::uuid[]) AND key = ANY ($3::text[]) LIMIT 1",
+                &[&identity.installation_id, &role_ids, &declared],
+            ).await?;
+            if assignment.is_none() {
+                return Err(AuthorizationError::Forbidden);
+            }
+            Vec::new()
         }
-    }
+    } else {
+        Vec::new()
+    };
+
+    let result = if let Some(call) = call {
+        let grants = if call.needs_grants() {
+            read_call_grants(transaction, identity, &declared).await?
+        } else {
+            Vec::new()
+        };
+        Subject {
+            app_id: identity.app_id,
+            owner,
+            platform_permissions: &platform_permissions,
+            app_permissions: &app_permissions,
+            grants: &grants,
+        }
+        .authorize(call.access, call.payload, call.result)?
+    } else {
+        None
+    };
     if expires_at_ms <= now_ms() {
         return Err(AuthorizationError::Unauthorized);
     }
-    Ok(Principal {
-        user_id,
-        expires_at_ms,
+    Ok(Decision {
+        principal: Principal {
+            user_id,
+            expires_at_ms,
+        },
+        result,
     })
+}
+
+async fn read_call_grants(
+    transaction: &Transaction<'_>,
+    identity: Identity<'_>,
+    declared_permissions: &[String],
+) -> Authorization<Vec<Grant>> {
+    let generation = transaction
+        .query_opt(
+            "SELECT capabilities, provider_profiles, pending_grants
+         FROM rentnerproxy.app_runtime_generations WHERE installation_id = $1 AND generation = $2",
+            &[&identity.installation_id, &(identity.generation as i64)],
+        )
+        .await?
+        .ok_or(AuthorizationError::Unauthorized)?;
+    let capabilities: Vec<String> = serde_json::from_value(generation.try_get(0)?)
+        .map_err(|_| AuthorizationError::Unavailable)?;
+    let provider_profiles: Vec<String> = serde_json::from_value(generation.try_get(1)?)
+        .map_err(|_| AuthorizationError::Unavailable)?;
+    let pending: Option<Value> = generation.try_get(2)?;
+    let mut grants = if let Some(pending) = pending.filter(|value| !value.is_null()) {
+        let Value::Array(entries) = pending else {
+            return Err(AuthorizationError::Unavailable);
+        };
+        if entries.len() > MAX_GRANTS {
+            return Err(AuthorizationError::Unavailable);
+        }
+        entries
+            .into_iter()
+            .filter_map(decode_pending_grant)
+            .collect::<Vec<_>>()
+    } else {
+        let limit = MAX_GRANTS as i64 + 1;
+        let rows = transaction
+            .query(
+                "SELECT capability_id, scope, resource_id, allow_service, permission_key
+             FROM rentnerproxy.app_runtime_grants WHERE installation_id = $1 LIMIT $2",
+                &[&identity.installation_id, &limit],
+            )
+            .await?;
+        if rows.len() > MAX_GRANTS {
+            return Err(AuthorizationError::Unavailable);
+        }
+        rows.into_iter()
+            .map(|row| {
+                Ok(Grant {
+                    capability: Capability {
+                        id: row.try_get(0)?,
+                        scope: row.try_get(1)?,
+                    },
+                    resource_id: row.try_get(2)?,
+                    allow_service: row.try_get(3)?,
+                    permission_key: row.try_get(4)?,
+                })
+            })
+            .collect::<Result<Vec<_>, tokio_postgres::Error>>()?
+    };
+    grants.retain(|grant| {
+        valid_declared_grant(
+            grant,
+            identity.installation_id,
+            &capabilities,
+            &provider_profiles,
+            declared_permissions,
+        )
+    });
+    Ok(grants)
 }
 
 #[derive(Deserialize)]
@@ -450,7 +641,7 @@ fn valid_app_id(id: &str) -> bool {
         .is_some_and(|(namespace, name)| label(namespace, 32) && label(name, 64))
 }
 
-fn valid_permission(key: &str) -> bool {
+pub(super) fn valid_permission(key: &str) -> bool {
     let bytes = key.as_bytes();
     bytes.len() <= 32
         && bytes.first().is_some_and(u8::is_ascii_lowercase)

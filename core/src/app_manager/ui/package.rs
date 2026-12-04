@@ -32,7 +32,7 @@ const MAX_PATTERN_BYTES: usize = 1024;
 const MAX_PATTERN_ENGINE_BYTES: usize = 32 * 1024;
 const MAX_NATIVE_PRESENTATION_BYTES: usize = 8 * 1024;
 const MAX_EXTENSIONS_BYTES: usize = 8 * 1024;
-const MAX_APP_CURSOR_LENGTH: usize = 256;
+pub(super) const MAX_APP_CURSOR_LENGTH: usize = 256;
 
 #[cfg(test)]
 #[path = "../../../tests/private/app_ui_package.rs"]
@@ -76,26 +76,26 @@ pub(super) struct Operation {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Access {
-    permission_key: String,
+    pub(super) permission_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    resource: Option<Resource>,
+    pub(super) resource: Option<Resource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    results: Option<Results>,
+    pub(super) results: Option<Results>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Resource {
-    capability: Capability,
-    resource_id_field: String,
+pub(super) struct Resource {
+    pub(super) capability: Capability,
+    pub(super) resource_id_field: String,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Results {
-    capability: Capability,
-    list_field: String,
-    resource_id_field: String,
+pub(super) struct Results {
+    pub(super) capability: Capability,
+    pub(super) list_field: String,
+    pub(super) resource_id_field: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -490,6 +490,16 @@ fn valid_field(field: &str) -> bool {
 }
 
 impl Access {
+    pub(super) fn is_host_table_operation(&self) -> bool {
+        self.resource.is_none()
+            && self.results.as_ref().is_some_and(|results| {
+                results.capability.id == "proxy.hosts.read.v1"
+                    && results.capability.scope == "proxyHosts"
+                    && results.list_field == "cells"
+                    && results.resource_id_field == "proxyHostId"
+            })
+    }
+
     pub(super) fn valid_resource(&self, payload: &Value) -> bool {
         self.resource.as_ref().is_none_or(|resource| {
             payload[&resource.resource_id_field]
