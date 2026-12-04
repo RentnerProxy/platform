@@ -5,6 +5,8 @@ const APP: &str = "example.greeting";
 const INSTALLATION: &str = "test-greeting";
 const FIRST: &str = "host-one";
 const SECOND: &str = "host-two";
+const FIRST_UUID: &str = "27aba898-1569-40d1-82e5-2adc3922d59d";
+const SECOND_UUID: &str = "53c4ea86-dfd9-45b1-9862-1c8808c80d03";
 
 fn access(resource: bool, results: bool) -> Access {
     let capability = json!({"id":"proxy.hosts.read.v1","scope":"proxyHosts"});
@@ -43,7 +45,7 @@ fn operation_requires_the_same_apps_key_before_considering_the_resource() {
         grants: &[unrestricted],
     };
     assert_eq!(
-        subject.authorize(&access(true, false), &json!({"hostId":FIRST}), None),
+        subject.authorize(&access(true, false), &json!({"hostId":FIRST}), None, false),
         Err(AuthorizationError::Forbidden)
     );
 }
@@ -67,15 +69,15 @@ fn resource_checks_distinguish_malformed_selectors_and_unauthorized_hosts() {
     };
     let access = access(true, false);
     assert_eq!(
-        subject.authorize(&access, &json!({"hostId":FIRST}), None),
+        subject.authorize(&access, &json!({"hostId":FIRST}), None, false),
         Ok(None)
     );
     assert_eq!(
-        subject.authorize(&access, &json!({"hostId":SECOND}), None),
+        subject.authorize(&access, &json!({"hostId":SECOND}), None, false),
         Err(AuthorizationError::Forbidden)
     );
     assert_eq!(
-        subject.authorize(&access, &json!({"hostId":"invalid host"}), None),
+        subject.authorize(&access, &json!({"hostId":"invalid host"}), None, false),
         Err(AuthorizationError::Invalid)
     );
     let without_view = Subject {
@@ -83,7 +85,7 @@ fn resource_checks_distinguish_malformed_selectors_and_unauthorized_hosts() {
         ..subject
     };
     assert_eq!(
-        without_view.authorize(&access, &json!({"hostId":FIRST}), None),
+        without_view.authorize(&access, &json!({"hostId":FIRST}), None, false),
         Err(AuthorizationError::Forbidden)
     );
 }
@@ -110,7 +112,7 @@ fn post_call_rechecks_scope_and_filters_only_the_declared_result_list() {
         ..pre
     };
     assert_eq!(
-        pre.authorize(&access(true, true), &json!({"hostId":FIRST}), None),
+        pre.authorize(&access(true, true), &json!({"hostId":FIRST}), None, false),
         Ok(None)
     );
     let result = json!({"hosts":[{"hostId":FIRST},{"hostId":SECOND},{}],"nextCursor":"page_2"});
@@ -118,12 +120,13 @@ fn post_call_rechecks_scope_and_filters_only_the_declared_result_list() {
         post.authorize(
             &access(true, true),
             &json!({"hostId":FIRST}),
-            Some(result.clone())
+            Some(result.clone()),
+            false,
         ),
         Err(AuthorizationError::Forbidden)
     );
     assert_eq!(
-        post.authorize(&access(false, true), &json!({}), Some(result)),
+        post.authorize(&access(false, true), &json!({}), Some(result), false),
         Ok(Some(
             json!({"hosts":[{"hostId":SECOND}],"nextCursor":"page_2"})
         ))
@@ -136,7 +139,7 @@ fn post_call_rechecks_scope_and_filters_only_the_declared_result_list() {
         json!({}),
     ] {
         assert_eq!(
-            post.authorize(&access(false, true), &json!({}), Some(bad)),
+            post.authorize(&access(false, true), &json!({}), Some(bad), false),
             Err(AuthorizationError::Invalid)
         );
     }
@@ -144,7 +147,8 @@ fn post_call_rechecks_scope_and_filters_only_the_declared_result_list() {
         post.authorize(
             &access(false, true),
             &json!({}),
-            Some(json!({"hosts":[],"nextCursor":null}))
+            Some(json!({"hosts":[],"nextCursor":null})),
+            false,
         ),
         Ok(Some(json!({"hosts":[],"nextCursor":null})))
     );
@@ -225,17 +229,21 @@ fn malformed_pending_rows_do_not_widen_a_permission_key_to_null() {
     assert!(decode_pending_grant(row).is_none());
 }
 
-#[test]
-fn host_table_operations_require_an_exact_batch_policy() {
-    let decode = |value| serde_json::from_value::<Access>(value).unwrap();
-    let policy = json!({
+fn host_table_policy() -> Value {
+    json!({
         "permissionKey":"read",
         "results":{
             "capability":{"id":"proxy.hosts.read.v1","scope":"proxyHosts"},
             "listField":"cells",
             "resourceIdField":"proxyHostId"
         }
-    });
+    })
+}
+
+#[test]
+fn host_table_operations_require_an_exact_batch_policy() {
+    let decode = |value| serde_json::from_value::<Access>(value).unwrap();
+    let policy = host_table_policy();
     assert!(decode(policy.clone()).is_host_table_operation());
     for (field, invalid) in [("listField", "hosts"), ("resourceIdField", "hostId")] {
         let mut policy = policy.clone();
@@ -257,4 +265,87 @@ fn host_table_operations_require_an_exact_batch_policy() {
     });
     assert!(!decode(scoped).is_host_table_operation());
     assert!(!decode(json!({"permissionKey":"read"})).is_host_table_operation());
+}
+
+#[test]
+fn host_table_checks_requested_hosts_and_filters_the_result_against_current_grants() {
+    let access = serde_json::from_value(host_table_policy()).unwrap();
+    let app_permissions = [format!("app:{APP}:read")];
+    let platform_permissions = ["proxy_hosts.view".into()];
+    let grants = [
+        grant("proxy.hosts.read.v1", PROXY_HOSTS, FIRST_UUID, Some("read")),
+        grant("proxy.hosts.read.v1", PROXY_HOSTS, SECOND_UUID, None),
+        grant(
+            "diagnostics.upstream.probe.v1",
+            PROXY_HOSTS,
+            SECOND_UUID,
+            None,
+        ),
+    ];
+    let subject = Subject {
+        app_id: APP,
+        owner: false,
+        platform_permissions: &platform_permissions,
+        app_permissions: &app_permissions,
+        grants: &grants,
+    };
+    let requested = json!({"proxyHostIds":[FIRST_UUID, SECOND_UUID]});
+    assert_eq!(subject.authorize(&access, &requested, None, true), Ok(None));
+
+    let with_revocation = Subject {
+        grants: &[grants[0].clone(), grants[2].clone()],
+        ..subject
+    };
+    assert_eq!(
+        with_revocation.authorize(&access, &requested, None, true),
+        Err(AuthorizationError::Forbidden)
+    );
+    let result = json!({"cells":[{"proxyHostId":FIRST_UUID},{"proxyHostId":SECOND_UUID}]});
+    assert_eq!(
+        with_revocation.authorize(&access, &requested, Some(result.clone()), true),
+        Ok(Some(json!({"cells":[{"proxyHostId":FIRST_UUID}]})))
+    );
+    assert_eq!(
+        with_revocation.authorize(&access, &requested, None, false),
+        Ok(None)
+    );
+}
+
+#[test]
+fn host_table_requires_a_nonempty_bounded_list_of_unique_canonical_uuids() {
+    let access = serde_json::from_value(host_table_policy()).unwrap();
+    let permissions = [format!("app:{APP}:read")];
+    let grants = [grant(
+        "proxy.hosts.read.v1",
+        ALL_PROXY_HOSTS,
+        ALL_HOSTS,
+        None,
+    )];
+    let owner = Subject {
+        app_id: APP,
+        owner: true,
+        platform_permissions: &[],
+        app_permissions: &permissions,
+        grants: &grants,
+    };
+    let ids = (0..=MAX_HOST_TABLE_IDS)
+        .map(|index| format!("27aba898-1569-40d1-82e5-{index:012x}"))
+        .collect::<Vec<_>>();
+    for malformed in [
+        json!({}),
+        json!({"proxyHostIds":FIRST_UUID}),
+        json!({"proxyHostIds":[]}),
+        json!({"proxyHostIds":[FIRST_UUID, FIRST_UUID]}),
+        json!({"proxyHostIds":[FIRST_UUID, FIRST_UUID.to_uppercase()]}),
+        json!({"proxyHostIds":[FIRST_UUID, FIRST]}),
+        json!({"proxyHostIds":[FIRST_UUID, 12]}),
+        json!({"proxyHostIds":ids}),
+    ] {
+        assert_eq!(
+            owner.authorize(&access, &malformed, None, true),
+            Err(AuthorizationError::Invalid)
+        );
+    }
+    let maximum = json!({"proxyHostIds":&ids[..MAX_HOST_TABLE_IDS]});
+    assert_eq!(owner.authorize(&access, &maximum, None, true), Ok(None));
 }

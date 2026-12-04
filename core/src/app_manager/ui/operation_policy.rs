@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -5,13 +7,15 @@ use crate::app_install::grants::{Capability, Grant};
 
 use super::{
     super::valid_id,
-    authority::{AuthorizationError, valid_permission},
+    authority::{AuthorizationError, valid_permission, valid_rfc_uuid},
     package::{Access, MAX_APP_CURSOR_LENGTH, Results},
 };
 
 const PROXY_HOSTS: &str = "proxyHosts";
 const ALL_PROXY_HOSTS: &str = "allProxyHosts";
 const ALL_HOSTS: &str = "all";
+// Keep in sync with APP_HOST_TABLE.maxHosts.
+const MAX_HOST_TABLE_IDS: usize = 100;
 
 struct CapabilityPolicy {
     scope: &'static str,
@@ -182,10 +186,21 @@ impl Subject<'_> {
         access: &Access,
         payload: &Value,
         result: Option<Value>,
+        host_table: bool,
     ) -> Result<Option<Value>, AuthorizationError> {
         if !valid_permission(&access.permission_key) || !self.app_permission(&access.permission_key)
         {
             return Err(AuthorizationError::Forbidden);
+        }
+        if host_table {
+            let policy = access
+                .results
+                .as_ref()
+                .filter(|_| access.is_host_table_operation())
+                .ok_or(AuthorizationError::Forbidden)?;
+            if result.is_none() {
+                self.authorize_host_table(&policy.capability, payload)?;
+            }
         }
         if let Some(resource) = &access.resource {
             let id = payload
@@ -201,6 +216,38 @@ impl Subject<'_> {
         match (&access.results, result) {
             (Some(policy), Some(result)) => self.filter_results(policy, result).map(Some),
             (_, result) => Ok(result),
+        }
+    }
+
+    fn authorize_host_table(
+        &self,
+        capability: &Capability,
+        payload: &Value,
+    ) -> Result<(), AuthorizationError> {
+        let ids = payload
+            .get("proxyHostIds")
+            .and_then(Value::as_array)
+            .filter(|ids| (1..=MAX_HOST_TABLE_IDS).contains(&ids.len()))
+            .ok_or(AuthorizationError::Invalid)?;
+        let mut hosts = HashSet::with_capacity(ids.len());
+        for id in ids {
+            let id = id
+                .as_str()
+                .filter(|id| {
+                    valid_rfc_uuid(id) && !id.bytes().any(|byte| byte.is_ascii_uppercase())
+                })
+                .ok_or(AuthorizationError::Invalid)?;
+            if !hosts.insert(id) {
+                return Err(AuthorizationError::Invalid);
+            }
+        }
+        if hosts
+            .into_iter()
+            .all(|id| self.resource_authorized(capability, id))
+        {
+            Ok(())
+        } else {
+            Err(AuthorizationError::Forbidden)
         }
     }
 

@@ -70,11 +70,14 @@ struct Call<'a> {
     access: &'a Access,
     payload: &'a Value,
     result: Option<Value>,
+    host_table: bool,
 }
 
 impl Call<'_> {
     fn needs_grants(&self) -> bool {
-        self.access.resource.is_some() || (self.result.is_some() && self.access.results.is_some())
+        self.host_table
+            || self.access.resource.is_some()
+            || (self.result.is_some() && self.access.results.is_some())
     }
 }
 
@@ -146,6 +149,7 @@ impl Authority {
         access: &Access,
         payload: &Value,
         result: Option<Value>,
+        host_table: bool,
     ) -> Authorization<AuthorizedCall> {
         let decision = self
             .snapshot(
@@ -156,6 +160,7 @@ impl Authority {
                     access,
                     payload,
                     result,
+                    host_table,
                 }),
             )
             .await?;
@@ -447,7 +452,7 @@ async fn read_authority(
             app_permissions: &app_permissions,
             grants: &grants,
         }
-        .authorize(call.access, call.payload, call.result)?
+        .authorize(call.access, call.payload, call.result, call.host_table)?
     } else {
         None
     };
@@ -545,8 +550,8 @@ struct OidcProof {
 
 impl OidcProof {
     fn is_valid(&self, user_id: &str, managed_provider: Option<&str>, now: i64) -> bool {
-        valid_oidc_uuid(&self.provider_id)
-            && valid_oidc_uuid(&self.user_id)
+        valid_rfc_uuid(&self.provider_id)
+            && valid_rfc_uuid(&self.user_id)
             && (1..=MAX_SAFE_INTEGER).contains(&self.provider_revision)
             && (0..=MAX_SAFE_INTEGER).contains(&self.binding_generation)
             && !self.issuer.is_empty()
@@ -616,7 +621,7 @@ fn valid_uuid(id: &str) -> bool {
         })
 }
 
-fn valid_oidc_uuid(id: &str) -> bool {
+pub(super) fn valid_rfc_uuid(id: &str) -> bool {
     valid_uuid(id)
         && (matches!(id.as_bytes()[14], b'1'..=b'8')
             && matches!(

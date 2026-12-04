@@ -464,7 +464,7 @@ async fn handle(
             .invoke(installation, provider, expected, idempotency, body)
             .await;
     }
-    let (entry, "operations", Some(id)) = selection(&registry, path)? else {
+    let (installation_id, generation, "operations", Some(id)) = target(path)? else {
         return Err(StatusCode::NOT_FOUND);
     };
     if !valid_id(id) {
@@ -473,13 +473,18 @@ async fn handle(
     if !header_value(&parts.headers, header::CONTENT_TYPE.as_str()).is_some_and(json_media_type) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    protected(&entry, calls::invoke(&registry, &entry, id, incoming)).await
+    calls::invoke(&registry, installation_id, generation, id, incoming).await
 }
 
 fn selection<'a>(
     registry: &Registry,
     path: &'a str,
 ) -> Result<(Arc<Entry>, &'a str, Option<&'a str>), StatusCode> {
+    let (id, generation, resource, value) = target(path)?;
+    Ok((registry.entry(id, generation)?, resource, value))
+}
+
+fn target(path: &str) -> Result<(&str, u64, &str, Option<&str>), StatusCode> {
     let mut components = path
         .strip_prefix("/v1/apps/")
         .ok_or(StatusCode::NOT_FOUND)?
@@ -493,7 +498,7 @@ fn selection<'a>(
         .and_then(generation_number)
         .ok_or(StatusCode::NOT_FOUND)?;
     let resource = components.next().ok_or(StatusCode::NOT_FOUND)?;
-    Ok((registry.entry(id, generation)?, resource, components.next()))
+    Ok((id, generation, resource, components.next()))
 }
 
 fn generation_number(value: &str) -> Option<u64> {

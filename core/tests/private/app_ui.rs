@@ -982,6 +982,14 @@ async fn assert_frame_requests(client: &Client) {
     let source = source.json();
     assert_eq!(source["document"], "index.html");
     assert_ne!(source["frameToken"], source["assetToken"]);
+    let mismatched_frame = value!({
+        "sessionId": session_id, "idempotencyKey": "fixture-call",
+        "binding": {"kind": "frame", "token": source["frameToken"], "origin": origin},
+        "payload": {"resourceId": "fixture", "name": "Kevin"},
+    });
+    post("/v1/apps/demo/2/operations/greeting", mismatched_frame)
+        .await
+        .assert(401);
     for (field, usage) in [("frameToken", "rpc"), ("assetToken", "asset")] {
         let open = |origin: &str| value!({"token": source[field], "origin": origin, "use": usage});
         let grant = post("/v1/frames/open", open(origin)).await;
