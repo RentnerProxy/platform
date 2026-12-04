@@ -5,7 +5,10 @@ export const liveTopicSchema = z.enum(LIVE_TOPICS)
 
 export const applicationChangedEventSchema = z.object({
     type: z.literal('application.updated'),
-    payload: z.object({ version: z.string().min(1).max(64) }),
+    payload: z.object({
+        version: z.string().min(1).max(64),
+        topics: z.array(liveTopicSchema).max(LIVE_TOPICS.length).optional(),
+    }),
 })
 
 export const realtimeEventSchema = z.discriminatedUnion('type', [

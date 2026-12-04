@@ -81,7 +81,10 @@ test('realtime Valkey subscribes once, drops malformed events and publishes coal
     expect(publisher.publish).toHaveBeenCalledTimes(1)
     expect(publisher.publish).toHaveBeenLastCalledWith(
         'rentnerproxy:realtime',
-        JSON.stringify({ type: 'application.updated', payload: { version: current } }),
+        JSON.stringify({
+            type: 'application.updated',
+            payload: { version: current, topics: ['app-events'] },
+        }),
     )
     globalThis.rentnerproxyRealtimeValkey?.stop()
     expect(connection.close).toHaveBeenCalledTimes(1)
@@ -129,7 +132,10 @@ test.each(['subscriber-close', 'subscription-failure', 'duplicate-failure'] as c
         expect(publisher.publish).toHaveBeenCalledTimes(1)
         expect(publisher.publish).toHaveBeenCalledWith(
             'rentnerproxy:realtime',
-            JSON.stringify({ type: 'application.updated', payload: { version: mutationRevision } }),
+            JSON.stringify({
+                type: 'application.updated',
+                payload: { version: mutationRevision, topics: ['app-events'] },
+            }),
         )
         // A healthy peer consumes this publication even while the local subscriber is down.
         expect(publisher.duplicate).toHaveBeenCalledTimes(1)

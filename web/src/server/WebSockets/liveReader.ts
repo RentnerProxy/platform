@@ -14,12 +14,11 @@ function handshakeSubscription(connection: LiveConnectionData): LiveTopicSubscri
         topic: 'app-events',
         query: {},
         queryText: '{}',
-        intervalMs: 60_000,
         timer: null,
         abortController: null,
         abortTimer: null,
         inflight: false,
-        pending: false,
+        pending: null,
         lastComparison: null,
         active: true,
     }

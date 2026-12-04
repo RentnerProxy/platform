@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from 'bun'
 
 import type { LiveSocketData } from './bun.types.ts'
+import type { ProxyLiveRevisionSample } from './proxy-live-revision.types.ts'
 
 import type { LiveTopic } from '@/lib/Live/Types/realtime.types.ts'
 
@@ -21,14 +22,20 @@ export interface LiveTopicSubscription {
     readonly topic: LiveTopic
     readonly query: unknown
     readonly queryText: string
-    readonly intervalMs: number
     timer: ReturnType<typeof setInterval> | null
     abortController: AbortController | null
     abortTimer: ReturnType<typeof setTimeout> | null
     inflight: boolean
-    pending: boolean
+    pending: ProxyLiveRevisionSample | true | null
     lastComparison: string | null
     active: boolean
+}
+
+export interface ProxyLiveSamplingGroup {
+    readonly subscriptions: Set<LiveTopicSubscription>
+    readonly timer: ReturnType<typeof setInterval>
+    running: boolean
+    pending: boolean
 }
 
 export interface SubscriptionManagerOptions {
@@ -61,8 +68,9 @@ export interface LiveSubscriptionManager {
         readonly cancelled: number
     }
     readonly connections: Set<LiveConnectionData>
+    readonly samplingGroupCount: number
     readonly sample: (subscription: LiveTopicSubscription) => Promise<void>
-    readonly sampleAll: () => void
+    readonly sampleChangedTopics: (topics?: readonly LiveTopic[]) => void
     readonly subscribe: (
         connection: LiveConnectionData,
         topic: LiveTopic,

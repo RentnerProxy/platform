@@ -1,5 +1,6 @@
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { ProxyRuntimeStatus } from '@/lib/ProxyRuntime/Types/proxy-runtime.types.ts'
+import { readProxyLiveSample } from './proxy-live-sampling.ts'
 import type {
     ProxyLiveRevisionDependencies,
     ProxyLiveTopic,
@@ -24,17 +25,27 @@ function shownRuntime(runtime: ProxyRuntimeStatus | null) {
 export function createProxyLiveRevisionReader(dependencies: ProxyLiveRevisionDependencies) {
     return async (topic: ProxyLiveTopic): Promise<{ revision: string }> => {
         await dependencies.authorize(permissions[topic])
-        const [digest, runtime] = await Promise.all([
-            dependencies.readDigest(topic),
-            dependencies.readRuntime(),
-        ])
-        if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid live database digest')
-        return {
-            revision: new Bun.CryptoHasher('sha256')
-                .update(
-                    JSON.stringify({ version: 1, topic, digest, runtime: shownRuntime(runtime) }),
-                )
-                .digest('hex'),
-        }
+        return readProxyLiveSample(topic, async () => {
+            const [digest, runtime] = await Promise.allSettled([
+                dependencies.readDigest(topic),
+                dependencies.readRuntime(),
+            ])
+            if (digest.status === 'rejected') throw digest.reason
+            if (runtime.status === 'rejected') throw runtime.reason
+            if (!/^[a-f0-9]{64}$/.test(digest.value))
+                throw new Error('Invalid live database digest')
+            return {
+                revision: new Bun.CryptoHasher('sha256')
+                    .update(
+                        JSON.stringify({
+                            version: 1,
+                            topic,
+                            digest: digest.value,
+                            runtime: shownRuntime(runtime.value),
+                        }),
+                    )
+                    .digest('hex'),
+            }
+        })
     }
 }

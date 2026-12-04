@@ -1,6 +1,7 @@
 import type {
     LiveConnectionData,
     LiveTopicSubscription,
+    ProxyLiveSamplingGroup,
     SubscriptionManagerOptions,
     LiveSubscriptionManager,
 } from './Types/realtime-subscriptions.types.ts'
@@ -15,26 +16,43 @@ import {
 import type { LiveTopic } from '@/lib/Live/Types/realtime.types.ts'
 import { comparisonKey, snapshotMessage } from '@/lib/Live/snapshot.ts'
 import { runDetachedTask } from '@/lib/Async/runDetachedTask.ts'
-
-function unsubscribe(connection: LiveConnectionData, topic: LiveTopic): void {
-    const subscription = connection.subscriptions.get(topic)
-    if (!subscription) return
-    subscription.active = false
-    subscription.pending = false
-    subscription.abortController?.abort()
-    subscription.abortController = null
-    if (subscription.abortTimer !== null) clearTimeout(subscription.abortTimer)
-    subscription.abortTimer = null
-    if (subscription.timer !== null) clearInterval(subscription.timer)
-    subscription.timer = null
-    connection.subscriptions.delete(topic)
-}
+import { isProxyLiveTopic, withProxyLiveSample } from './proxy-live-sampling.ts'
+import type { ProxyLiveRevisionSample, ProxyLiveTopic } from './Types/proxy-live-revision.types.ts'
 
 /** Own globally bounded realtime permits across handshakes and snapshots, retaining capacity until tracked underlying reads actually settle. */
 export function createSubscriptionManager(options: SubscriptionManagerOptions) {
     const admission = createResourceAdmission(BACKGROUND_RESOURCE_ENVELOPE.realtime)
     const outstanding = new Set<Promise<void>>()
+    const connections = new Set<LiveConnectionData>()
+    const proxyGroups = new Map<ProxyLiveTopic, ProxyLiveSamplingGroup>()
+    let individualSamplers = 0
     let pressureLoggedAt = -Infinity
+
+    function unsubscribe(connection: LiveConnectionData, topic: LiveTopic): void {
+        const subscription = connection.subscriptions.get(topic)
+        if (!subscription) return
+        subscription.active = false
+        subscription.pending = null
+        subscription.abortController?.abort()
+        subscription.abortController = null
+        if (subscription.abortTimer !== null) clearTimeout(subscription.abortTimer)
+        subscription.abortTimer = null
+        if (subscription.timer !== null) {
+            clearInterval(subscription.timer)
+            subscription.timer = null
+            individualSamplers -= 1
+        }
+        if (isProxyLiveTopic(topic)) {
+            const group = proxyGroups.get(topic)
+            group?.subscriptions.delete(subscription)
+            if (group?.subscriptions.size === 0) {
+                clearInterval(group.timer)
+                proxyGroups.delete(topic)
+            }
+        }
+        connection.subscriptions.delete(topic)
+    }
+
     /** Track each admitted permit through idempotent release and emit rate-limited numeric pressure diagnostics without swallowing admission errors. */
     async function acquireResource(signal?: AbortSignal) {
         try {
@@ -63,15 +81,18 @@ export function createSubscriptionManager(options: SubscriptionManagerOptions) {
         }
     }
     /** Coalesce per-subscription reads and defer overloaded admission to the periodic sampler; hold capacity past response timeout for tracked work. */
-    async function sample(subscription: LiveTopicSubscription): Promise<void> {
+    async function sample(
+        subscription: LiveTopicSubscription,
+        revisionSample?: ProxyLiveRevisionSample,
+    ): Promise<void> {
         const { connection } = subscription
         if (!subscription.active || connection.closed) return
         if (subscription.inflight) {
-            subscription.pending = true
+            subscription.pending = revisionSample ?? true
             return
         }
         subscription.inflight = true
-        subscription.pending = false
+        subscription.pending = null
         const controller = new AbortController()
         subscription.abortController = controller
         let release: (() => void) | undefined
@@ -84,9 +105,13 @@ export function createSubscriptionManager(options: SubscriptionManagerOptions) {
                 () => controller.abort(),
                 options.snapshotTimeoutMs,
             )
-            const result = await options.readSnapshot(subscription, controller.signal, (work) =>
-                actualWork.add(work),
-            )
+            const read = () =>
+                options.readSnapshot(subscription, controller.signal, (work) =>
+                    actualWork.add(work),
+                )
+            const result = await (revisionSample
+                ? withProxyLiveSample(revisionSample, read)
+                : read())
             if (!subscription.active || connection.closed) return
             if (result.kind === 'failure') {
                 if (result.status === 401 || result.status === 403) {
@@ -136,20 +161,71 @@ export function createSubscriptionManager(options: SubscriptionManagerOptions) {
             subscription.abortTimer = null
             subscription.abortController = null
             if (!deferred && subscription.pending && subscription.active && !connection.closed) {
-                subscription.pending = false
-                queueMicrotask(() => requestSample(subscription))
+                const pending = subscription.pending
+                subscription.pending = null
+                queueMicrotask(() =>
+                    requestSample(subscription, pending === true ? undefined : pending),
+                )
             }
         }
     }
 
-    function requestSample(subscription: LiveTopicSubscription): void {
+    async function sampleOrClose(
+        subscription: LiveTopicSubscription,
+        revisionSample?: ProxyLiveRevisionSample,
+    ): Promise<void> {
+        try {
+            await sample(subscription, revisionSample)
+        } catch {
+            const { connection } = subscription
+            if (subscription.active && !connection.closed) options.closeUnavailable(connection, 503)
+        }
+    }
+
+    function requestSample(
+        subscription: LiveTopicSubscription,
+        revisionSample?: ProxyLiveRevisionSample,
+    ): void {
         runDetachedTask(
-            () => sample(subscription),
-            () => {
-                const { connection } = subscription
-                if (!subscription.active || connection.closed) return
-                options.closeUnavailable(connection, 503)
-            },
+            () => sampleOrClose(subscription, revisionSample),
+            () => console.error('[realtime] Snapshot dispatch failed'),
+        )
+    }
+
+    async function sampleProxyGroup(
+        topic: ProxyLiveTopic,
+        group: ProxyLiveSamplingGroup,
+    ): Promise<void> {
+        if (group.running) {
+            group.pending = true
+            return
+        }
+        group.running = true
+        try {
+            const width = BACKGROUND_RESOURCE_ENVELOPE.realtime.running
+            do {
+                group.pending = false
+                const revisionSample = { topic }
+                const subscriptions = [...group.subscriptions]
+                for (let start = 0; start < subscriptions.length; start += width) {
+                    // Bound per-topic fan-out so later subscriptions can reach shared admission.
+                    // oxlint-disable-next-line no-await-in-loop -- Start the next batch only after the current batch finishes.
+                    await Promise.all(
+                        subscriptions
+                            .slice(start, start + width)
+                            .map((subscription) => sampleOrClose(subscription, revisionSample)),
+                    )
+                }
+            } while (group.pending && group.subscriptions.size > 0)
+        } finally {
+            group.running = false
+        }
+    }
+
+    function requestProxyGroup(topic: ProxyLiveTopic, group: ProxyLiveSamplingGroup): void {
+        runDetachedTask(
+            () => sampleProxyGroup(topic, group),
+            () => console.error('[realtime] Proxy revision dispatch failed'),
         )
     }
 
@@ -167,17 +243,39 @@ export function createSubscriptionManager(options: SubscriptionManagerOptions) {
             topic,
             query,
             queryText,
-            intervalMs: LIVE_INTERVALS[topic],
             timer: null,
             abortController: null,
             abortTimer: null,
             inflight: false,
-            pending: false,
+            pending: null,
             lastComparison: null,
             active: true,
         }
         connection.subscriptions.set(topic, subscription)
-        subscription.timer = setInterval(() => requestSample(subscription), subscription.intervalMs)
+        if (isProxyLiveTopic(topic)) {
+            let group = proxyGroups.get(topic)
+            if (!group) {
+                const created: ProxyLiveSamplingGroup = {
+                    subscriptions: new Set(),
+                    timer: setInterval(
+                        () => requestProxyGroup(topic, created),
+                        LIVE_INTERVALS[topic],
+                    ),
+                    running: false,
+                    pending: false,
+                }
+                group = created
+                proxyGroups.set(topic, group)
+            }
+            group.subscriptions.add(subscription)
+        } else {
+            subscription.timer = setInterval(
+                () => requestSample(subscription),
+                LIVE_INTERVALS[topic],
+            )
+            individualSamplers += 1
+        }
+        // A new or replaced subscription needs a fresh read independent of the current group sample.
         requestSample(subscription)
         return true
     }
@@ -188,14 +286,21 @@ export function createSubscriptionManager(options: SubscriptionManagerOptions) {
         connection.handshakeAbortController = null
     }
 
-    function sampleAll(): void {
+    function sampleChangedTopics(topics?: readonly LiveTopic[]): void {
+        const changed = topics ? new Set(topics) : undefined
+        for (const [topic, group] of proxyGroups) {
+            if (!changed || changed.has(topic)) requestProxyGroup(topic, group)
+        }
         for (const connection of connections) {
-            for (const subscription of connection.subscriptions.values())
-                requestSample(subscription)
+            for (const subscription of connection.subscriptions.values()) {
+                if (
+                    !isProxyLiveTopic(subscription.topic) &&
+                    (!changed || changed.has(subscription.topic))
+                )
+                    requestSample(subscription)
+            }
         }
     }
-
-    const connections = new Set<LiveConnectionData>()
 
     const manager: LiveSubscriptionManager = {
         /** Wait until every admitted underlying read releases its permit; callers must stop admission before claiming a completed drain. */
@@ -206,8 +311,11 @@ export function createSubscriptionManager(options: SubscriptionManagerOptions) {
             }
         },
         connections,
+        get samplingGroupCount() {
+            return proxyGroups.size + individualSamplers
+        },
         sample,
-        sampleAll,
+        sampleChangedTopics,
         subscribe,
         unsubscribe,
         dispose,

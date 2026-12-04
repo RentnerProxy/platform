@@ -232,12 +232,11 @@ test('subscription sampling keeps ordinary data unchanged while sending restore 
         topic,
         query: {},
         queryText: '{}',
-        intervalMs: 500,
         timer: null,
         abortController: null,
         abortTimer: null,
         inflight: false,
-        pending: false,
+        pending: null,
         lastComparison: 'previous-comparison',
         active: true,
     })

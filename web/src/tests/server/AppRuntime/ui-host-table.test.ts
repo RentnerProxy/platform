@@ -81,11 +81,12 @@ void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
 }))
 /** The hosts the platform knows; a requested ID outside them is never sent to an app. */
 let knownHostIds: string[]
-const realProxyHosts = await import('@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts')
-void mock.module('@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts', () => ({
+const realProxyHosts =
+    await import('@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts')
+void mock.module('@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts', () => ({
     ...realProxyHosts,
-    readProxyHostSummariesInTransaction: (_transaction: unknown, ids: readonly string[]) =>
-        Promise.resolve(ids.filter((id) => knownHostIds.includes(id)).map((id) => ({ id }))),
+    readExistingProxyHostIdsInTransaction: (_transaction: unknown, ids: readonly string[]) =>
+        Promise.resolve(knownHostIds.filter((id) => ids.includes(id))),
 }))
 void mock.module('@/server/AppRuntime/services.server.ts', () => ({
     ...realServices,
@@ -140,6 +141,12 @@ describe('readAppHostTables', () => {
         const [table] = await read([hostA, hostB])
         expect(table?.coveredHostIds).toEqual([hostB])
         expect(calls).toEqual([{ operationId: 'get-cells', payload: { proxyHostIds: [hostB] } }])
+    })
+
+    test('keeps the requested order when the database returns IDs in a different order', async () => {
+        const [table] = await read([hostB, hostA])
+        expect(table?.coveredHostIds).toEqual([hostB, hostA])
+        expect(calls[0]?.payload).toEqual({ proxyHostIds: [hostB, hostA] })
     })
 
     test('asks each app about the hosts its grants cover and keeps only their cells', async () => {

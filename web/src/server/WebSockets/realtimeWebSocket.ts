@@ -217,7 +217,7 @@ export function createLiveWebSocketRuntime(
         }
     }
 
-    const unsubscribeFromChanges = subscribeToApplicationChanges(() => manager.sampleAll())
+    const unsubscribeFromChanges = subscribeToApplicationChanges(manager.sampleChangedTopics)
 
     /** Latch shutdown before closing connections and await actual admitted snapshot work; repeated callers receive the same bounded drain result. */
     function shutdown(): Promise<void> {
@@ -241,9 +241,7 @@ export function createLiveWebSocketRuntime(
             return manager.connections.size + pending.size + pendingReservations
         },
         get samplingGroupCount() {
-            let count = 0
-            for (const connection of manager.connections) count += connection.subscriptions.size
-            return count
+            return manager.samplingGroupCount
         },
     }
 }

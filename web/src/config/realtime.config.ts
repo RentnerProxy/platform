@@ -23,6 +23,8 @@ export const LIVE_TOPICS = [
     'backup-restore',
 ] as const
 
+export const PROXY_LIVE_TOPICS = ['proxy-hosts', 'redirect-hosts', 'access-policies'] as const
+
 export const LIVE_INTERVALS: Readonly<Record<LiveTopic, number>> = {
     'access-logs': 2_000,
     'audit-logs': 2_000,

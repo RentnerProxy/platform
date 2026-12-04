@@ -47,7 +47,7 @@ export function createBackupAdminService(dependencies: BackupAdminDependencies) 
             if (operation === 'restore') throw new BackupDomainError('appliance_required')
             if (!dependencies.demoDelete) throw new BackupDomainError('unavailable')
             const result = await dependencies.demoDelete({ ...parsed.data, actorId: actor.id })
-            publishApplicationChange()
+            publishApplicationChange(['backups', 'audit-logs'])
             return result
         }
         const result = await dependencies.transaction(async (transaction) => {
@@ -81,7 +81,11 @@ export function createBackupAdminService(dependencies: BackupAdminDependencies) 
             })
             return status
         })
-        publishApplicationChange()
+        publishApplicationChange(
+            operation === 'restore'
+                ? ['backups', 'backup-restore', 'audit-logs']
+                : ['backups', 'audit-logs'],
+        )
         return result
     }
     async function mutate(input: unknown, configuration: boolean) {
@@ -92,7 +96,7 @@ export function createBackupAdminService(dependencies: BackupAdminDependencies) 
         if (!parsed.success) throw new BackupDomainError('invalid_input')
         await dependencies.limit(actor.id)
         if (await dependencies.localDemo?.()) throw new BackupDomainError('appliance_required')
-        return dependencies.transaction(async (transaction) => {
+        const status = await dependencies.transaction(async (transaction) => {
             await transaction.authorize(actor.id, PERMISSIONS.BACKUPS_MANAGE)
             const result = await (configuration
                 ? dependencies.controller.configure(
@@ -117,6 +121,8 @@ export function createBackupAdminService(dependencies: BackupAdminDependencies) 
             })
             return result
         })
+        publishApplicationChange(['backups', 'audit-logs'])
+        return status
     }
     return {
         async updateOffHostConfigurationService(input: unknown) {
@@ -144,7 +150,7 @@ export function createBackupAdminService(dependencies: BackupAdminDependencies) 
                 })
                 return status
             })
-            publishApplicationChange()
+            publishApplicationChange(['backups', 'audit-logs'])
             return result
         },
         async getBackupsStatusService() {

@@ -6,6 +6,7 @@ import { lockProxyRuntimeSettings } from '@/server/ProxyRuntime/proxy-runtime-se
 import { reconcileProxyConfigurationService } from '@/server/ProxyRuntime/proxy-runtime.service.ts'
 import { dockerDiscoveryController } from '@/server/Controller/docker-discovery.server.ts'
 import { publishApplicationChange } from '@/server/WebSockets/applicationChanges.ts'
+import { PROXY_LIVE_TOPICS } from '@/config/realtime.config.ts'
 import { subscribeToDiscoveryChanges } from '@/server/WebSockets/discoveryChanges.ts'
 import { markDiscoveryReconciliation } from '@/server/WebSockets/committedChanges.ts'
 import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
@@ -67,7 +68,7 @@ async function recordDiscoveryFailure(): Promise<void> {
             metadata: { changedFields: ['dockerDiscovery'] },
         })
     })
-    publishApplicationChange()
+    publishApplicationChange(['docker-discovery', 'audit-logs'])
 }
 
 export function createDockerDiscoveryWorker() {
@@ -158,7 +159,12 @@ export function createDockerDiscoveryWorker() {
                 }),
             )
         }
-        publishApplicationChange()
+        publishApplicationChange([
+            ...PROXY_LIVE_TOPICS,
+            'docker-discovery',
+            'forward-auth',
+            'audit-logs',
+        ])
         return {
             enabled: result.enabled,
             again: remaining > 0 || runtimeStatus !== 'applied',

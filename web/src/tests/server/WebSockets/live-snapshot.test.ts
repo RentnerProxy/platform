@@ -1,4 +1,4 @@
-import { LIVE_CHANGE_COALESCE_MS } from '@/config/realtime.config.ts'
+import { LIVE_CHANGE_COALESCE_MS, LIVE_TOPICS } from '@/config/realtime.config.ts'
 import {
     getApplicationRevision,
     publishApplicationChange,
@@ -10,6 +10,7 @@ import {
     markAuditedApplicationMutation,
     withCommittedApplicationChanges,
 } from '@/server/WebSockets/committedChanges.ts'
+import { topicsForAuditedMutation } from '@/server/WebSockets/audited-live-topics.ts'
 import type { AuditEventInput } from '@/lib/Admin/AuditLogs/Types/audit-events.types.ts'
 import { afterEach, expect, mock, test } from 'bun:test'
 
@@ -276,6 +277,42 @@ const mutation: AuditEventInput = {
     result: 'success',
 }
 
+test.each([
+    ['redirect-host', 'update', ['domains', 'certificate'], true],
+    ['redirect-host', 'update', ['domains'], false],
+    ['redirect-host', 'delete', ['domains', 'certificate'], true],
+    ['proxy-host', 'create', ['domains', 'certificate', 'responseCompression'], true],
+    ['proxy-host', 'create', ['domains', 'responseCompression'], false],
+    ['proxy-host', 'delete', ['domains', 'certificate'], true],
+    ['proxy-host', 'update', ['status'], false],
+    ['proxy-runtime', 'apply', undefined, false],
+] as const)(
+    'scopes certificate invalidation for %s %s with fields %p',
+    (resource, action, fields, expected) => {
+        const topics = topicsForAuditedMutation({
+            ...mutation,
+            resource,
+            action,
+            ...(fields ? { metadata: { changedFields: fields } } : {}),
+        })
+        expect(topics.includes('certificates')).toBe(expected)
+    },
+)
+
+test.each(['create', 'update', 'delete'] as const)(
+    'scopes redirect tag %s to redirect hosts',
+    (action) => {
+        expect(
+            topicsForAuditedMutation({
+                ...mutation,
+                resource: 'redirect-host',
+                action,
+                metadata: { changedFields: ['tags'] },
+            }),
+        ).toEqual(['redirect-hosts'])
+    },
+)
+
 afterEach(() => {
     const events = globalThis.rentnerproxyRealtimeEvents
     if (events?.notificationTimer) clearTimeout(events.notificationTimer)
@@ -289,6 +326,8 @@ test('coalesces committed changes into one publication and one sampling notifica
     setApplicationPublisher(publisher)
     const unsubscribe = subscribeToApplicationChanges(listener)
     for (let count = 0; count < 100; count += 1) publishApplicationChange()
+    publishApplicationChange(['proxy-hosts'])
+    publishApplicationChange(['certificates'])
     const latest = getApplicationRevision()
     expect(publisher).not.toHaveBeenCalled()
     expect(listener).not.toHaveBeenCalled()
@@ -296,9 +335,10 @@ test('coalesces committed changes into one publication and one sampling notifica
     expect(publisher).toHaveBeenCalledTimes(1)
     expect(publisher).toHaveBeenCalledWith({
         type: 'application.updated',
-        payload: { version: latest },
+        payload: { version: latest, topics: ['app-events', 'proxy-hosts', 'certificates'] },
     })
     expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith(['app-events', 'proxy-hosts', 'certificates'])
     unsubscribe()
 })
 
@@ -383,7 +423,13 @@ test.each(['create', 'update'] as const)(
         expect(publisher).toHaveBeenCalledTimes(1)
         expect(publisher).toHaveBeenCalledWith({
             type: 'application.updated',
-            payload: { version: getApplicationRevision() },
+            payload: {
+                version: getApplicationRevision(),
+                topics:
+                    action === 'update'
+                        ? expect.arrayContaining(LIVE_TOPICS)
+                        : ['app-events', 'audit-logs'],
+            },
         })
     },
 )

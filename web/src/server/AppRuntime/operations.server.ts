@@ -385,6 +385,16 @@ async function claimAppProxyOperation(
 ): Promise<AppOperationWorkerClaim | null> {
     return getAuthDatabase().transaction(async (transaction) => {
         await setAppRuntimeTransactionTimeout(transaction)
+        signal.throwIfAborted()
+        const open = sql`${appRuntimeOperations.status} in ('accepted', 'running')`
+        const [openOperation] = await transaction
+            .select({ id: appRuntimeOperations.id })
+            .from(appRuntimeOperations)
+            .where(open)
+            .limit(1)
+        if (!openOperation) return null
+
+        // Select the candidate again under the settings lock after the unlocked probe.
         await lockProxyRuntimeSettings(transaction)
         signal.throwIfAborted()
         const [candidate] = await transaction
@@ -399,7 +409,7 @@ async function claimAppProxyOperation(
                 appRuntimeInstallations,
                 eq(appRuntimeInstallations.id, appRuntimeOperations.installationId),
             )
-            .where(inArray(appRuntimeOperations.status, ['running', 'accepted']))
+            .where(open)
             .orderBy(
                 sql`(${appRuntimeOperations.status} = 'running') desc`,
                 asc(appRuntimeOperations.createdAt),
