@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
 
-import { appUiAssetPolicy, appUiAssetType } from '../../../lib/AppUi/asset-policy.ts'
+import { appUiAssetHeaders, appUiAssetType } from '../../../lib/AppUi/asset-policy.ts'
 import { APP_UI_PREFIX } from '../../../lib/AppUi/paths.ts'
 import { getAdminUiSecurityHeaders } from '../../../server/security-headers.ts'
 import { remoteFixtureToken } from '../remote-ui-host/fixture.ts'
@@ -100,14 +100,7 @@ function serve(appDirectory: string, host: Blob) {
             const mime = appUiAssetType(request, filename, document)
             if (!mime) return new Response(null, { status: 403 })
             return new Response(Bun.file(join(appDirectory, filename)), {
-                headers: {
-                    'Content-Type': mime,
-                    'Content-Security-Policy': appUiAssetPolicy(origin, remoteFixtureToken),
-                    'Cache-Control': 'private, no-store',
-                    'X-Content-Type-Options': 'nosniff',
-                    'Referrer-Policy': 'no-referrer',
-                    ...(!document && { 'Access-Control-Allow-Origin': 'null' }),
-                },
+                headers: appUiAssetHeaders(origin, remoteFixtureToken, mime, document),
             })
         },
     })

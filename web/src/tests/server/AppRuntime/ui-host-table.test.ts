@@ -57,7 +57,7 @@ const realTransport = await import('@/server/AppRuntime/ui/transport.server.ts')
 
 void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
     ...realAuthority,
-    readAppUiActorInTransaction: () => Promise.resolve({}),
+    readAppUiActorInTransaction: () => Promise.resolve({ session: { userId: 'user-a' } }),
     readAppUiPrincipalInTransaction: (_transaction: unknown, identity: NativeAppUi) => {
         const entry = access[identity.installationId]
         if (!entry) throw new AppRuntimeAuthorityError('forbidden')
@@ -102,6 +102,7 @@ void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
     },
     nativeAppUiCall: (
         { operationId, payload }: { operationId: string; payload: unknown },
+        _userId: string,
         signal: AbortSignal,
     ) => {
         calls.push({ operationId, payload })

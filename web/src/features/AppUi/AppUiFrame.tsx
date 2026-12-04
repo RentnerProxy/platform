@@ -8,11 +8,14 @@ import { supportsRemoteRendering, type AppUiRevocation } from '@/lib/AppUi/sessi
 import { AppDraftHandoffContext, draftHandoff, type KeptDrafts } from './appDraftHandoffContext.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { ModalActionButton } from '@/shared/Modal/Components/ModalActions.tsx'
+import { appFramePermissionScope } from './appFramePool.ts'
 import { useAppUi } from './AppUiProvider.tsx'
+import { renewAppUiAssets } from './appUiAssetLease.ts'
 import { callAppUi } from '@/lib/AppUi/client.ts'
 import { openAppUiHandler } from './middleware.ts'
 import AppFrameView from './Components/AppFrameView.tsx'
 import PooledAppFrameView from './Components/PooledAppFrameView.tsx'
+import { useAppUiAssetLease } from './Hooks/useAppUiAssetLease.ts'
 import type { AppFrameSource as OpenedSource } from './Types/app-frame-view.types.ts'
 import AppContentSkeleton from './Components/AppContentSkeleton.tsx'
 import AppViewErrorBoundary from './Components/AppViewErrorBoundary.tsx'
@@ -42,6 +45,7 @@ export default function AppUiFrame({
     const sessionId = useAppUi()?.sessionId
     const [localRoute, setLocalRoute] = useState<string>()
     const [attempt, setAttempt] = useState(0)
+    const permissionScope = appFramePermissionScope({ permissionKeys: app.permissionKeys })
     const defaultRoute = appUiDefaultRoute(app)
     const current =
         route ??
@@ -51,13 +55,16 @@ export default function AppUiFrame({
         )
     // A new generation, a reconnect or a retry remounts the view below; drafts the user did not
     // save pass to the next view for the same session, app, slot, host and action.
-    const identity = JSON.stringify([
-        sessionId ?? null,
-        app.installationId,
-        slot ?? null,
-        hostId ?? null,
-        hostActionId ?? null,
-    ])
+    const identity =
+        JSON.stringify([
+            sessionId ?? null,
+            app.installationId,
+            slot ?? null,
+            hostId ?? null,
+            hostActionId ?? null,
+        ]) +
+        ':' +
+        permissionScope
     // A holder the views write after render, from their layout effects; never read while rendering.
     const [kept] = useState<KeptDrafts>(() => ({ current: null }))
     const handoff = useMemo(() => draftHandoff(identity, kept), [identity, kept])
@@ -77,6 +84,7 @@ export default function AppUiFrame({
                     slot,
                     hostId,
                     hostActionId,
+                    permissionScope,
                     attempt,
                 ])}
                 onRetry={retry}
@@ -241,6 +249,7 @@ function OpenedAppFrame({
     onDisconnect: (reason: Exclude<AppUiRevocation, 'unmounted'>) => void
 }) {
     const ui = useAppUi()
+    useAppUiAssetLease(app, source.frameToken, renewAppUiAssets)
     // Operations go through the gateway with this frame's token; dialogs open in the platform.
     return (
         <AppFrameView

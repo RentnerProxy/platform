@@ -1,6 +1,7 @@
-import { expect, mock, spyOn, test } from 'bun:test'
+import { expect, jest, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { UserThemeMode } from '@/config/Types/theme-config.types.ts'
+import { APP_UI_ASSET_RENEWAL_MS, APP_UI_ASSET_RETRY_MS } from '@/config/app-ui.config.ts'
 import type { RemoteTableCellProps } from '@/features/AppUi/Components/RemoteAppView/Types/remote-app-view.types.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import type { bindAppUiFrame } from '@/lib/AppUi/session.ts'
@@ -36,6 +37,12 @@ const openFrame = mock(async () => ({
     src: '/__app-ui/test-installation/index.html',
     frameToken: 'test-token',
 }))
+const renewFrame = mock(
+    async (_request: {
+        data: { installationId: string; generation: number; frameToken: string }
+        signal: AbortSignal
+    }) => true,
+)
 const context = mock(() => {})
 const close = mock(() => {})
 const sendRemoteEvent = mock(() => {})
@@ -48,7 +55,10 @@ const bindFrame = mock((..._binding: Parameters<typeof bindAppUiFrame>) => ({
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     useAppUi: () => ({ sessionId, theme, apps }),
 }))
-await mock.module('@/features/AppUi/middleware.ts', () => ({ openAppUiHandler: openFrame }))
+await mock.module('@/features/AppUi/middleware.ts', () => ({
+    openAppUiHandler: openFrame,
+    renewAppUiAssetsHandler: renewFrame,
+}))
 await mock.module('@/lib/AppUi/session.ts', () => ({
     bindAppUiFrame: bindFrame,
     supportsRemoteRendering: (summary: AppUiSummary) => summary.uiBridgeVersion === '1.3.0',
@@ -70,7 +80,7 @@ const { default: AppHostActionDialog } =
     await import('@/features/AppUi/Components/AppHostActionDialog.tsx')
 const { toast } = await import('@rentnerkev/toasts')
 
-test('updates app context in place and retires the frame on generation or session changes', async () => {
+test('updates app context in place and retires the frame when its access or identity changes', async () => {
     const container = document.createElement('div')
     const root = createRoot(container)
     const frame = () => container.querySelector('iframe')
@@ -121,10 +131,12 @@ test('updates app context in place and retires the frame on generation or sessio
             permissionKeys: ['read'],
         })
 
-        // An inventory poll with other keys updates the open frame; the same keys send nothing.
+        // A permission change replaces the document, including its initial app state.
         const sent = context.mock.calls.length
         await render('overview', 'de', app.generation, ['read', 'write'])
-        expect(frame()).toBe(original)
+        const expanded = frame()
+        expect(expanded).not.toBeNull()
+        expect(expanded).not.toBe(original)
         expect(context).toHaveBeenCalledTimes(sent + 1)
         expect(context).toHaveBeenLastCalledWith({
             route: 'overview',
@@ -133,39 +145,76 @@ test('updates app context in place and retires the frame on generation or sessio
             permissionKeys: ['read', 'write'],
         })
         await render('overview', 'de', app.generation, ['read', 'write'])
+        expect(frame()).toBe(expanded)
         expect(context).toHaveBeenCalledTimes(sent + 1)
         await render('overview', 'de', app.generation, [])
+        expect(frame()).not.toBe(expanded)
         expect(context).toHaveBeenLastCalledWith({
             route: 'overview',
             theme: 'dark',
             locale: 'de-DE',
             permissionKeys: [],
         })
-        expect(openFrame).toHaveBeenCalledTimes(1)
-        expect(bindFrame).toHaveBeenCalledTimes(1)
-        expect(close).not.toHaveBeenCalled()
+        expect(openFrame).toHaveBeenCalledTimes(3)
+        expect(bindFrame).toHaveBeenCalledTimes(3)
+        expect(close).toHaveBeenCalledTimes(2)
 
         await render('overview', 'de', 8)
         const updated = frame()
         expect(updated).not.toBeNull()
         expect(updated).not.toBe(original)
-        expect(openFrame).toHaveBeenCalledTimes(2)
-        expect(close).toHaveBeenCalledTimes(1)
+        expect(openFrame).toHaveBeenCalledTimes(4)
+        expect(close).toHaveBeenCalledTimes(3)
 
         sessionId = 'other-session'
         await render('overview', 'de', 8)
         expect(frame()).not.toBeNull()
         expect(frame()).not.toBe(updated)
-        expect(openFrame).toHaveBeenCalledTimes(3)
-        expect(close).toHaveBeenCalledTimes(2)
+        expect(openFrame).toHaveBeenCalledTimes(5)
+        expect(close).toHaveBeenCalledTimes(4)
 
         sessionId = null
         await render('overview', 'de', 8)
         expect(frame()).toBeNull()
-        expect(openFrame).toHaveBeenCalledTimes(3)
-        expect(close).toHaveBeenCalledTimes(3)
+        expect(openFrame).toHaveBeenCalledTimes(5)
+        expect(close).toHaveBeenCalledTimes(5)
     } finally {
         await act(async () => root.unmount())
+    }
+})
+
+test('renews a live document in place, retries and stops on unmount', async () => {
+    sessionId = 'test-session'
+    renewFrame.mockClear()
+    renewFrame.mockResolvedValueOnce(false)
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    jest.useFakeTimers()
+    try {
+        await act(async () => {
+            root.render(withTestLanguage(<AppUiFrame app={app} slot="navigation" />, 'en'))
+        })
+        const original = container.querySelector('iframe')
+        expect(original).not.toBeNull()
+        await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+        expect(renewFrame).toHaveBeenCalledTimes(1)
+        expect(renewFrame.mock.calls[0]?.[0].data).toEqual({
+            installationId: app.installationId,
+            generation: app.generation,
+            frameToken: 'test-token',
+        })
+        await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RETRY_MS))
+        expect(renewFrame).toHaveBeenCalledTimes(2)
+        expect(container.querySelector('iframe')).toBe(original)
+    } finally {
+        await act(async () => root.unmount())
+        try {
+            expect(renewFrame.mock.calls[1]?.[0].signal.aborted).toBe(true)
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+            expect(renewFrame).toHaveBeenCalledTimes(2)
+        } finally {
+            jest.useRealTimers()
+        }
     }
 })
 

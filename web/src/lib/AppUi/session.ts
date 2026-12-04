@@ -34,6 +34,7 @@ type AppUiCallbacks = {
 export type AppUiRemoteEventDetail = Readonly<Record<string, unknown>>
 
 const maxPendingRequests = 8
+const maxInvalidMessages = 4
 const maxMessagesPerWindow = 64
 const messageWindowMs = 10_000
 const handshakeTimeoutMs = 15_000
@@ -78,12 +79,6 @@ function windowBudget(limit: number) {
     }
 }
 
-function isRemoteBatchMessage(data: unknown) {
-    return (
-        typeof data === 'object' && data !== null && Reflect.get(data, 'type') === 'remote:mutate'
-    )
-}
-
 function bridgeProblem(
     requestId: string,
     status: number,
@@ -120,6 +115,7 @@ export function bindAppUiFrame(
     let connected = false
     let rendering: AppUiRendering = 'frame'
     let loaded = false
+    let invalidMessages = 0
     const messages = windowBudget(maxMessagesPerWindow)
     const remoteBatches = windowBudget(maxRemoteBatchesPerWindow)
     const remoteRecords = windowBudget(maxRemoteRecordsPerWindow)
@@ -206,29 +202,49 @@ export function bindAppUiFrame(
         }
     }
 
+    function rejectMessage() {
+        invalidMessages += 1
+        if (invalidMessages >= maxInvalidMessages) revoke('disconnected')
+    }
+
     function receiveSession(event: MessageEvent<unknown>) {
         for (const transferred of event.ports) transferred.close()
         if (closed) return
+        if (event.ports.length !== 0 || !event.data || typeof event.data !== 'object') {
+            rejectMessage()
+            return
+        }
 
-        const budget = isRemoteBatchMessage(event.data) ? remoteBatches : messages
+        const data = event.data as Record<string, unknown>
+        const { type } = data
+        // Ignore messages that do not apply to the current bridge lifecycle before validation.
+        if (!connected && type !== 'connected') return
+        if (connected && type === 'connected') return
+        if (type === 'remote:mutate' && rendering !== 'remote') return
+        if (type === 'toast' && (!uiKitBridge || callbacks.mayToast?.() === false)) return
+
+        if (
+            data.installId !== binding.installId ||
+            data.installationGeneration !== binding.installationGeneration ||
+            data.generation !== binding.generation
+        ) {
+            rejectMessage()
+            return
+        }
+
+        const parsed = appUiMessage.safeParse(data)
+        if (!parsed.success) {
+            rejectMessage()
+            return
+        }
+        const message = parsed.data
+        const budget = message.type === 'remote:mutate' ? remoteBatches : messages
         if (!budget.take()) {
             revoke('disconnected')
             return
         }
-        if (event.ports.length !== 0) return
 
-        const parsed = appUiMessage.safeParse(event.data)
-        if (!parsed.success) return
-        const message = parsed.data
-        if (
-            message.installId !== binding.installId ||
-            message.installationGeneration !== binding.installationGeneration ||
-            message.generation !== binding.generation
-        )
-            return
-
-        if (!connected) {
-            if (message.type !== 'connected') return
+        if (message.type === 'connected') {
             connected = true
             rendering = uiKitBridge && message.rendering === 'remote' ? 'remote' : 'frame'
             window.clearTimeout(handshakeTimeout)
@@ -274,8 +290,6 @@ export function bindAppUiFrame(
                 void dispatchApiRequest(message).catch(() => revoke('disconnected'))
                 break
             case 'remote:mutate':
-                // A frame-rendered app has no drawn tree; its batches are ignored.
-                if (rendering !== 'remote') return
                 if (
                     !remoteRecords.take(message.records.length) ||
                     !callbacks.onRemoteMutate(message.records)
@@ -283,10 +297,7 @@ export function bindAppUiFrame(
                     revoke('disconnected')
                 break
             case 'toast':
-                if (uiKitBridge && (callbacks.mayToast?.() ?? true) && toasts.take())
-                    callbacks.onToast(message)
-                break
-            case 'connected':
+                if (toasts.take()) callbacks.onToast(message)
                 break
         }
     }

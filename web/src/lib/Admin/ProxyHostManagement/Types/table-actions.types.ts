@@ -26,4 +26,5 @@ export interface ProxyHostAppActionItem {
     readonly key: string
     readonly label: string
     readonly onSelect: () => void
+    readonly onIntent?: (() => void) | undefined
 }

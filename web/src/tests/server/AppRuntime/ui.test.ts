@@ -1,8 +1,13 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import { RedisClient } from 'bun'
+import { APP_UI_ASSET_LEASE_MS, APP_UI_ASSET_RENEWAL_MS } from '@/config/app-ui.config.ts'
 import { appUiAssetPolicy, appUiAssetType } from '@/lib/AppUi/asset-policy.ts'
 import { qualifyAppRuntimePermission } from '@/server/AppRuntime/authority.server.ts'
 import { appRpcLimits } from '@/server/AppRuntime/contract.ts'
 import { getAdminUiSecurityHeaders } from '@/server/security-headers.ts'
+import * as valkey from '@/server/Valkey/client.server.ts'
+import * as access from '@/server/AppRuntime/ui/access.server.ts'
+import * as transport from '@/server/AppRuntime/ui/transport.server.ts'
 import {
     authorizedNativeOperations,
     resolveNativePresentation,
@@ -10,8 +15,10 @@ import {
 import {
     appUiFrameSource,
     requireAppUiFrameGrant,
+    renewAppUiAssetLease,
     serveAppUiAsset,
 } from '@/server/AppRuntime/ui/assets.server.ts'
+import { serveAppUiHttp } from '@/server/AppRuntime/ui/http.server.ts'
 import {
     nativeAppUi,
     nativeAppUis,
@@ -58,12 +65,13 @@ function jsonResponse(body: BodyInit): Response {
 
 describe('app UI asset boundary', () => {
     test('claims only installed asset frames in the parent policy', () => {
-        const policy = getAdminUiSecurityHeaders('https', undefined, origin)[
-            'Content-Security-Policy'
-        ]
+        const headers = getAdminUiSecurityHeaders('https', undefined, origin)
+        const policy = headers['Content-Security-Policy']
         expect(policy).toContain('frame-src ' + origin + '/__app-ui/')
         expect(policy).toContain("frame-ancestors 'none'")
         expect(policy).not.toContain("frame-src 'self'")
+        expect(headers['Cross-Origin-Opener-Policy']).toBe('same-origin')
+        expect(headers['Cross-Origin-Resource-Policy']).toBe('same-origin')
         expect(getAdminUiSecurityHeaders('https')['Content-Security-Policy']).toContain(
             "frame-src 'none'",
         )
@@ -167,6 +175,115 @@ describe('app UI asset boundary', () => {
             if (previous === undefined) delete process.env.APP_ENCRYPTION_KEY
             else process.env.APP_ENCRYPTION_KEY = previous
         }
+    })
+
+    test('preserves deferred assets on a renewed open frame and expires an unopened URL', async () => {
+        const previous = process.env.APP_ENCRYPTION_KEY
+        process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 24).toString('base64')
+        let now = Date.UTC(2030, 0, 1)
+        const clock = spyOn(Date, 'now').mockImplementation(() => now)
+        const leases = new Map<string, number>()
+        const client = new RedisClient('redis://127.0.0.1:1', { autoReconnect: false })
+        const override = spyOn(valkey, 'getValkeyClient').mockReturnValue(client)
+        const read = spyOn(client, 'get').mockImplementation(async (key) =>
+            (leases.get(String(key)) ?? 0) > now ? '1' : null,
+        )
+        const write = spyOn(client, 'send').mockImplementation(async (command, args) => {
+            expect(command).toBe('SET')
+            const [key, value, expiration, ttl] = args
+            expect(value).toBe('1')
+            expect(expiration).toBe('PX')
+            leases.set(String(key), now + Number(ttl))
+            return 'OK'
+        })
+        const authorize = spyOn(access, 'authorizeAppUi').mockResolvedValue([])
+        const loadAsset = spyOn(transport, 'nativeAppUiAsset').mockImplementation(
+            async () => new Response('asset'),
+        )
+        try {
+            const sessionId = crypto.randomUUID()
+            const sessionExpiresAt = new Date(now + 2 * APP_UI_ASSET_LEASE_MS)
+            const opened = await appUiFrameSource(app, sessionId, sessionExpiresAt, origin)
+            const abandoned = await appUiFrameSource(app, sessionId, sessionExpiresAt, origin)
+            const signal = new AbortController().signal
+            const document = async (src: string) => {
+                const url = new URL(src, origin)
+                return serveAppUiAsset(
+                    new Request(url, { headers: iframe }),
+                    url,
+                    origin,
+                    signal,
+                    async () => sessionId,
+                )
+            }
+            const imageUrl = new URL('image.png', new URL(opened.src, origin))
+            const img = () =>
+                serveAppUiAsset(
+                    new Request(imageUrl, {
+                        headers: { 'sec-fetch-dest': 'image', 'sec-fetch-mode': 'no-cors' },
+                    }),
+                    imageUrl,
+                    origin,
+                    signal,
+                    async () => undefined,
+                )
+
+            const entry = await document(opened.src)
+            expect(entry.headers.get('Cross-Origin-Opener-Policy')).toBe('same-origin')
+            expect(entry.headers.get('Cross-Origin-Resource-Policy')).toBe('same-origin')
+            expect(entry.headers.has('Access-Control-Allow-Origin')).toBe(false)
+            expect(read).not.toHaveBeenCalled()
+            expect(write).not.toHaveBeenCalled()
+
+            now += APP_UI_ASSET_RENEWAL_MS
+            await expect(
+                renewAppUiAssetLease(opened.frameToken, app, sessionId, origin, signal),
+            ).resolves.toBe(true)
+            now += APP_UI_ASSET_LEASE_MS - APP_UI_ASSET_RENEWAL_MS
+            await expect(document(abandoned.src)).rejects.toMatchObject({ status: 404 })
+            const deferredImage = await img()
+            expect(deferredImage.headers.get('Cross-Origin-Resource-Policy')).toBe('cross-origin')
+            expect(deferredImage.headers.get('Access-Control-Allow-Origin')).toBe('null')
+            expect(write).toHaveBeenCalledTimes(1)
+
+            now += APP_UI_ASSET_RENEWAL_MS
+            await expect(img()).rejects.toMatchObject({ status: 404 })
+            await expect(
+                renewAppUiAssetLease(opened.frameToken, app, sessionId, origin, signal),
+            ).resolves.toBe(true)
+            expect(write).toHaveBeenLastCalledWith('SET', [
+                expect.any(String),
+                '1',
+                'PX',
+                String(sessionExpiresAt.getTime() - now),
+            ])
+            await expect(img()).resolves.toMatchObject({ status: 200 })
+
+            now = sessionExpiresAt.getTime()
+            await expect(img()).rejects.toMatchObject({ status: 404 })
+            await expect(
+                renewAppUiAssetLease(opened.frameToken, app, sessionId, origin, signal),
+            ).rejects.toMatchObject({ code: 'frameRevoked' })
+            expect(write).toHaveBeenCalledTimes(2)
+        } finally {
+            loadAsset.mockRestore()
+            authorize.mockRestore()
+            write.mockRestore()
+            read.mockRestore()
+            override.mockRestore()
+            clock.mockRestore()
+            client.close()
+            if (previous === undefined) delete process.env.APP_ENCRYPTION_KEY
+            else process.env.APP_ENCRYPTION_KEY = previous
+        }
+    })
+
+    test('places origin isolation headers on a bridge response', async () => {
+        const url = new URL('/__app-ui/call', origin)
+        const response = await serveAppUiHttp(new Request(url), url)
+        expect(response.headers.get('Cross-Origin-Opener-Policy')).toBe('same-origin')
+        expect(response.headers.get('Cross-Origin-Resource-Policy')).toBe('same-origin')
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store')
     })
 })
 

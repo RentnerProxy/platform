@@ -76,7 +76,10 @@ await mock.module('@rentnerkev/toasts', () => ({
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     useAppUi: () => ({ sessionId: 'test-session', cancelDialog: () => {} }),
 }))
-await mock.module('@/features/AppUi/middleware.ts', () => ({ openAppUiHandler: open }))
+await mock.module('@/features/AppUi/middleware.ts', () => ({
+    openAppUiHandler: open,
+    renewAppUiAssetsHandler: async () => true,
+}))
 await mock.module('@/lib/AppUi/client.ts', () => ({ callAppUi: call }))
 
 const { act } = await import('react')

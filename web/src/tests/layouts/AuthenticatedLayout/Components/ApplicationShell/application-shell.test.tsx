@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useRef, type ReactElement } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import type { Root } from 'react-dom/client'
 
 import { TOOLTIP_PROVIDER_PROPS } from '@/config/tooltip.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
+import type { AppFramePool } from '@/features/AppUi/appFramePool.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { withLanguageRoot } from '@/tests/Helpers/withTestLanguage.tsx'
 
@@ -68,8 +69,10 @@ const extensionApp: AppUiSummary = {
     ],
 }
 let inventory: AppUiSummary[] = slotApps
+const listInventory = mock(async () => inventory)
 await mock.module('@/features/AppUi/middleware.ts', () => ({
-    listAppUisHandler: async () => inventory,
+    listAppUisHandler: listInventory,
+    renewAppUiAssetsHandler: async () => true,
     // The provider's frame pool opens frames only when a view asks; the shell opens none.
     openAppUiHandler: async () => ({
         ok: false as const,
@@ -79,7 +82,7 @@ await mock.module('@/features/AppUi/middleware.ts', () => ({
 
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
-const { default: AppUiProvider } = await import('@/features/AppUi/AppUiProvider.tsx')
+const { default: AppUiProvider, useAppUi } = await import('@/features/AppUi/AppUiProvider.tsx')
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterContextProvider } =
     await import('@tanstack/react-router')
 const { default: ApplicationTopbar } =
@@ -307,6 +310,66 @@ describe('application topbar', () => {
 })
 
 describe('application navigation groups', () => {
+    test('replaces its frame pool when platform permissions change in the same session', async () => {
+        const client = new QueryClient()
+        const observePool = mock((_pool: AppFramePool) => {})
+        const user = {
+            id: 'test-user',
+            displayName: 'Viewer',
+            email: 'viewer@example.test',
+            profileImageVersion: null,
+            roles: [],
+            permissions: [PERMISSIONS.APP_ACCESS],
+            language: 'en',
+            themeMode: 'light',
+        } as const
+
+        function ObservePool() {
+            const pool = useAppUi()?.framePool
+            useLayoutEffect(() => {
+                if (pool) observePool(pool)
+            }, [pool])
+            return null
+        }
+
+        function Harness() {
+            const [discovery, setDiscovery] = useState(true)
+            const permissions = discovery
+                ? [...user.permissions, PERMISSIONS.DOCKER_DISCOVERY_VIEW]
+                : user.permissions
+            return (
+                <AppUiProvider
+                    user={{ ...user, permissions }}
+                    sessionId="test-session"
+                    theme="light"
+                    active
+                >
+                    <ObservePool />
+                    <button type="button" onClick={() => setDiscovery(false)}>
+                        Change permissions
+                    </button>
+                </AppUiProvider>
+            )
+        }
+
+        try {
+            const container = await render(
+                <QueryClientProvider client={client}>
+                    <Harness />
+                </QueryClientProvider>,
+            )
+            const initial = observePool.mock.lastCall?.[0]
+            expect(initial).toBeDefined()
+            await click(container.querySelector('button')!)
+            expect(observePool).toHaveBeenCalledTimes(2)
+            expect(observePool.mock.lastCall?.[0]).not.toBe(initial)
+        } finally {
+            await act(async () => activeRoot?.unmount())
+            activeRoot = null
+            client.clear()
+        }
+    })
+
     test('groups the catalog and authorized navigation apps before Logs & data', async () => {
         const router = navigationRouter('/apps/test-installation/details')
         const client = new QueryClient()
@@ -352,10 +415,26 @@ describe('application navigation groups', () => {
             expect(links[1]?.getAttribute('data-status')).toBe('active')
             await click(buttons[0]!)
             expect(panel?.hidden).toBeTrue()
+
+            const inventoryQuery = { queryKey: ['app-ui'] }
+            const reloadInventory = () =>
+                act(async () => {
+                    await client.refetchQueries(inventoryQuery)
+                    await Bun.sleep(10)
+                })
+            listInventory.mockRejectedValueOnce(new Error('inventory temporarily unavailable'))
+            await reloadInventory()
+            expect(client.getQueryCache().findAll(inventoryQuery)[0]?.state.status).toBe('error')
+            expect(container.textContent).toContain('Navigation app')
+
+            inventory = []
+            await reloadInventory()
+            expect(container.textContent).not.toContain('Navigation app')
         } finally {
             await act(async () => activeRoot?.unmount())
             activeRoot = null
             client.clear()
+            inventory = slotApps
         }
     })
 

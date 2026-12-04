@@ -94,15 +94,23 @@ describe('app UI list result filtering', () => {
         ).toThrow(uiProblems.invalid)
     })
 
-    test('passes nextCursor through', () => {
+    test('keeps bounded URL-safe cursors and null', () => {
         const viewer = principal([hostGrant('host-a')])
-        expect(filterAppUiResult(viewer, results, { ...page, nextCursor: 'c1' })).toEqual({
-            hosts: [{ hostId: 'host-a', state: 'up' }],
-            nextCursor: 'c1',
-        })
-        expect(filterAppUiResult(viewer, results, { ...page, nextCursor: null })).toMatchObject({
-            nextCursor: null,
-        })
+        for (const nextCursor of ['c', 'Az0_-'.padEnd(256, 'x'), null]) {
+            expect(filterAppUiResult(viewer, results, { ...page, nextCursor })).toEqual({
+                hosts: [{ hostId: 'host-a', state: 'up' }],
+                nextCursor,
+            })
+        }
+    })
+
+    test('rejects invalid filtered result cursors', () => {
+        const viewer = principal([allHosts])
+        for (const nextCursor of ['', 'x'.repeat(257), 'cursor=', 'cursor\n', 'ç', 1, {}]) {
+            expect(() => filterAppUiResult(viewer, results, { ...page, nextCursor })).toThrow(
+                uiProblems.invalid,
+            )
+        }
     })
 
     test('honors a grant revoked between the call and the re-check', () => {

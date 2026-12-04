@@ -15,7 +15,7 @@ export function ActionMenu({
     const { t } = useTranslationStore()
     const { state, handler } = useActionMenuLogic(items, onOpenChange)
 
-    return (
+    const menu = (
         <Menu
             asChild
             ariaLabel={ariaLabel ?? t('common.openActions')}
@@ -45,5 +45,16 @@ export function ActionMenu({
                 </button>
             }
         />
+    )
+
+    // React propagates focus and pointer events from the portaled menu items.
+    return (
+        <div
+            className="contents"
+            onFocus={handler.handleItemIntent}
+            onPointerOverCapture={handler.handleItemIntent}
+        >
+            {menu}
+        </div>
     )
 }

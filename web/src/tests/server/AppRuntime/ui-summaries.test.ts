@@ -74,15 +74,27 @@ void mock.module('@/server/AppRuntime/services.server.ts', () => ({
     appRuntimeTransaction: (_signal: unknown, run: (transaction: unknown) => unknown) =>
         Promise.resolve(run({})),
 }))
+const nativeAppUis = mock(async () => apps)
 void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
     ...realTransport,
     appUiEnabled: () => true,
-    nativeAppUis: () => Promise.resolve(apps),
+    nativeAppUis,
 }))
 
 const { listAuthorizedAppUis } = await import('@/server/AppRuntime/ui/access.server.ts')
 
 describe('listAuthorizedAppUis', () => {
+    test('distinguishes a failed inventory request from an empty authorized inventory', async () => {
+        nativeAppUis.mockRejectedValueOnce(new Error('inventory transport failed'))
+        await expect(listAuthorizedAppUis('session', AbortSignal.timeout(1_000))).rejects.toBe(
+            realTransport.uiProblems.unavailable,
+        )
+        nativeAppUis.mockResolvedValueOnce([])
+        await expect(listAuthorizedAppUis('session', AbortSignal.timeout(1_000))).resolves.toEqual(
+            [],
+        )
+    })
+
     test('reports the bridge version of each generation and the unqualified keys the user holds', async () => {
         const summaries = await listAuthorizedAppUis('session', AbortSignal.timeout(1_000))
         expect(

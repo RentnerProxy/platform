@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
 
-import { appUiAssetPolicy, appUiAssetType } from '../../../lib/AppUi/asset-policy.ts'
+import { appUiAssetHeaders, appUiAssetType } from '../../../lib/AppUi/asset-policy.ts'
 import { APP_UI_PREFIX } from '../../../lib/AppUi/paths.ts'
 import { getAdminUiSecurityHeaders } from '../../../server/security-headers.ts'
 import { defaultGreeting, readGreeting } from '../app-template/greeting.ts'
@@ -115,14 +115,7 @@ function serveFixture(ui: string, hostBundle: Blob) {
             const mime = appUiAssetType(request, filename, document)
             if (!mime) return new Response(null, { status: 403 })
             return new Response(Bun.file(join(ui, filename)), {
-                headers: {
-                    'Content-Type': mime,
-                    'Content-Security-Policy': appUiAssetPolicy(origin, token),
-                    'Cache-Control': 'private, no-store',
-                    'X-Content-Type-Options': 'nosniff',
-                    'Referrer-Policy': 'no-referrer',
-                    ...(!document && { 'Access-Control-Allow-Origin': 'null' }),
-                },
+                headers: appUiAssetHeaders(origin, token, mime, document),
             })
         },
     })

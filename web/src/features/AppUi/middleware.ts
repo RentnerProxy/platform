@@ -10,7 +10,7 @@ import {
     authorizeAppUi,
     listAuthorizedAppUis,
 } from '@/server/AppRuntime/ui/access.server.ts'
-import { appUiFrameSource } from '@/server/AppRuntime/ui/assets.server.ts'
+import { appUiFrameSource, renewAppUiAssetLease } from '@/server/AppRuntime/ui/assets.server.ts'
 import { readAppHostTables } from '@/server/AppRuntime/ui/host-table.server.ts'
 import {
     authorizedNativeOperations,
@@ -19,6 +19,7 @@ import {
 import {
     appHostTableInput,
     appUiEnabled,
+    appUiFrameProof,
     appUiOpenInput,
     appUiSession,
     appUiSignal,
@@ -48,7 +49,9 @@ export const listAppUisHandler = createServerFn({ method: 'GET' })
     .handler(async ({ data }) => {
         setResponseHeader('Cache-Control', 'private, no-store')
         if (!appUiEnabled()) return []
-        const session = await getCurrentSessionService().catch(() => null)
+        const session = await getCurrentSessionService().catch(() => {
+            throw uiProblems.unavailable
+        })
         return session?.id === data.sessionId
             ? listAuthorizedAppUis(session.id, appUiSignal(getRequest()))
             : []
@@ -97,5 +100,27 @@ export const openAppUiHandler = createServerFn({ method: 'POST' })
         } catch (error) {
             const problem = error instanceof AppRuntimeProblem ? error : uiProblems.unavailable
             return { ok: false, problem: problem.document() }
+        }
+    })
+
+export const renewAppUiAssetsHandler = createServerFn({ method: 'POST' })
+    .validator((input: unknown) => appUiFrameProof.parse(input))
+    .handler(async ({ data }) => {
+        setResponseHeader('Cache-Control', 'private, no-store')
+        try {
+            const request = getRequest()
+            const origin = getPublicOrigin()
+            if (!appUiEnabled() || !origin || request.headers.get('origin') !== origin) return false
+            const session = await getCurrentSessionService()
+            if (!session) return false
+            return await renewAppUiAssetLease(
+                data.frameToken,
+                data,
+                session.id,
+                origin,
+                appUiSignal(request),
+            )
+        } catch {
+            return false
         }
     })

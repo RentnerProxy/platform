@@ -4,6 +4,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -20,6 +21,7 @@ import { ModalActionButton, ModalCancelButton } from '@/shared/Modal/Components/
 import { createAppFramePool, type AppFramePool } from './appFramePool.ts'
 import AppFramePoolHost, { type AppFrameTransport } from './Components/AppFramePoolHost.tsx'
 import { callAppUi } from '@/lib/AppUi/client.ts'
+import { renewAppUiAssets } from './appUiAssetLease.ts'
 import { listAppUisHandler, openAppUiHandler } from './middleware.ts'
 
 /** The platform's frame grants and operation gateway for pooled app frames. */
@@ -30,6 +32,7 @@ const platformTransport: AppFrameTransport = {
             signal,
         }),
     callApi: (data, signal) => callAppUi({ data, signal }),
+    renewAssets: renewAppUiAssets,
 }
 
 type DialogOutcome = 'confirmed' | 'cancelled'
@@ -80,14 +83,16 @@ export default function AppUiProvider({
     const { t } = useTranslationStore()
     const enabled =
         active && sessionId !== null && user.permissions.includes(PERMISSIONS.APP_ACCESS)
+    const queryKey = [
+        'app-ui',
+        user.id,
+        sessionId,
+        user.roles.toSorted(),
+        user.permissions.toSorted(),
+    ]
+    const scope = JSON.stringify(queryKey)
     const inventory = useQuery({
-        queryKey: [
-            'app-ui',
-            user.id,
-            sessionId,
-            user.roles.toSorted(),
-            user.permissions.toSorted(),
-        ],
+        queryKey,
         queryFn: ({ signal }) =>
             sessionId ? listAppUisHandler({ data: { sessionId }, signal }) : [],
         enabled,
@@ -98,13 +103,11 @@ export default function AppUiProvider({
     })
     const busy = useRef<AppDialog | null>(null)
     const [dialog, setDialog] = useState<AppDialog | null>(null)
-    const [framePool] = useState(createAppFramePool)
-    // A frame belongs to its session through its key; all of them close with the provider, and
-    // when the app UI turns off, for example during maintenance, as their documents go too.
+    const [pool, setPool] = useState(() => ({ scope, framePool: createAppFramePool() }))
+    // Replace the pool before children can adopt a frame opened under the previous permissions.
+    if (pool.scope !== scope) setPool({ scope, framePool: createAppFramePool() })
+    const { framePool } = pool
     useEffect(() => () => framePool.closeAll(), [framePool])
-    useEffect(() => {
-        if (!enabled) framePool.closeAll()
-    }, [enabled, framePool])
 
     const settle = useCallback((outcome: DialogOutcome) => {
         const current = busy.current
@@ -112,13 +115,17 @@ export default function AppUiProvider({
         setDialog(null)
         current?.settle(outcome)
     }, [])
-    const { data, isError, isFetching, isPending, refetch } = inventory
+    const { data, isFetching, isPending, refetch } = inventory
+    useLayoutEffect(() => {
+        if (!enabled) framePool.closeAll()
+        else if (data !== undefined) framePool.prune(sessionId, data)
+    }, [data, enabled, framePool, sessionId])
     const refreshInventory = useCallback(() => {
         if (enabled) void refetch().catch(() => undefined)
     }, [enabled, refetch])
     const context = useMemo<AppUiContext>(
         () => ({
-            apps: enabled && !isError ? (data ?? []) : [],
+            apps: enabled ? (data ?? []) : [],
             isPending: enabled && isPending,
             isRefreshing: enabled && isFetching,
             sessionId,
@@ -141,18 +148,7 @@ export default function AppUiProvider({
             },
             framePool,
         }),
-        [
-            data,
-            enabled,
-            framePool,
-            isError,
-            isFetching,
-            isPending,
-            refetch,
-            sessionId,
-            settle,
-            theme,
-        ],
+        [data, enabled, framePool, isFetching, isPending, refetch, sessionId, settle, theme],
     )
 
     return (

@@ -1,7 +1,7 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import { isAppUiPayload, type AppUiRendering } from '@/lib/AppUi/bridge.ts'
+import { appUiMessage, isAppUiPayload, type AppUiRendering } from '@/lib/AppUi/bridge.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { bindAppUiFrame, type AppUiRevocation } from '@/lib/AppUi/session.ts'
 
@@ -292,6 +292,7 @@ describe('app UI remote rendering', () => {
         uiBridgeVersion: string,
         rendering: string | undefined,
         callbacks: Partial<Parameters<typeof bindAppUiFrame>[3]> = {},
+        beforeHandshake?: (session: MessagePort) => void,
     ) {
         const frame = Object.assign(new EventTarget(), { contentWindow: window })
         const active = new MessageChannel()
@@ -319,6 +320,7 @@ describe('app UI remote rendering', () => {
         dispatchReady(active.port2, window, 'null', 'frame-nonce')
         frame.dispatchEvent(new Event('load'))
         const session = (await nextMessage(active.port1)).ports[0]!
+        beforeHandshake?.(session)
         session.postMessage({ type: 'connected', ...binding, ...(rendering && { rendering }) }, [])
         await nextMessage(session)
         return {
@@ -346,6 +348,46 @@ describe('app UI remote rendering', () => {
             expect(connection.onConnected).toHaveBeenCalledWith(expected)
         },
     )
+
+    test('checks the handshake and renderer before parsing a message payload', async () => {
+        const parse = spyOn(appUiMessage, 'safeParse')
+        try {
+            const mutation = { type: 'remote:mutate', ...binding, records: batch }
+            const navigated = Promise.withResolvers<void>()
+            using connection = await connect(
+                '1.3.0',
+                'frame',
+                { onNavigate: () => navigated.resolve() },
+                (session) => session.postMessage(mutation, []),
+            )
+            const navigate = { type: 'navigate', ...binding, route: 'details' }
+            connection.session.postMessage(mutation, [])
+            connection.session.postMessage(navigate, [])
+            await navigated.promise
+            expect(parse.mock.calls.map(([message]) => message)).toEqual([
+                { type: 'connected', ...binding, rendering: 'frame' },
+                navigate,
+            ])
+        } finally {
+            parse.mockRestore()
+        }
+    })
+
+    test('retires only the frame sending repeated invalid messages', async () => {
+        const revoked = Promise.withResolvers<AppUiRevocation>()
+        const navigated = Promise.withResolvers<void>()
+        using invalid = await connect('1.3.0', 'remote', { onRevoked: revoked.resolve })
+        using healthy = await connect('1.3.0', 'remote', {
+            onNavigate: () => navigated.resolve(),
+        })
+
+        for (let index = 0; index < 4; index += 1)
+            invalid.session.postMessage({ type: 'toast', ...binding, tone: 'info', text: 1 }, [])
+        expect(await revoked.promise).toBe('disconnected')
+
+        healthy.session.postMessage({ type: 'navigate', ...binding, route: 'details' }, [])
+        await navigated.promise
+    })
 
     test('hands remote batches to the tree under their own budget and retires on a rejected one', async () => {
         const applied = Promise.withResolvers<void>()

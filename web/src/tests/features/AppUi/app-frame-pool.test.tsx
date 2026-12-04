@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { APP_UI_ASSET_RENEWAL_MS } from '@/config/app-ui.config.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import type { bindAppUiFrame } from '@/lib/AppUi/session.ts'
 import withTestLanguage from '@/tests/Helpers/withTestLanguage.tsx'
@@ -123,6 +124,49 @@ describe('app frame pool', () => {
 })
 
 describe('what a frame opened ahead is for', () => {
+    test('reuses a document only when the permission scope matches', () => {
+        const pool = createAppFramePool()
+        const scoped = { ...app, permissionKeys: ['monitoring-read', 'monitoring-manage'] }
+        pool.prewarm({ ...request, app: scoped })
+        const [warm] = pool.frames()
+        const sameKeys = {
+            ...request,
+            app: { ...scoped, permissionKeys: scoped.permissionKeys.toReversed() },
+        }
+        expect(pool.adopt(sameKeys, view)).toBe(warm!)
+        expect(pool.adopt(request, view)).not.toBe(warm!)
+        pool.closeAll()
+    })
+
+    test('prunes obsolete scopes and access while keeping compatible frames warm', () => {
+        const pool = createAppFramePool()
+        const scoped = { ...app, permissionKeys: ['monitoring-read', 'monitoring-manage'] }
+        const revokedKeys = pool.adopt({ ...request, app: scoped }, view)
+        const notifyRevoked = mock(() => {})
+        revokedKeys.subscribe(notifyRevoked)
+        pool.prewarm({ ...request, hostActionId: 'summary', route: 'overview' })
+        const [, removedAction] = pool.frames()
+        pool.prewarm(request)
+        const allowed = pool.frames().at(-1)
+        const old = { ...app, generation: app.generation - 1 }
+        const oldGeneration = pool.adopt({ ...request, app: old }, view)
+        const oldSession = pool.adopt({ ...request, sessionId: 'old-session' }, view)
+        const removedApp = pool.adopt(
+            { ...request, app: { ...app, installationId: 'removed-installation' } },
+            view,
+        )
+
+        const inventoryApp = { ...app, hostActions: app.hostActions.slice(0, 1) }
+        pool.prune(request.sessionId, [inventoryApp])
+
+        expect(pool.frames()).toEqual([allowed!])
+        for (const retired of [revokedKeys, removedAction!, oldGeneration, oldSession, removedApp])
+            expect(retired.state()).toEqual({ phase: 'ended', reason: 'revoked' })
+        expect(notifyRevoked).toHaveBeenCalledTimes(1)
+        expect(pool.adopt({ ...request, app: inventoryApp }, view)).toBe(allowed!)
+        pool.closeAll()
+    })
+
     test('a frame opened for one route is not shown for another of the same host', () => {
         const pool = createAppFramePool()
         pool.prewarm({ ...request, route: 'overview' })
@@ -261,7 +305,13 @@ describe('pooled app frames in the page', () => {
         expect(onNavigate).toHaveBeenCalledTimes(1)
         expect(bindFrame).toHaveBeenCalledTimes(1)
 
-        // The dialog closes: the frame and its bridge go with it.
+        // The view can offer a retry after the document and its bridge have been retired.
+        await act(async () => callbacks.onRevoked?.('disconnected'))
+        expect(container.querySelector('iframe')).toBeNull()
+        expect(pool.frames()[0]?.state()).toEqual({ phase: 'ended', reason: 'disconnected' })
+        expect(sessions[0]?.close).toHaveBeenCalled()
+
+        // The dialog closes: the ended frame leaves the pool.
         await render(false)
         await act(async () => tick())
         expect(sessions[0]?.close).toHaveBeenCalled()
@@ -309,6 +359,42 @@ describe('pooled app frames in the page', () => {
             bindFrame.mock.calls[0]![3].onConnected('frame')
         })
         expect(onFrameRendering).toHaveBeenCalled()
+    })
+
+    test('renews an adopted document while it still waits for the bridge to connect', async () => {
+        const pool = createAppFramePool()
+        const frame = pool.adopt(request, view)
+        const renewAssets = mock(async () => true)
+        const container = document.createElement('div')
+        root = createRoot(container)
+        jest.useFakeTimers()
+        try {
+            await act(async () => {
+                root!.render(
+                    withTestLanguage(
+                        <AppFramePoolHost
+                            pool={pool}
+                            openSource={openFrame}
+                            callApi={call}
+                            renewAssets={renewAssets}
+                            theme="light"
+                            openDialog={() => {}}
+                            cancelDialog={() => {}}
+                            refresh={() => {}}
+                        />,
+                    ),
+                )
+            })
+            expect(frame.state().phase).toBe('opening')
+            expect(container.querySelector('iframe')).not.toBeNull()
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+            expect(renewAssets).toHaveBeenCalledTimes(1)
+            await act(async () => pool.update(frame, { phase: 'ended', reason: 'disconnected' }))
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+            expect(renewAssets).toHaveBeenCalledTimes(1)
+        } finally {
+            jest.useRealTimers()
+        }
     })
 })
 
