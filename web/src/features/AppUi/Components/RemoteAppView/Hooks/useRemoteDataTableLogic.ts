@@ -13,6 +13,7 @@ import type {
     TableColumnFilterConfigs,
 } from '@/shared/Table/Types/table.types.ts'
 import type { RemoteUiElementEntry } from '@/lib/AppUi/remote-tree.ts'
+import { remoteTableDate } from '@/lib/AppUi/remote-table-time.ts'
 import { appUiMeasureFormats } from '../../../appUiPresentation.ts'
 import RemoteTableCell from '../Components/RemoteTableCell.tsx'
 import type {
@@ -31,10 +32,10 @@ const dateFilter = createDateRangeFilter<RemoteTableRow>()
 /** The value a cell sorts and filters by; time columns sort as dates. */
 function sortValue(column: RemoteTableColumn, cell: RemoteTableCellValue | undefined) {
     if (cell === undefined || cell === null) return undefined
-    if (typeof cell === 'string') return column.kind === 'time' ? new Date(cell) : cell
+    if (typeof cell === 'string') return column.kind === 'time' ? remoteTableDate(cell) : cell
     if (typeof cell === 'number') return cell
     if ('badge' in cell) return cell.badge.label
-    if ('time' in cell) return new Date(cell.time)
+    if ('time' in cell) return remoteTableDate(cell.time)
     if ('measure' in cell) return cell.measure.value
     return cell.httpStatus
 }
@@ -47,10 +48,11 @@ function cellText(
 ) {
     if (cell === undefined || cell === null) return ''
     // A plain string in a time column shows as a localized time, so it is searched as one.
-    if (typeof cell === 'string') return column.kind === 'time' ? formats.time(cell) : cell
+    if (typeof cell === 'string')
+        return column.kind === 'time' ? (formats.time(cell) ?? cell) : cell
     if (typeof cell === 'number') return formats.number.format(cell)
     if ('badge' in cell) return cell.badge.label
-    if ('time' in cell) return formats.time(cell.time)
+    if ('time' in cell) return formats.time(cell.time) ?? cell.time
     if ('measure' in cell) return formats.measure(cell.measure.value, cell.measure.unit)
     return String(cell.httpStatus)
 }
@@ -95,7 +97,10 @@ export default function useRemoteDataTableLogic(
         const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' })
         return {
             number: new Intl.NumberFormat(locale),
-            time: (value) => date.format(new Date(value)),
+            time: (value) => {
+                const timestamp = remoteTableDate(value)
+                return timestamp === undefined ? undefined : date.format(timestamp)
+            },
             measure: (value, unit) =>
                 new Intl.NumberFormat(locale, appUiMeasureFormats[unit]).format(value),
         }

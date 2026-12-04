@@ -420,6 +420,11 @@
             "close": "Close"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Close anyway",
+                "discardWarning": "Unsaved changes may be lost. A save already in progress may still finish.",
+                "unansweredClose": "The dialog is still open. Close it now?"
+            },
             "states": {
                 "loading": "Loading…",
                 "empty": "Nothing here yet",

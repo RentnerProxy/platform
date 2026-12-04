@@ -92,7 +92,7 @@ export type RemoteMeasureUnit = 'ms' | 's' | 'percent' | 'count'
 /** Locale formats shared by every cell of one table. */
 export interface RemoteCellFormats {
     readonly number: Intl.NumberFormat
-    readonly time: (value: string) => string
+    readonly time: (value: string) => string | undefined
     readonly measure: (value: number, unit: RemoteMeasureUnit) => string
 }
 

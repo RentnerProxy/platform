@@ -422,6 +422,11 @@
             "close": "Cerrar"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Cerrar de todos modos",
+                "discardWarning": "Es posible que se pierdan los cambios sin guardar. Si ya hay un guardado en curso, puede que termine.",
+                "unansweredClose": "El cuadro de diálogo sigue abierto. ¿Quieres cerrarlo ahora?"
+            },
             "states": {
                 "loading": "Cargando…",
                 "empty": "Todavía no hay nada aquí",
