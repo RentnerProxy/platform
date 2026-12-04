@@ -1,7 +1,10 @@
+use std::{future::Future, time::Duration};
+
 use axum::body::Body;
 use hyper::{Response, StatusCode, body::Incoming, header::HeaderValue};
 use serde::Deserialize;
 use serde_json::{json as value, value::RawValue};
+use tokio::time::{Instant, sleep_until};
 
 use super::{
     MAX_JSON_BYTES, Registry,
@@ -112,7 +115,7 @@ pub(super) async fn invoke(
             .map_err(authority_status)?;
         let scope = serde_json::to_vec(&value!([
             "app-ui-idempotency:v1",
-            actor.user_id,
+            actor.principal.user_id,
             identity.installation_id,
             identity.generation,
             id,
@@ -121,33 +124,70 @@ pub(super) async fn invoke(
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let idempotency = HeaderValue::from_str(&keys.scope_call_idempotency(&scope))
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let result = entry.invoke(id, &idempotency, body, &payload).await?;
-        if let Some(grant) = frame
-            && grant.expires_at <= now_ms()?
-        {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        let checked = registry
-            .authority
-            .authorize_call(
-                identity,
-                &call.session_id,
-                &operation.access,
-                &payload,
-                Some(result),
-                host_table,
-            )
-            .await
-            .map_err(authority_status)?;
-        if actor.user_id != checked.user_id {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        json(
-            &checked.result.ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
-            MAX_JSON_BYTES,
-        )
+        let expires_at = u64::try_from(actor.principal.expires_at_ms)
+            .map_err(|_| StatusCode::UNAUTHORIZED)?
+            .min(frame.map_or(u64::MAX, |grant| grant.expires_at));
+        let started = Instant::now();
+        let deadline = started
+            .checked_add(remaining_until(expires_at, now_ms()?)?)
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        before_expiry(deadline, async {
+            let result = entry.invoke(id, &idempotency, body, &payload).await?;
+            remaining_until(expires_at, now_ms()?)?;
+            let checked = registry
+                .authority
+                .authorize_call(
+                    identity,
+                    &call.session_id,
+                    &operation.access,
+                    &payload,
+                    Some(result),
+                    host_table,
+                )
+                .await
+                .map_err(authority_status)?;
+            if actor.principal.user_id != checked.principal.user_id {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            let reply = json(
+                &checked.result.ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+                MAX_JSON_BYTES,
+            )?;
+            // Renewal during the call does not extend the authority used to dispatch it.
+            let checked_expiry = u64::try_from(checked.principal.expires_at_ms)
+                .map_err(|_| StatusCode::UNAUTHORIZED)?;
+            remaining_until(expires_at.min(checked_expiry), now_ms()?)?;
+            Ok(reply)
+        })
+        .await
     })
     .await
+}
+
+fn remaining_until(expires_at: u64, now: u64) -> Result<Duration, StatusCode> {
+    expires_at
+        .checked_sub(now)
+        .filter(|remaining| *remaining > 0)
+        .map(Duration::from_millis)
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+async fn before_expiry<T>(
+    deadline: Instant,
+    work: impl Future<Output = Result<T, StatusCode>>,
+) -> Result<T, StatusCode> {
+    if Instant::now() >= deadline {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let result = tokio::select! {
+        biased;
+        () = sleep_until(deadline) => return Err(StatusCode::UNAUTHORIZED),
+        result = work => result,
+    }?;
+    if Instant::now() >= deadline {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(result)
 }
 
 fn authority_status(error: AuthorizationError) -> StatusCode {
@@ -164,6 +204,50 @@ fn authority_status(error: AuthorizationError) -> StatusCode {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn expiry_requires_positive_time_remaining() {
+        assert_eq!(remaining_until(5_000, 4_999), Ok(Duration::from_millis(1)));
+        assert_eq!(remaining_until(5_000, 5_000), Err(StatusCode::UNAUTHORIZED));
+        assert_eq!(remaining_until(5_000, 5_001), Err(StatusCode::UNAUTHORIZED));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_authority_never_dispatches_and_late_results_are_discarded() {
+        let attempted = Cell::new(false);
+        assert_eq!(
+            before_expiry(Instant::now(), async {
+                attempted.set(true);
+                Ok(())
+            })
+            .await,
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert!(!attempted.get());
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert_eq!(
+            before_expiry(deadline, async {
+                attempted.set(true);
+                sleep_until(deadline).await;
+                Ok(())
+            })
+            .await,
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert!(attempted.get());
+        assert_eq!(
+            before_expiry(Instant::now() + Duration::from_secs(1), async {
+                Err::<(), _>(StatusCode::FORBIDDEN)
+            })
+            .await,
+            Err(StatusCode::FORBIDDEN)
+        );
+    }
+
     #[test]
     fn call_idempotency_matches_the_previous_web_scope() {
         let keys = super::super::frame_tokens::FrameKeys::from_root(&[24; 32]).unwrap();

@@ -62,7 +62,7 @@ pub(super) struct Principal {
 }
 
 pub(super) struct AuthorizedCall {
-    pub(super) user_id: String,
+    pub(super) principal: Principal,
     pub(super) result: Option<Value>,
 }
 
@@ -84,6 +84,14 @@ impl Call<'_> {
 struct Decision {
     principal: Principal,
     result: Option<Value>,
+}
+
+impl Decision {
+    fn require_unexpired(self, now: i64) -> Authorization<Self> {
+        (self.principal.expires_at_ms > now)
+            .then_some(self)
+            .ok_or(AuthorizationError::Unauthorized)
+    }
 }
 
 struct Connection {
@@ -165,7 +173,7 @@ impl Authority {
             )
             .await?;
         Ok(AuthorizedCall {
-            user_id: decision.principal.user_id,
+            principal: decision.principal,
             result: decision.result,
         })
     }
@@ -232,7 +240,7 @@ impl Authority {
         .await;
         transaction.rollback().await?;
         self.recycle(connection);
-        result
+        result?.require_unexpired(now_ms())
     }
 
     async fn connection(&self) -> Authorization<Connection> {
@@ -456,9 +464,6 @@ async fn read_authority(
     } else {
         None
     };
-    if expires_at_ms <= now_ms() {
-        return Err(AuthorizationError::Unauthorized);
-    }
     Ok(Decision {
         principal: Principal {
             user_id,

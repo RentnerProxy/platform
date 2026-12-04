@@ -44,6 +44,24 @@ fn malformed_oidc_proofs_cannot_reach_the_trust_lookup() {
     assert!(serde_json::from_value::<OidcProof>(json!({})).is_err());
 }
 
+#[test]
+fn releasing_a_decision_preserves_the_original_expiry() {
+    let decision = || Decision {
+        principal: Principal {
+            user_id: USER.to_owned(),
+            expires_at_ms: 5_000,
+        },
+        result: Some(json!({"ok": true})),
+    };
+    let checked = decision().require_unexpired(4_999).unwrap();
+    assert_eq!(checked.principal.expires_at_ms, 5_000);
+    assert_eq!(checked.result, Some(json!({"ok": true})));
+    assert!(matches!(
+        decision().require_unexpired(5_000),
+        Err(AuthorizationError::Unauthorized)
+    ));
+}
+
 #[tokio::test]
 async fn malformed_frame_identity_or_cookie_hash_is_rejected_without_database_access() {
     let authority = Authority::default();
