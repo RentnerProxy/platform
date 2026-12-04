@@ -1,14 +1,22 @@
 import type { AuditEventInput } from '@/lib/Admin/AuditLogs/Types/audit-events.types.ts'
+import type { LiveTopic } from '@/lib/Live/Types/realtime.types.ts'
 import { publishApplicationChange } from './applicationChanges.ts'
+import { topicsForAuditedMutation } from './audited-live-topics.ts'
 import { affectsDockerDiscovery, publishDiscoveryChange } from './discoveryChanges.ts'
 
-const changedTransactions = new WeakSet<object>()
+const changedTransactions = new WeakMap<object, Set<LiveTopic>>()
 const discoveryTransactions = new WeakSet<object>()
 const discoveryReconciliations = new WeakSet<object>()
 
 /** Discovery already schedules its bounded continuation; its own writes must not re-invalidate itself. */
 export function markDiscoveryReconciliation(transaction: object): void {
     discoveryReconciliations.add(transaction)
+}
+
+function addChangedTopics(transaction: object, topics: Iterable<LiveTopic>): void {
+    const changed = changedTransactions.get(transaction) ?? new Set<LiveTopic>(['audit-logs'])
+    for (const topic of topics) changed.add(topic)
+    changedTransactions.set(transaction, changed)
 }
 
 export function markAuditedApplicationMutation(transaction: object, event: AuditEventInput): void {
@@ -21,7 +29,7 @@ export function markAuditedApplicationMutation(transaction: object, event: Audit
         event.metadata?.changedFields?.length === 0
     )
         return
-    changedTransactions.add(transaction)
+    addChangedTopics(transaction, topicsForAuditedMutation(event))
 }
 
 export async function withCommittedApplicationChanges<TTransaction extends object, TResult>(
@@ -35,9 +43,10 @@ export async function withCommittedApplicationChanges<TTransaction extends objec
             current = transaction
             return operation(transaction)
         })
-        if (current && changedTransactions.has(current)) {
-            if (parent) changedTransactions.add(parent)
-            else publishApplicationChange()
+        const topics = current && changedTransactions.get(current)
+        if (topics) {
+            if (parent) addChangedTopics(parent, topics)
+            else publishApplicationChange([...topics])
         }
         if (
             current &&

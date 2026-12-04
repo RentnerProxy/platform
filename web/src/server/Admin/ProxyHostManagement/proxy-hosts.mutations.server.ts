@@ -294,23 +294,17 @@ export async function createProxyHostInTransaction(
         resource: 'proxy-host',
         targetId: proxyHost.id,
         result: 'success',
-        ...(typeof actor === 'string' &&
-        parsedInput.responseCompression == null &&
-        parsedInput.browserCache === undefined
-            ? {}
-            : {
-                  metadata: {
-                      ...mutationAuditMetadata(actor),
-                      changedFields: [
-                          ...(parsedInput.responseCompression == null
-                              ? []
-                              : ['responseCompression' as const]),
-                          ...(parsedInput.browserCache === undefined
-                              ? []
-                              : ['browserCache' as const]),
-                      ],
-                  },
-              }),
+        metadata: {
+            ...mutationAuditMetadata(actor),
+            changedFields: [
+                'domains',
+                ...(certificateId ? ['certificate' as const] : []),
+                ...(parsedInput.responseCompression == null
+                    ? []
+                    : ['responseCompression' as const]),
+                ...(parsedInput.browserCache === undefined ? [] : ['browserCache' as const]),
+            ],
+        },
     })
 
     return {
@@ -522,7 +516,7 @@ export async function updateProxyHostInTransaction(
                     : ['responseCompression' as const]),
                 ...(browserCacheChanged ? (['browserCache'] as const) : []),
                 ...(parsedInput.tagIds ? ['tags' as const] : []),
-                ...(parsedInput.certificateId === undefined ? [] : (['certificate'] as const)),
+                ...(certificateId === proxyHost.certificateId ? [] : (['certificate'] as const)),
                 ...(parsedInput.trustedCaId === undefined ? [] : (['trustedCa'] as const)),
                 ...(parsedInput.enabled === proxyHost.enabled ? [] : (['status'] as const)),
                 ...(accessPolicyId === proxyHost.accessPolicyId ? [] : (['accessPolicy'] as const)),
@@ -604,6 +598,9 @@ export async function deleteProxyHostInTransaction(
         resource: 'proxy-host',
         targetId: host.id,
         result: 'success',
-        ...(typeof actor === 'string' ? {} : { metadata: mutationAuditMetadata(actor) }),
+        metadata: {
+            ...mutationAuditMetadata(actor),
+            changedFields: ['domains', ...(host.certificateId ? ['certificate' as const] : [])],
+        },
     })
 }

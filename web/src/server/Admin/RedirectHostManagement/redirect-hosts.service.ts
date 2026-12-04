@@ -307,6 +307,9 @@ export async function createRedirectHostInTransaction(
         resource: 'redirect-host',
         targetId: redirectHost.id,
         result: 'success',
+        metadata: {
+            changedFields: ['domains', ...(certificateId ? ['certificate' as const] : [])],
+        },
     })
     return { ...toRedirectHostSummary(redirectHost, domains), ...(tags ? { tags } : {}) }
 }
@@ -393,7 +396,13 @@ export async function updateRedirectHostService(
                 targetId: redirectHost.id,
                 result: 'success',
                 metadata: {
-                    changedFields: ['domains', ...(parsedInput.tagIds ? ['tags' as const] : [])],
+                    changedFields: [
+                        'domains',
+                        ...(parsedInput.tagIds ? ['tags' as const] : []),
+                        ...(certificateId !== redirectHost.certificateId
+                            ? ['certificate' as const]
+                            : []),
+                    ],
                 },
             })
             return { ...toRedirectHostSummary(updated, domains), ...(tags ? { tags } : {}) }
@@ -438,6 +447,12 @@ export async function deleteRedirectHostService(
                 resource: 'redirect-host',
                 targetId: redirectHost.id,
                 result: 'success',
+                metadata: {
+                    changedFields: [
+                        'domains',
+                        ...(redirectHost.certificateId ? ['certificate' as const] : []),
+                    ],
+                },
             })
         })
     } catch (error) {

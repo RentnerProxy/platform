@@ -12,7 +12,7 @@ import { observeWorkerOperation } from '@/server/Foundation/worker-operation.ts'
 
 const CURSOR_KEY = 'managed_backup_audit_cursor_v1'
 const ingest = createBackupAuditIngestor({
-    changed: publishApplicationChange,
+    changed: () => publishApplicationChange(['backups', 'backup-restore', 'audit-logs']),
     status: (signal) => backupsController.status(signal),
     acknowledge: (cursor, signal) => backupsController.acknowledgeAudit(cursor, signal),
     transaction: (run) =>

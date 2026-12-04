@@ -51,6 +51,7 @@ import * as appUpstreamController from '@/server/Controller/app-upstream.server.
 import * as diagnosticsController from '@/server/Controller/domain-diagnostics.server.ts'
 import type { controllerRequest } from '@/server/Controller/transport.server.ts'
 import { getDatabaseUrl } from '@/server/env.server.ts'
+import { getBackgroundDatabaseResourceSnapshot } from '@/server/Foundation/background-database.server.ts'
 import {
     lockProxyRuntimeSettings,
     PROXY_RUNTIME_SETTINGS_KEY,
@@ -122,6 +123,47 @@ async function waitForReleasedClaim(operationId: string): Promise<void> {
     }
     expect(claim?.token).toBeNull()
 }
+
+integrationTest(
+    'an idle app operation poll completes while another transaction holds settings',
+    async () => {
+        const database = getAuthDatabase()
+        const [target] = await database.execute<{ name: string }>(
+            sql`select current_database() as name`,
+        )
+        if (target?.name !== 'rentnerproxy_upstream_test')
+            throw new Error('App proxy operations require the dedicated integration database')
+        const reconcile = mock(async (): Promise<ProxyRuntimeMutationStatus> => 'applied')
+        const worker = createAppProxyOperationWorker(reconcile)
+
+        try {
+            await database.transaction(async (transaction) => {
+                const open = await transaction
+                    .select({ id: appRuntimeOperations.id })
+                    .from(appRuntimeOperations)
+                    .where(inArray(appRuntimeOperations.status, ['accepted', 'running']))
+                    .limit(1)
+                expect(open).toEqual([])
+                await lockProxyRuntimeSettings(transaction)
+                const { admitted } = getBackgroundDatabaseResourceSnapshot().critical!
+                const completedPoll = () => {
+                    const usage = getBackgroundDatabaseResourceSnapshot().critical!
+                    return usage.admitted > admitted && usage.running === 0
+                }
+                worker.start()
+                const deadline = Date.now() + 1_000
+                while (!completedPoll() && Date.now() < deadline) {
+                    // oxlint-disable-next-line no-await-in-loop -- Observe completion while the other transaction holds the lock.
+                    await Bun.sleep(10)
+                }
+                expect(completedPoll()).toBe(true)
+                expect(reconcile).not.toHaveBeenCalled()
+            })
+        } finally {
+            await worker.stop()
+        }
+    },
+)
 
 integrationTest('app operation receipts are scoped to the authenticated actor', async () => {
     const db = getAuthDatabase()
