@@ -3,6 +3,21 @@ import { appUiBadgeClassName, appUiTones } from '../../../appUiPresentation.ts'
 import type { RemoteTableCellProps } from '../Types/remote-app-view.types.ts'
 import RemoteUiIcon from './RemoteUiIcon.tsx'
 
+function TimeCell({
+    value,
+    label,
+}: {
+    readonly value: string
+    readonly label: string | undefined
+}) {
+    if (label === undefined) return <span className="break-words">{value}</span>
+    return (
+        <time dateTime={value} className="whitespace-nowrap">
+            {label}
+        </time>
+    )
+}
+
 /** One table cell an app sends, drawn by its shape; the column kind decides for plain values. */
 export default function RemoteTableCell({ kind, cell, formats }: RemoteTableCellProps) {
     if (cell === undefined || cell === null) return <span className="text-muted">—</span>
@@ -11,12 +26,7 @@ export default function RemoteTableCell({ kind, cell, formats }: RemoteTableCell
         return <span className="font-mono whitespace-nowrap">{formats.number.format(cell)}</span>
     }
     if (typeof cell === 'string') {
-        if (kind === 'time')
-            return (
-                <time dateTime={cell} className="whitespace-nowrap">
-                    {formats.time(cell)}
-                </time>
-            )
+        if (kind === 'time') return <TimeCell value={cell} label={formats.time(cell)} />
         return (
             <span className={kind === 'mono' ? 'font-mono break-all' : 'break-words'}>{cell}</span>
         )
@@ -34,12 +44,7 @@ export default function RemoteTableCell({ kind, cell, formats }: RemoteTableCell
             </span>
         )
     }
-    if ('time' in cell)
-        return (
-            <time dateTime={cell.time} className="whitespace-nowrap">
-                {formats.time(cell.time)}
-            </time>
-        )
+    if ('time' in cell) return <TimeCell value={cell.time} label={formats.time(cell.time)} />
     if ('measure' in cell)
         return (
             <span className="font-mono whitespace-nowrap">

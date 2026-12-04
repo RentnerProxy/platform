@@ -1,6 +1,7 @@
 import { expect, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { UserThemeMode } from '@/config/Types/theme-config.types.ts'
+import type { RemoteTableCellProps } from '@/features/AppUi/Components/RemoteAppView/Types/remote-app-view.types.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import type { bindAppUiFrame } from '@/lib/AppUi/session.ts'
 import type { AppLanguage } from '@/shared/Language/Types/language.types.ts'
@@ -51,6 +52,15 @@ await mock.module('@/lib/AppUi/session.ts', () => ({
     bindAppUiFrame: bindFrame,
     supportsRemoteRendering: (summary: AppUiSummary) => summary.uiBridgeVersion === '1.3.0',
 }))
+await mock.module(
+    '@/features/AppUi/Components/RemoteAppView/Components/RemoteTableCell.tsx',
+    () => ({
+        default: ({ cell }: RemoteTableCellProps) => {
+            if (cell === 'Render failure') throw new Error('Injected cell render failure')
+            return <span>{String(cell)}</span>
+        },
+    }),
+)
 
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
@@ -240,5 +250,97 @@ test('keeps a remotely rendered app in its hidden frame and draws its tree', asy
         await act(async () => next.unmount())
     } finally {
         success.mockRestore()
+    }
+})
+
+function findBinding(id: string) {
+    const binding = bindFrame.mock.calls.findLast((call) => call[2].installationId === id)
+    if (!binding) throw new Error('The app frame was not bound.')
+    return binding
+}
+
+test('retires only the app frame with a render error and opens a fresh frame on retry', async () => {
+    sessionId = 'test-session'
+    const container = document.createElement('div')
+    const root = createRoot(container, { onCaughtError: () => undefined })
+    try {
+        await act(async () =>
+            root.render(
+                withTestLanguage(
+                    <>
+                        <button type="button">Host action</button>
+                        <section aria-label="Failing app">
+                            <AppUiFrame app={{ ...app, uiBridgeVersion: '1.3.0' }} />
+                        </section>
+                        <section aria-label="Other app">
+                            <AppUiFrame
+                                app={{
+                                    ...app,
+                                    installationId: 'other-installation',
+                                    uiBridgeVersion: '1.3.0',
+                                }}
+                            />
+                        </section>
+                    </>,
+                ),
+            ),
+        )
+        const failing = findBinding(app.installationId)
+        const other = findBinding('other-installation')
+        const previousCloses = close.mock.calls.length
+        let accepted = false
+        await act(async () => {
+            failing[3].onConnected('remote')
+            other[3].onConnected('remote')
+            other[3].onRemoteMutate([
+                [
+                    0,
+                    '~',
+                    {
+                        id: '2',
+                        type: 1,
+                        element: 'ui-button',
+                        children: [],
+                        properties: { label: 'Other app action' },
+                        eventListeners: { press: true },
+                    },
+                    0,
+                ],
+            ])
+            accepted = failing[3].onRemoteMutate([
+                [
+                    0,
+                    '~',
+                    {
+                        id: '1',
+                        type: 1,
+                        element: 'ui-data-table',
+                        children: [],
+                        properties: {
+                            columns: [{ id: 'status', header: 'Status', kind: 'text' }],
+                            rows: [{ id: 'first', cells: { status: 'Render failure' } }],
+                        },
+                    },
+                    0,
+                ],
+            ])
+        })
+
+        const failedSection = container.querySelector('[aria-label="Failing app"]')
+        const otherSection = container.querySelector('[aria-label="Other app"]')
+        expect(accepted).toBe(true)
+        expect(failedSection?.textContent).toContain('This app is currently unavailable.')
+        expect(failedSection?.querySelector('iframe')).toBeNull()
+        expect(close).toHaveBeenCalledTimes(previousCloses + 1)
+        expect(container.textContent).toContain('Host action')
+        await act(async () => otherSection?.querySelector('button')?.click())
+        expect(sendRemoteEvent).toHaveBeenLastCalledWith('2', 'press', {})
+
+        await act(async () => failedSection?.querySelector('button')?.click())
+        expect(failedSection?.querySelector('iframe')).not.toBeNull()
+        expect(findBinding(app.installationId)[1]).not.toBe(failing[1])
+        expect(findBinding('other-installation')).toBe(other)
+    } finally {
+        await act(async () => root.unmount())
     }
 })

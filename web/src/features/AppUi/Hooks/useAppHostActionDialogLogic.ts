@@ -24,7 +24,7 @@ export default function useAppHostActionDialogLogic({
         state: {
             app: app && action ? app : undefined,
             route,
-            title: action ? nativeText(action.title, locale) : app?.name,
+            title: action ? nativeText(action.title, locale) : undefined,
         },
         handler: {
             handleNavigate: (next: string) => setNavigation({ action: actionId, route: next }),

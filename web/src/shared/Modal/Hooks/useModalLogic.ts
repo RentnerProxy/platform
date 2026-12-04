@@ -6,6 +6,7 @@ import type { PreventableEvent } from '../Types/modal.types.ts'
 
 export default function useModalLogic({
     closeDisabled,
+    onBlockedEscape,
     onOpenAutoFocus,
     onClosed,
     onOpenChange,
@@ -86,8 +87,11 @@ export default function useModalLogic({
                         trigger?.click()
                     }
                     event.preventDefault()
+                    return
                 }
+                const blockedEscape = closeDisabled && !event.defaultPrevented
                 preventClose(event)
+                if (blockedEscape) onBlockedEscape?.()
             },
             preventClose,
         },
