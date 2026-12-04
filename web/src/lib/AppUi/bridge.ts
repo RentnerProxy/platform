@@ -1,7 +1,7 @@
 import { uiKitLimits } from '@rentnerproxy/app-contracts'
 import { z } from 'zod'
 
-import type { AppUiPayload, AppUiSummary } from './contract.ts'
+import type { AppUiPayload } from './contract.ts'
 
 const recordId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/u)
 const generation = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)
@@ -117,6 +117,6 @@ export type AppUiToast = Extract<z.infer<typeof appUiMessage>, { type: 'toast' }
 export type AppUiApiRequest = Extract<z.infer<typeof appUiMessage>, { type: 'apiRequest' }>
 export type AppUiDialogRequest = Extract<z.infer<typeof appUiMessage>, { type: 'dialog' }>
 
-export function appUiDefaultRoute(app: Pick<AppUiSummary, 'routes'>) {
+export function appUiDefaultRoute(app: { readonly routes: readonly string[] }) {
     return app.routes.includes('overview') ? 'overview' : (app.routes[0] ?? 'overview')
 }

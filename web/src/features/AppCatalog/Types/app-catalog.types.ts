@@ -12,8 +12,6 @@ export type CatalogInstallationView = {
     name: string
     publisher: string | undefined
     canOpen: boolean
-    /** The route of the app's first page, or undefined for its default route. */
-    openRouteId: string | undefined
     actions: CatalogLifecycleInput[]
     /** The newest listed release the appliance cannot offer, with the reason. */
     blockedRelease: CatalogBlockedRelease | undefined

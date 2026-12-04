@@ -583,7 +583,31 @@ describe('global quick search', () => {
         expect(selectedText()).toContain('Health checks')
         expect(selectedText()).toContain('Watcher')
         await key(input(), 'Enter')
-        expect(router.state.location.pathname).toBe('/apps/test-extensions/checks')
+        expect(router.state.location.pathname).toBe('/apps/test-extensions')
+        expect(router.state.location.search).toEqual({})
+    })
+
+    test('opens the overview page explicitly when an earlier page owns the short URL', async () => {
+        const appWithOverview: AppUiSummary = {
+            ...pagesApp,
+            pages: [
+                ...pagesApp.pages,
+                {
+                    id: 'overview',
+                    route: 'overview',
+                    title: 'Watcher overview',
+                    group: 'apps',
+                    icon: 'puzzle',
+                },
+            ],
+        }
+        appInventory = { apps: [appWithOverview], refresh: async () => [appWithOverview] }
+        const { trigger, router } = await mount([PERMISSIONS.APP_ACCESS])
+        await click(trigger)
+        await query('watcher overview')
+        expect(selectedText()).toContain('Watcher overview')
+        await key(input(), 'Enter')
+        expect(router.state.location.pathname).toBe('/apps/test-extensions/overview')
         expect(router.state.location.search).toEqual({})
     })
 

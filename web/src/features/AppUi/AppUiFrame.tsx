@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
 
 import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
+import { isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 import type { AppUiSlot, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import { supportsRemoteRendering, type AppUiRevocation } from '@/lib/AppUi/session.ts'
@@ -31,9 +32,12 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
     const sessionId = useAppUi()?.sessionId
     const [localRoute, setLocalRoute] = useState<string>()
     const [attempt, setAttempt] = useState(0)
+    const defaultRoute = appUiDefaultRoute(app)
     const current =
         route ??
-        (localRoute && app.routes.includes(localRoute) ? localRoute : appUiDefaultRoute(app))
+        [localRoute, defaultRoute, ...app.routes].find(
+            (candidate) => candidate !== undefined && isAppUiRouteAllowed(app, candidate),
+        )
     // A new generation, a reconnect or a retry remounts the view below; drafts the user did not
     // save pass to the next view of the same session, app, slot and host, never to another.
     const identity = JSON.stringify([
@@ -46,7 +50,7 @@ export default function AppUiFrame({ app, slot, hostId, route, onNavigate, fill 
     const [kept] = useState<KeptDrafts>(() => ({ current: null }))
     const handoff = useMemo(() => draftHandoff(identity, kept), [identity, kept])
 
-    if (!sessionId) return null
+    if (!sessionId || current === undefined || !isAppUiRouteAllowed(app, current)) return null
 
     // Routing updates the open document through the bridge.
     return (

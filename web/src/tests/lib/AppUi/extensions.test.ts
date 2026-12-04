@@ -203,8 +203,7 @@ describe('appUiExtensions', () => {
                     icon: 'activity',
                 },
             ],
-            // The checks page's own route stays closed by URL without its key.
-            deniedRoutes: ['checks'],
+            deniedRoutes: ['checks', 'details'],
             hostColumns: [{ id: 'open-column', title: 'Upstream availability' }],
             hostActions: [],
         })
@@ -223,6 +222,20 @@ describe('appUiExtensions', () => {
             hostColumns: [],
             hostActions: [],
         })
+    })
+
+    test('keeps a shared page and host action route closed without both grants', () => {
+        const app = source({
+            version: '1.0.0',
+            extensions: [page, { ...action, entry: page.entry, permission: 'write' }],
+        })
+        expect(appUiExtensions(app, ['read', 'write']).deniedRoutes).toEqual([])
+        for (const key of ['read', 'write']) {
+            const result = appUiExtensions(app, [key])
+            expect(result.deniedRoutes).toEqual(['checks'])
+            expect(result.pages).toEqual([])
+            expect(result.hostActions).toEqual([])
+        }
     })
 
     test('keeps one apps entry for a slot-only navigation app and no host extensions', () => {

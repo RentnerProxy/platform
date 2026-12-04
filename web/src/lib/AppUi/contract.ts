@@ -79,8 +79,7 @@ export type AppUiSummary = {
      */
     pages: AppUiPage[]
     /**
-     * Entry routes of the app's pages this user may not open; the page route refuses them. Absent
-     * for a summary without extensions.
+     * Entry routes blocked by a page or host action permission.
      */
     deniedRoutes?: string[]
     /** The proxy host table columns this user may see. */

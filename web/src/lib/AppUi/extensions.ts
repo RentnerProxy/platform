@@ -8,6 +8,7 @@ import {
     APP_HOST_TABLE,
 } from '@/config/app-extensions.config.ts'
 import { NAVIGATION_GROUP_IDS } from '@/config/navigation.config.ts'
+import { appUiDefaultRoute } from './bridge.ts'
 import type {
     AppUiHostAction,
     AppUiHostCell,
@@ -154,7 +155,7 @@ function allowed<T extends { permission?: string }>(
 export interface AppUiExtensions {
     extensionCatalog?: string
     pages: AppUiPage[]
-    /** Entry routes of pages this user may not open, which no page they may open shares. */
+    /** Entry routes blocked by a page or host action permission. */
     deniedRoutes: string[]
     hostColumns: AppUiHostColumn[]
     hostActions: AppUiHostAction[]
@@ -173,7 +174,7 @@ export function appUiExtensions(
     if (!extensions) {
         if (!app.slots.includes('navigation'))
             return { pages: [], deniedRoutes: [], hostColumns: [], hostActions: [] }
-        const route = app.routes.includes('overview') ? 'overview' : (app.routes[0] ?? 'overview')
+        const route = appUiDefaultRoute(app)
         return {
             pages: [{ id: 'navigation', route, title: app.name, group: 'apps', icon: 'puzzle' }],
             deniedRoutes: [],
@@ -181,17 +182,21 @@ export function appUiExtensions(
             hostActions: [],
         }
     }
-    const hostActions = allowed(extensions.hostActions, heldKeys)
-    const pages = allowed(extensions.pages, heldKeys)
-    // A page's own route stays closed by URL to users who may not open that page.
-    const open = new Set(pages.map(({ route }) => route))
-    const deniedRoutes = [
-        ...new Set(extensions.pages.map(({ route }) => route).filter((route) => !open.has(route))),
-    ].toSorted()
+    const allowedPages = allowed(extensions.pages, heldKeys)
+    const allowedActions = allowed(extensions.hostActions, heldKeys)
+    // Alternative entries of the same kind can share a route. A different surface cannot
+    // override a refusal, since the route can also be opened directly or within a frame.
+    const openPages = new Set(allowedPages.map(({ route }) => route))
+    const openActions = new Set(allowedActions.map(({ route }) => route))
+    const deniedRoutes = new Set([
+        ...extensions.pages.flatMap(({ route }) => (openPages.has(route) ? [] : [route])),
+        ...extensions.hostActions.flatMap(({ route }) => (openActions.has(route) ? [] : [route])),
+    ])
+    const hostActions = allowedActions.filter(({ route }) => !deniedRoutes.has(route))
     return {
         extensionCatalog: extensions.catalog,
-        pages,
-        deniedRoutes,
+        pages: allowedPages.filter(({ route }) => !deniedRoutes.has(route)),
+        deniedRoutes: [...deniedRoutes].toSorted(),
         hostColumns: allowed(extensions.hostColumns, heldKeys).map(
             ({ operation: _operation, action, ...column }): AppUiHostColumn =>
                 action !== undefined && hostActions.some(({ id }) => id === action)

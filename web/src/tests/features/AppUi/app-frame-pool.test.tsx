@@ -157,10 +157,11 @@ describe('pooled app frames in the page', () => {
         const toastSpy = spyOn(toast, 'info').mockImplementation(() => '')
         const pool = createAppFramePool()
         const openDialog = mock(() => {})
+        const onNavigate = mock((_route: string) => {})
         // A detached container: happy-dom does not load frame documents, and need not try.
         const container = document.createElement('div')
         root = createRoot(container)
-        const render = async (shown: boolean) => {
+        const render = async (shown: boolean, currentApp: AppUiSummary = app) => {
             await act(async () => {
                 root!.render(
                     withTestLanguage(
@@ -177,10 +178,10 @@ describe('pooled app frames in the page', () => {
                             {shown ? (
                                 <PooledAppFrameView
                                     pool={pool}
-                                    request={request}
+                                    request={{ ...request, app: currentApp }}
                                     theme="dark"
                                     fill
-                                    onNavigate={() => {}}
+                                    onNavigate={onNavigate}
                                     onRetry={() => {}}
                                     onFrameRendering={() => {}}
                                 />
@@ -243,6 +244,13 @@ describe('pooled app frames in the page', () => {
         expect(callbacks.mayToast?.()).toBe(true)
         callbacks.onToast(saved)
         expect(toastSpy).toHaveBeenCalledTimes(1)
+
+        callbacks.onNavigate('overview')
+        expect(onNavigate).toHaveBeenCalledWith('overview')
+        await render(true, { ...app, deniedRoutes: ['overview'] })
+        callbacks.onNavigate('overview')
+        expect(onNavigate).toHaveBeenCalledTimes(1)
+        expect(bindFrame).toHaveBeenCalledTimes(1)
 
         // The dialog closes: the frame and its bridge go with it.
         await render(false)
