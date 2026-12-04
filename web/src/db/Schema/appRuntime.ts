@@ -57,6 +57,7 @@ export const appRuntimeGenerations = rentnerProxySchema.table(
         generation: bigint('generation', { mode: 'number' }).notNull(),
         state: varchar('state', { enum: ['preparing', 'active', 'revoked'], length: 10 }).notNull(),
         leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }).notNull(),
+        retiredAt: timestamp('retired_at', { withTimezone: true }),
         capabilities: jsonb('capabilities').$type<readonly string[]>().notNull(),
         permissionKeys: jsonb('permission_keys').$type<readonly string[]>().notNull(),
         hasUi: boolean('has_ui').notNull().default(false),
@@ -93,6 +94,9 @@ export const appRuntimeGenerations = rentnerProxySchema.table(
         uniqueIndex('app_runtime_generations_one_active_idx')
             .on(table.installationId)
             .where(sql`${table.state} = 'active'`),
+        index('app_runtime_generations_retention_idx')
+            .on(table.retiredAt, table.installationId, table.generation)
+            .where(sql`${table.state} = 'revoked'`),
     ],
 )
 

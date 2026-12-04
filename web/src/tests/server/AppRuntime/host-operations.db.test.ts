@@ -23,6 +23,7 @@ import {
 } from '@/db/schema.ts'
 import { getPageErrorDetails } from '@/lib/Errors/pageError.ts'
 import { issueAppRuntimeDelegationInTransaction } from '@/server/AppRuntime/authority.server.ts'
+import { collectAppRuntimeHistory } from '@/server/AppRuntime/retention.server.ts'
 import {
     listAppProxyHosts,
     manageOwnedHosts,
@@ -283,6 +284,44 @@ integrationTest('app operation receipts are scoped to the authenticated actor', 
         expect(
             await cancelAppOperation(refreshed, firstReceipt.id, 'shared-cancel', 'r11'),
         ).toEqual(cancelledFirst)
+        // Both cancelled operations have aged out. Foreground replay holds the installation
+        // share lock, so a separate retention transaction skips them without waiting.
+        const terminal = inArray(appRuntimeOperations.id, [firstReceipt.id, secondReceipt.id])
+        await db
+            .update(appRuntimeOperations)
+            .set({ historyUpdatedAt: new Date(0) })
+            .where(terminal)
+        const prune = () =>
+            db.transaction((transaction) => collectAppRuntimeHistory(transaction, new Date()))
+        await db.transaction(async (reader) => {
+            await reader
+                .select({ id: appRuntimeInstallations.id })
+                .from(appRuntimeInstallations)
+                .where(eq(appRuntimeInstallations.id, installationId))
+                .for('share')
+            await prune()
+            expect(
+                await reader
+                    .select({ id: appRuntimeOperations.id })
+                    .from(appRuntimeOperations)
+                    .where(terminal),
+            ).toHaveLength(2)
+        })
+        expect(await cancelAppOperation(first, firstReceipt.id, 'late-cancel', 'r12')).toEqual(
+            cancelledFirst,
+        )
+        await prune()
+        const history = () =>
+            db
+                .select({ id: appRuntimeOperations.id, at: appRuntimeOperations.historyUpdatedAt })
+                .from(appRuntimeOperations)
+                .where(terminal)
+        const kept = await history()
+        expect(kept).toEqual([{ id: firstReceipt.id, at: expect.any(Date) }])
+        expect(await cancelAppOperation(refreshed, firstReceipt.id, 'late-cancel', 'r13')).toEqual(
+            cancelledFirst,
+        )
+        expect(await history()).toEqual(kept)
     } finally {
         validate.mockRestore()
         await db.transaction(async (transaction) => {

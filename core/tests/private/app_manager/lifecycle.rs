@@ -52,11 +52,13 @@ impl CatalogServer {
     fn start(root: &Path, backend: &Path) -> (Self, PathBuf, Vec<StagedPackage>) {
         use std::{
             io::{BufRead, BufReader, Read, Write},
-            net::TcpListener,
+            net::{TcpListener, ToSocketAddrs},
         };
 
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let certificate =
+            rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "github.com".into()])
+                .unwrap();
         fs::write(root.join("catalog-ca.pem"), certificate.cert.pem()).unwrap();
         let tls = Arc::new(
             rustls::ServerConfig::builder()
@@ -70,7 +72,15 @@ impl CatalogServer {
                 )
                 .unwrap(),
         );
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:443").unwrap();
+        assert_eq!(
+            ("github.com", 443)
+                .to_socket_addrs()
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [listener.local_addr().unwrap()],
+            "the fixture's signed archives must resolve to the isolated HTTPS server"
+        );
         listener.set_nonblocking(true).unwrap();
         let origin = format!("https://{}/", listener.local_addr().unwrap());
         let (config, packages, files) =
@@ -481,8 +491,8 @@ async fn mount_manager(
         .arg(config)
         .env(crate::config::CONTROLLER_TOKEN_FILE_ENV, token)
         .env("SSL_CERT_FILE", config.with_file_name("catalog-ca.pem"))
-        .env("NO_PROXY", "127.0.0.1")
-        .env("no_proxy", "127.0.0.1")
+        .env("NO_PROXY", "127.0.0.1,github.com")
+        .env("no_proxy", "127.0.0.1,github.com")
         .kill_on_drop(true)
         .spawn()
         .unwrap();
@@ -1501,14 +1511,41 @@ pub(super) async fn exercise() {
         manifest_sha256: p.manifest_sha256.clone(),
         catalog_revision: p.catalog_revision,
     };
+    let first = release(&packages[0]);
     ui_package::check_failed_first_install(
         &controller,
         &config,
         &token,
         &release(&packages[4]),
-        &release(&packages[0]),
+        &first,
     )
     .await;
+    assert!(!packages[0].directory.exists());
+    assert!(
+        !temp
+            .path()
+            .join("store/archives")
+            .join(&first.archive_sha256)
+            .exists()
+    );
+    // Seed recovery records only after staging the exact signed package again.
+    let staged = Process::new(&controller)
+        .arg("--app-stage")
+        .arg(&config)
+        .args(["example.probe", &first.version])
+        .env("SSL_CERT_FILE", config.with_file_name("catalog-ca.pem"))
+        .env("NO_PROXY", "127.0.0.1,github.com")
+        .env("no_proxy", "127.0.0.1,github.com")
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        staged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&staged.stderr)
+    );
+    let staged: Value = serde_json::from_slice(&staged.stdout).unwrap();
+    assert_eq!(staged["archiveSha256"], first.archive_sha256);
     let mut journal = Journal::open(Path::new(ROOT)).unwrap();
     let interrupted = Slot {
         app_id: "example.probe".into(),

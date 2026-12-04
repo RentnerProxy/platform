@@ -40,7 +40,7 @@ runner=(
     mirror.gcr.io/library/rust:1.100.0-trixie \
     bash -eu -c '
         /app-tests --test-threads=1 app_manager::ui::tests:: app_manager::ui::assets::tests:: \
-            app_ipc::tests::root_ui_ app_ipc::tests::root_provider_
+            app_ipc::tests::root_ui_ app_ipc::tests::root_provider_ app_ipc::filesystem::tests::
         /app-tests --test-threads=1 --ignored --exact \
             app_manager::ui::tests::privileged_web_socket_serves_generation_scoped_ui
     '

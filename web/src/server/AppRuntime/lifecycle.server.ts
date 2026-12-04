@@ -169,7 +169,7 @@ export async function registerAppRuntimeGenerationInTransaction(
 
     await transaction
         .update(appRuntimeGenerations)
-        .set({ state: 'revoked', pendingGrants: null })
+        .set({ state: 'revoked', retiredAt: sql`clock_timestamp()`, pendingGrants: null })
         .where(
             and(
                 eq(appRuntimeGenerations.installationId, installationId),
@@ -302,7 +302,7 @@ export async function activateAppRuntimeGenerationInTransaction(
     await applyPendingSecrets(transaction, identity)
     await transaction
         .update(appRuntimeGenerations)
-        .set({ state: 'revoked' })
+        .set({ state: 'revoked', retiredAt: sql`clock_timestamp()` })
         .where(
             and(
                 eq(appRuntimeGenerations.installationId, installationId),
@@ -459,6 +459,7 @@ export async function revokeAppRuntimeGenerationInTransaction(
                 installationId: identity.installationId,
                 generation: identity.generation,
                 state: 'revoked',
+                retiredAt: sql`clock_timestamp()`,
                 leaseExpiresAt: new Date(0),
                 capabilities: sql`'[]'::jsonb`,
                 permissionKeys: sql`'[]'::jsonb`,
@@ -471,7 +472,11 @@ export async function revokeAppRuntimeGenerationInTransaction(
     const { installationId, generation } = identity
     await transaction
         .update(appRuntimeGenerations)
-        .set({ state: 'revoked', pendingGrants: null })
+        .set({
+            state: 'revoked',
+            retiredAt: sql`coalesce(${appRuntimeGenerations.retiredAt}, clock_timestamp())`,
+            pendingGrants: null,
+        })
         .where(
             and(
                 eq(appRuntimeGenerations.installationId, installationId),

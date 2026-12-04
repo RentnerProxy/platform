@@ -52,6 +52,8 @@ export const appRuntimeOperations = rentnerProxySchema.table(
         leaseToken: uuid('lease_token'),
         leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
         startedAt: timestamp('started_at', { withTimezone: true }),
+        // Terminal transition or last newly admitted cancellation receipt on a terminal row.
+        historyUpdatedAt: timestamp('history_updated_at', { withTimezone: true }),
         createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     },
     (table) => [
@@ -61,6 +63,9 @@ export const appRuntimeOperations = rentnerProxySchema.table(
         index('app_runtime_operations_installation_pending_idx')
             .on(table.installationId)
             .where(sql`${table.status} in ('accepted', 'running')`),
+        index('app_runtime_operations_retention_idx')
+            .on(table.historyUpdatedAt, table.id)
+            .where(sql`${table.status} in ('cancelled', 'succeeded', 'failed')`),
         check(
             'app_runtime_operations_state_check',
             sql`${table.status} in ('accepted', 'running', 'cancelled', 'succeeded', 'failed') and

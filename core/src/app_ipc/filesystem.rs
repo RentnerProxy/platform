@@ -1,6 +1,6 @@
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     os::{
         fd::{AsRawFd, FromRawFd, RawFd},
         unix::fs::{
@@ -17,6 +17,12 @@ use tokio::net::{UnixListener, UnixStream};
 use super::LaunchConfig;
 
 const CONTROLLER_UID: u32 = 10001;
+const MAX_OLDER_GENERATION_LOCKS_PER_STOP: u64 = 32;
+const GENERATION_RETIREMENT_CURSOR: &str = ".generation-retirement";
+
+#[cfg(test)]
+#[path = "../../tests/private/app_ipc_generation_locks.rs"]
+mod tests;
 
 fn invalid_path() -> io::Error {
     io::Error::other("Unsafe application runtime path or ownership")
@@ -134,7 +140,7 @@ impl GenerationSockets {
             return Err(invalid_path());
         }
 
-        let lock = lock_generation(&uid_root, &root, config.generation)?;
+        let lock = lock_generation(&uid_root, &root, config.gid, config.generation)?;
         reclaim_generation(&root, config.gid)?;
         // Only this manager may create entries in the generation directory.
         DirBuilder::new().mode(0o700).create(&root)?;
@@ -155,7 +161,9 @@ impl GenerationSockets {
     }
 }
 
-fn lock_generation(parent: &Path, root: &Path, generation: u64) -> io::Result<File> {
+fn lock_generation(parent: &Path, root: &Path, gid: u32, generation: u64) -> io::Result<File> {
+    // Hold the stable UID directory lock across open and flock to exclude lock-file unlink.
+    let _directory = lock_uid_directory(parent, gid)?;
     // Keep the lock inode outside the directory we may need to reclaim.
     let mut lock = OpenOptions::new()
         .read(true)
@@ -188,6 +196,119 @@ fn lock_generation(parent: &Path, root: &Path, generation: u64) -> io::Result<Fi
         _ => return Err(invalid_path()),
     }
     Ok(lock)
+}
+
+pub(crate) fn retire_generation_locks(root: &Path, uid: u32, generation: u64) -> io::Result<()> {
+    if generation == 0 {
+        return Ok(());
+    }
+    if !(20_000..=59_999).contains(&uid) {
+        return Err(invalid_path());
+    }
+    let parent = root.join(uid.to_string());
+    let directory =
+        require_safe_parents(&parent, 0).and_then(|()| lock_uid_directory(&parent, uid));
+    let _directory = match directory {
+        Ok(directory) => directory,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::WouldBlock
+            ) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let current = retire_generation_lock(&parent, uid, generation);
+    if generation == 1 {
+        return current;
+    }
+
+    // A watchdog may still hold the previous generation's inherited lock on its first pass.
+    let previous = retire_generation_lock(&parent, uid, generation - 1);
+    let older = if generation > 2 {
+        retire_older_generation_locks(&parent, uid, generation - 2)
+    } else {
+        Ok(())
+    };
+    current.and(previous).and(older)
+}
+
+fn retire_older_generation_locks(parent: &Path, gid: u32, newest: u64) -> io::Result<()> {
+    // The UID flock protects the cursor. Probe a fixed number of numeric generations
+    // so preserved locks and unrelated directory entries cannot stall the scan or grow its work.
+    let mut cursor = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(parent.join(GENERATION_RETIREMENT_CURSOR))?;
+    require_private_file(&cursor.metadata()?)?;
+    let mut saved = [0; 8];
+    let start = match cursor.read_exact(&mut saved) {
+        Ok(()) => u64::from_le_bytes(saved),
+        // A new cursor or interrupted first write is safe to restart from the latest generation.
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => 0,
+        Err(error) => return Err(error),
+    };
+    let start = if (1..=newest).contains(&start) {
+        start
+    } else {
+        newest
+    };
+    let end = start
+        .saturating_sub(MAX_OLDER_GENERATION_LOCKS_PER_STOP - 2)
+        .max(1);
+    let mut result = Ok(());
+    for generation in (end..=start).rev() {
+        let retired = retire_generation_lock(parent, gid, generation);
+        result = result.and(retired);
+    }
+    // Advance even if this batch encountered a malformed or still-live artifact.
+    cursor.rewind()?;
+    cursor.write_all(&(end - 1).to_le_bytes())?;
+    result
+}
+
+fn retire_generation_lock(parent: &Path, gid: u32, generation: u64) -> io::Result<()> {
+    let path = parent.join(format!(".{generation}.lock"));
+    let mut lock = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    require_private_file(&lock.metadata()?)?;
+    match lock_file(&lock) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    let root = parent.join(generation.to_string());
+    match lock.metadata()?.len() {
+        0 => match fs::symlink_metadata(&root) {
+            // An unmarked directory may belong to a broker that never acquired this inode.
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        },
+        1 => {
+            let mut version = [0];
+            lock.read_exact(&mut version)?;
+            if version != *b"1" {
+                return Err(invalid_path());
+            }
+            reclaim_generation(&root, gid)?;
+        }
+        _ => return Err(invalid_path()),
+    }
+    fs::remove_file(path)
 }
 
 fn reclaim_generation(path: &Path, gid: u32) -> io::Result<()> {
@@ -307,12 +428,21 @@ pub(crate) fn lock_file(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn reserve_uid(path: &Path, config: &LaunchConfig) -> io::Result<()> {
+fn lock_uid_directory(path: &Path, gid: u32) -> io::Result<File> {
     let directory = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(path)?;
     lock_file(&directory)?;
+    let metadata = directory.metadata()?;
+    if metadata.uid() != 0 || metadata.gid() != gid || metadata.mode() & 0o7777 != 0o710 {
+        return Err(invalid_path());
+    }
+    Ok(directory)
+}
+
+fn reserve_uid(path: &Path, config: &LaunchConfig) -> io::Result<()> {
+    let _directory = lock_uid_directory(path, config.gid)?;
     // This path is protected by the root-owned directory and the allocation lock.
     let identity_path = path.join("identity");
     let expected = format!("{}\n{}\n", config.app_id, config.installation_id);

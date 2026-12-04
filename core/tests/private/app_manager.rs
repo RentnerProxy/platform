@@ -1,6 +1,105 @@
 use super::*;
 
 #[tokio::test]
+async fn discard_previous_reclaims_only_the_unreferenced_package_after_the_journal_save() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use tokio::io::AsyncReadExt;
+
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let scratch = tempfile::tempdir_in("/run").unwrap();
+    fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o711)).unwrap();
+    let store = scratch.path().join("store");
+    let archives = store.join("archives");
+    let packages = store.join("packages");
+    for (path, mode) in [(&store, 0o711), (&archives, 0o700), (&packages, 0o711)] {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let root = scratch.path().join("root.json");
+    fs::write(&root, include_bytes!("../fixtures/app-install/1.root.json")).unwrap();
+    let config = scratch.path().join("installer.json");
+    fs::write(
+        &config,
+        serde_json::to_vec(&json!({
+            "storeDirectory": store, "pinnedRoot": root,
+            "repositoryUrl": "https://fixture.invalid/", "engineCapabilities": [],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let release = |version: &str, digest: &str| Release {
+        version: version.into(),
+        archive_sha256: digest.repeat(64),
+        manifest_sha256: digest.repeat(64),
+        catalog_revision: 2,
+    };
+    let old = release("1.0.0", "a");
+    let new = release("1.1.0", "b");
+    let artifacts = |release: &Release| {
+        [
+            archives.join(&release.archive_sha256),
+            packages.join(&release.archive_sha256),
+            packages.join(format!(".verified-v2-{}.json", release.archive_sha256)),
+        ]
+    };
+    for release in [&old, &new] {
+        let [archive, tree, receipt] = artifacts(release);
+        fs::write(archive, b"fixture").unwrap();
+        fs::create_dir(tree).unwrap();
+        fs::write(receipt, b"fixture").unwrap();
+    }
+    let journal_path = scratch.path().join("manager");
+    let mut journal = Journal::open(&journal_path).unwrap();
+    let mut slot = Slot {
+        app_id: "fixture.app".into(),
+        uid: 20_024,
+        ..Slot::default()
+    };
+    slot.commit_release(old.clone());
+    journal.save("fixture", slot.clone()).unwrap();
+    slot.commit_release(new.clone());
+    journal.save("fixture", slot).unwrap();
+    let mut manager = Manager {
+        listener: None,
+        config: Some(config),
+        journal,
+        gateway: Gateway::fixture(scratch.path().join("unused.sock"), 0),
+        ui: ui::Registry::default(),
+        running: BTreeMap::new(),
+        fence_cursor: String::new(),
+        drains: JoinSet::new(),
+        draining: HashMap::new(),
+    };
+    let (mut client, server) = UnixStream::pair().unwrap();
+    client
+        .write_all(br#"{"action":"discard","installationId":"fixture","release":"previous"}"#)
+        .await
+        .unwrap();
+    client.shutdown().await.unwrap();
+    manager.reply(server).await.unwrap();
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response).unwrap()["ok"],
+        true
+    );
+    assert!(artifacts(&old).iter().all(|path| !path.exists()));
+    assert!(artifacts(&new).iter().all(|path| path.exists()));
+    drop(manager);
+    let journal = Journal::open(&journal_path).unwrap();
+    let slot = journal.slot("fixture").unwrap();
+    assert!(slot.previous.is_none());
+    assert!(
+        slot.active
+            .as_ref()
+            .is_some_and(|active| active.same_package(&new))
+    );
+}
+
+#[tokio::test]
 #[ignore = "requires the ephemeral PostgreSQL cluster from app-provision.sh"]
 async fn privileged_postgres_uid_fencing() {
     use std::process::Stdio;
