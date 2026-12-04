@@ -11,6 +11,8 @@ import { PORTABLE_APP_BACKUP_VERSION } from '../../../../web/src/config/compatib
 import {
     catalogInstallInputSchema,
     catalogInstallSchema,
+    catalogLifecycleInputSchema,
+    catalogLifecycleSchema,
     catalogSnapshotSchema,
     type CatalogSnapshot,
 } from '../../../../web/src/lib/AppCatalog/contract.ts'
@@ -221,6 +223,54 @@ async function runningRelease(container: string, installationId: string) {
     }
 }
 
+function approveMonitoring({ grants, permissionKeys }: CatalogSnapshot['entries'][number]) {
+    const draft = grantDraft(grants, permissionKeys)
+    for (const item of draft) item.allHosts = item.allHostsAvailable
+    assert.ok(grantDraftComplete(draft), 'the Monitoring grant approval is complete')
+    return grantApproval(draft)
+}
+
+async function updateMonitoring(
+    container: string,
+    installation: CatalogSnapshot['installations'][number],
+    entries: CatalogSnapshot['entries'],
+) {
+    const { installationId, generation, version, archiveSha256, update: target } = installation
+    assert.ok(target, 'the manager offers a compatible Monitoring update')
+    const entry = entries.find(
+        (release) =>
+            release.appId === appId &&
+            release.version === target.version &&
+            release.archiveSha256 === target.archiveSha256 &&
+            release.availability === 'available',
+    )
+    assert.ok(entry, 'the exact update is available in the signed catalog')
+    const request = catalogLifecycleInputSchema.parse({
+        installationId,
+        action: 'update',
+        expected: { generation, version, archiveSha256 },
+        target,
+        ...(installation.updateRequiresApproval && { approval: approveMonitoring(entry) }),
+    })
+    const response = await postAppUi(container, '/v1/catalog/lifecycle', request)
+    assert.equal(response.status, 202, JSON.stringify(response.body))
+    assert.equal(catalogLifecycleSchema.parse(response.body).status, 'pending')
+    await waitFor('the signed Monitoring update', 120_000, async () => {
+        const { lifecycle } = await snapshot(container)
+        if (!lifecycle) return false
+        assert.equal(lifecycle.action, 'update')
+        assert.equal(lifecycle.installationId, installationId)
+        assert.notEqual(lifecycle.status, 'failed', JSON.stringify(lifecycle))
+        return lifecycle.status === 'succeeded'
+    })
+    assert.deepEqual(await runningRelease(container, installationId), { appId, ...target })
+    const updated = (await snapshot(container)).installations.find(
+        (entry) => entry.installationId === installationId,
+    )
+    assert.ok(updated && updated.generation > generation, 'the update starts a new generation')
+    return { target, updatedGeneration: updated.generation }
+}
+
 const psql = (container: string, database: string, sql: string) =>
     docker([
         'exec',
@@ -281,17 +331,18 @@ try {
         catalogState = await snapshot(container)
         return catalogState.state === 'ready'
     })
-    const { version, archiveSha256, grants, permissionKeys } = handoffOnly
+    const entry = handoffOnly
         ? pinnedMonitoringRelease(catalogState!.entries, platform)
         : newestRelease(catalogState!.entries)
+    const { version, archiveSha256 } = entry
     const release = { appId, version, archiveSha256 }
     const sourceSql = (database: string, statement: string) => psql(container, database, statement)
     const legacy = handoffOnly ? await seedLegacyMonitoring(sourceSql) : null
     // Choose the same dynamic grants the Owner can approve in the catalog.
-    const draft = grantDraft(grants, permissionKeys)
-    for (const item of draft) item.allHosts = item.allHostsAvailable
-    assert.ok(grantDraftComplete(draft), 'the Monitoring grant approval is complete')
-    const request = catalogInstallInputSchema.parse({ ...release, approval: grantApproval(draft) })
+    const request = catalogInstallInputSchema.parse({
+        ...release,
+        approval: approveMonitoring(entry),
+    })
     const submitted = catalogInstallSchema.parse(await catalog(container, request))
     assert.notEqual(submitted.status, 'failed', 'the manager accepts the Monitoring installation')
     let installationId = ''
@@ -311,11 +362,12 @@ try {
     const uid = Number(/^rp_app_(\d+)$/u.exec(databases)?.[1])
     assert.ok(Number.isSafeInteger(uid), 'Monitoring has exactly one app database')
     if (legacy) {
-        const installation = (await snapshot(container)).installations.find(
+        const catalog = await snapshot(container)
+        const installation = catalog.installations.find(
             (entry) => entry.installationId === installationId,
         )
         assert.ok(installation)
-        await verifyMonitoringHandoff(
+        const verifyUpdatedGeneration = await verifyMonitoringHandoff(
             sourceSql,
             (path, body) => postAppUi(container, path, body),
             waitFor,
@@ -325,14 +377,23 @@ try {
             uid,
             publicOrigin,
         )
+        const { target, updatedGeneration } = await updateMonitoring(
+            container,
+            installation,
+            catalog.entries,
+        )
+        await verifyUpdatedGeneration(updatedGeneration)
         await mkdir(output, { recursive: true })
         await writeFile(
             join(output, 'monitoring-handoff.json'),
             JSON.stringify(
                 {
                     platform,
-                    release,
+                    previousRelease: release,
+                    release: { appId, ...target },
+                    generation: { before: installation.generation, after: updatedGeneration },
                     historyImported: true,
+                    historyPreservedAfterUpdate: true,
                     exclusiveOwnership: true,
                     permissionsVerified: true,
                 },
@@ -340,7 +401,9 @@ try {
                 4,
             ) + '\n',
         )
-        console.log('Monitoring ' + release.version + ' migrated configured legacy history')
+        console.log(
+            `Monitoring ${version} migrated configured history and preserved it on update to ${target.version}`,
+        )
     } else {
         const offline = await createTarget(root, 'offline', true)
         targets.push(offline)

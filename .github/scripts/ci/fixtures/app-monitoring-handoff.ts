@@ -5,8 +5,8 @@ import type { CatalogSnapshot } from '../../../../web/src/lib/AppCatalog/contrac
 const domain = 'monitoring-handoff.invalid'
 const appId = 'rentnerproxy.monitoring'
 const archiveByPlatform = {
-    'linux/amd64': '73b65c904b4d3beeeadcfc8c5fb587608a9958b2369afaf61e47bb17d7d8c4d5',
-    'linux/arm64': 'b72403c2cb329cc9cd58d9591172a8f2ae42a376f2d9acf081ee37ae20688f8d',
+    'linux/amd64': '8185356fe17e12d3640a9376d901d425a4ea6edcc5b44b75f032211f0cb26266',
+    'linux/arm64': '20f30a6b7828000a453401ba21c074182e5cbb81e65baaced992fa5a05b6d29f',
 } as const
 
 type Sql = (database: string, sql: string) => Promise<string>
@@ -19,7 +19,7 @@ type WaitFor = (
 
 export function pinnedMonitoringRelease(entries: CatalogSnapshot['entries'], platform: string) {
     assert.ok(platform === 'linux/amd64' || platform === 'linux/arm64')
-    const version = '1.1.0'
+    const version = '1.0.0'
     const archiveSha256 = archiveByPlatform[platform]
     const release = entries.find(
         (entry) =>
@@ -28,7 +28,7 @@ export function pinnedMonitoringRelease(entries: CatalogSnapshot['entries'], pla
             entry.archiveSha256 === archiveSha256 &&
             entry.availability === 'available',
     )
-    assert.ok(release, 'the signed catalog offers the pinned Monitoring handoff fixture')
+    assert.ok(release, `the signed catalog offers pinned Monitoring ${version} for ${platform}`)
     return release
 }
 
@@ -117,11 +117,15 @@ export async function verifyMonitoringHandoff(
 ) {
     const { hostId, policyId, observationId, incidentId } = fixture
     const database = 'rp_app_' + uid
-    await waitFor('Monitoring to commit its imported legacy history', 90_000, async () => {
-        const row = await sql(
-            database,
-            "SELECT value FROM app.app_state WHERE key = 'handoff.monitoring';",
+    const readAppHandoff = () =>
+        sql(database, "SELECT value FROM app.app_state WHERE key = 'handoff.monitoring';")
+    const readPlatformHandoff = () =>
+        sql(
+            'rentnerproxy',
+            "SELECT installation_id || '|' || state || '|' || digest FROM rentnerproxy.legacy_feature_handoffs WHERE domain = 'monitoring';",
         )
+    await waitFor('Monitoring to commit its imported legacy history', 90_000, async () => {
+        const row = await readAppHandoff()
         if (!row) return false
         const handoff = JSON.parse(row) as { phase: string; digest: string; detail: unknown }
         assert.ok(
@@ -129,10 +133,7 @@ export async function verifyMonitoringHandoff(
             'Monitoring refused the configured handoff: ' + JSON.stringify(handoff.detail),
         )
         if (handoff.phase !== 'committed') return false
-        const platform = await sql(
-            'rentnerproxy',
-            "SELECT installation_id || '|' || state || '|' || digest FROM rentnerproxy.legacy_feature_handoffs WHERE domain = 'monitoring';",
-        )
+        const platform = await readPlatformHandoff()
         const [owner, state, digest] = platform.split('|')
         assert.equal(state, 'committed')
         assert.equal(owner, installationId)
@@ -161,10 +162,10 @@ export async function verifyMonitoringHandoff(
     assert.equal(await readPolicy('app', database), imported)
 
     const sessions = await seedSessions(sql, installationId)
-    const mint = async (sessionId: string) => {
+    const mint = async (sessionId: string, appGeneration = generation) => {
         const { status, body } = await native('/v1/frames/mint', {
             installationId,
-            generation,
+            generation: appGeneration,
             sessionId,
             expiresAt: Date.now() + 120_000,
             origin,
@@ -173,7 +174,7 @@ export async function verifyMonitoringHandoff(
         const token = (body as { frameToken?: string }).frameToken
         assert.ok(token)
         return (operation: string, payload: unknown) =>
-            native(`/v1/apps/${installationId}/${generation}/operations/${operation}`, {
+            native(`/v1/apps/${installationId}/${appGeneration}/operations/${operation}`, {
                 sessionId,
                 idempotencyKey: randomUUID(),
                 binding: { kind: 'frame', token, origin },
@@ -225,13 +226,28 @@ export async function verifyMonitoringHandoff(
     assert.equal((await reader('get-host-history', { hostId })).status, 403)
     const saved = await owner('save-host-policy', change)
     assert.equal(saved.status, 200, JSON.stringify(saved.body))
-    assert.equal(
-        await readPolicy('app', database),
-        [policyId, domain, 180, 14, 123, 'true'].join('|'),
-    )
+    const updatedPolicy = [policyId, domain, 180, 14, 123, 'true'].join('|')
+    assert.equal(await readPolicy('app', database), updatedPolicy)
     assert.equal(
         await readPolicy('rentnerproxy', 'rentnerproxy'),
         imported,
         'the app policy write leaves retired legacy settings unchanged',
     )
+
+    // Saving a policy may reset its own state; compare the exact history present at update time.
+    const historyBeforeUpdate = await owner('get-host-history', { hostId })
+    assert.deepEqual(historyBeforeUpdate, history)
+    const appHandoff = await readAppHandoff()
+    const platformHandoff = await readPlatformHandoff()
+    return async (updatedGeneration: number) => {
+        const upgradedOwner = await mint(sessions.ownerSession, updatedGeneration)
+        assert.deepEqual(await upgradedOwner('get-host-history', { hostId }), historyBeforeUpdate)
+        assert.equal(await readPolicy('app', database), updatedPolicy)
+        assert.equal(await readAppHandoff(), appHandoff, 'the app does not import history again')
+        assert.equal(
+            await readPlatformHandoff(),
+            platformHandoff,
+            'the same installation owns the domain',
+        )
+    }
 }
