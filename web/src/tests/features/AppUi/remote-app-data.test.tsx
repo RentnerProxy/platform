@@ -263,20 +263,35 @@ test('draws an app chart and status strip with the platform components', async (
     expect(blocks[1]?.className).toContain('bg-danger-text')
 })
 
-test('searches plain times as the localized dates the table shows', async () => {
+test('shows and searches malformed times as text and sorts them after dates', async () => {
     const { container } = await mount(
         element('1', 'ui-data-table', {
             properties: {
-                columns: [{ id: 'checked', header: 'Checked', kind: 'time' }],
+                columns: [{ id: 'checked', header: 'Checked', kind: 'time', sortable: true }],
                 rows: [
                     { id: 'october', cells: { checked: '2026-10-15T12:00:00.000Z' } },
+                    { id: 'never', cells: { checked: 'Never' } },
                     { id: 'november', cells: { checked: '2026-11-29T12:00:00.000Z' } },
                 ],
+                initialSort: { column: 'checked', desc: true },
                 searchable: true,
             },
         }),
     )
-    expect(bodyRows(container)).toHaveLength(2)
+    expect(bodyRows(container)).toHaveLength(3)
+    const displayedDates = () =>
+        bodyRows(container).map((row) => row.querySelector('time')?.dateTime ?? row.textContent)
+    expect(displayedDates()).toEqual([
+        '2026-11-29T12:00:00.000Z',
+        '2026-10-15T12:00:00.000Z',
+        'Never',
+    ])
+    await click(container.querySelector('th button'))
+    expect(displayedDates()).toEqual([
+        '2026-10-15T12:00:00.000Z',
+        '2026-11-29T12:00:00.000Z',
+        'Never',
+    ])
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
     await act(async () => {
@@ -287,4 +302,10 @@ test('searches plain times as the localized dates the table shows', async () => 
     expect(bodyRows(container)[0]?.querySelector('time')?.getAttribute('dateTime')).toBe(
         '2026-11-29T12:00:00.000Z',
     )
+    await act(async () => {
+        setter?.call(search, 'never')
+        search?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await waitFor(() => bodyRows(container)[0]?.textContent === 'Never')
+    expect(displayedDates()).toEqual(['Never'])
 })

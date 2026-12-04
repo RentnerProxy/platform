@@ -420,6 +420,11 @@
             "close": "Schließen"
         },
         "remote": {
+            "dialog": {
+                "closeAnyway": "Trotzdem schließen",
+                "discardWarning": "Ungespeicherte Änderungen können verloren gehen. Ein laufender Speichervorgang kann noch abgeschlossen werden.",
+                "unansweredClose": "Der Dialog ist noch geöffnet. Möchtest du ihn jetzt schließen?"
+            },
             "states": {
                 "loading": "Wird geladen…",
                 "empty": "Noch nichts vorhanden",
