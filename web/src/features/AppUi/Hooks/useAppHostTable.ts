@@ -24,12 +24,13 @@ import type {
 export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): AppHostTableView {
     const appUi = useAppUi()
     const { locale } = useTranslationStore()
+    const includeOwners = hosts.some((host) => host.appManaged)
     const apps = useMemo(
         () =>
             (appUi?.apps ?? []).filter(
-                (app) => app.hostColumns.length > 0 || app.hostActions.length > 0,
+                (app) => includeOwners || app.hostColumns.length > 0 || app.hostActions.length > 0,
             ),
-        [appUi?.apps],
+        [appUi?.apps, includeOwners],
     )
     const ids = useMemo(
         () => hosts.map((host) => host.id).slice(0, APP_HOST_TABLE.maxHosts),
@@ -37,16 +38,25 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
     )
     const sessionId = appUi?.sessionId ?? null
     const active = sessionId !== null && apps.length > 0 && ids.length > 0
-    const query = useQuery({
+    const {
+        data: hostTables,
+        isError,
+        isPending,
+    } = useQuery({
         queryKey: [
             'app-host-table',
             sessionId,
             apps.map((app) => `${app.installationId}:${app.generation}`),
             ids.toSorted(),
+            includeOwners,
         ],
         queryFn: ({ signal }) =>
             readAppHostTablesHandler({
-                data: { sessionId: sessionId!, proxyHostIds: ids },
+                data: {
+                    sessionId: sessionId!,
+                    proxyHostIds: ids,
+                    ...(includeOwners && { includeOwners: true as const }),
+                },
                 signal,
             }),
         enabled: active,
@@ -63,7 +73,7 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
 
     return useMemo(() => {
         // A failed refetch keeps old data in the query; it never counts as current.
-        const answer = query.isError ? undefined : query.data
+        const answer = isError ? undefined : hostTables
         const tables = new Map(
             (answer ?? []).flatMap((table) => {
                 const app = apps.find((entry) => entry.installationId === table.installationId)
@@ -73,6 +83,11 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
                     : []
             }),
         )
+        const ownerNames = new Map<string, string>()
+        for (const app of apps) {
+            for (const id of tables.get(app.installationId)?.ownedHostIds ?? [])
+                ownerNames.set(id, app.name)
+        }
         const actions = apps.flatMap((app) =>
             app.hostActions.map((action): AppHostTableAction => ({
                 key: `${app.installationId}:${action.id}`,
@@ -112,8 +127,9 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
         return {
             columns,
             actions,
+            ownerNames,
             cell(column, hostId) {
-                if (query.isPending) return { state: 'loading' }
+                if (isPending) return { state: 'loading' }
                 const data = tables
                     .get(column.installationId)
                     ?.columns.find(({ id }) => id === column.columnId)
@@ -127,5 +143,5 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
                 )
             },
         }
-    }, [apps, locale, query.data, query.isError, query.isPending, timeFormatter])
+    }, [apps, locale, hostTables, isError, isPending, timeFormatter])
 }

@@ -1,7 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import { inArray } from 'drizzle-orm'
-import { proxyHosts } from '@/db/schema.ts'
+import { appRuntimeOwnedProxyHosts, proxyHosts } from '@/db/schema.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 
 export const proxyHostRoutingColumns = {
@@ -36,4 +36,19 @@ export async function readExistingProxyHostIdsInTransaction(
         .from(proxyHosts)
         .where(inArray(proxyHosts.id, [...ids]))
     return rows.map(({ id }) => id)
+}
+
+/** Only project the platform host and owning installation for this page. */
+export async function readProxyHostOwnersInTransaction(
+    transaction: AuthTransaction,
+    ids: readonly string[],
+) {
+    if (ids.length === 0) return []
+    return transaction
+        .select({
+            proxyHostId: appRuntimeOwnedProxyHosts.proxyHostId,
+            installationId: appRuntimeOwnedProxyHosts.installationId,
+        })
+        .from(appRuntimeOwnedProxyHosts)
+        .where(inArray(appRuntimeOwnedProxyHosts.proxyHostId, [...ids]))
 }

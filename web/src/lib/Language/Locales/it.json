@@ -1948,6 +1948,8 @@
             }
         },
         "proxyHosts": {
+            "appManaged": "Gestito da un’app",
+            "managedByApp": "Gestito da {{name}}",
             "page": {
                 "eyebrow": "Gestione proxy",
                 "title": "Host proxy",

@@ -54,6 +54,7 @@ export type AppUiHostTable = {
     installationId: string
     generation: number
     coveredHostIds: string[]
+    ownedHostIds?: string[]
     columns: AppUiHostColumnData[]
 }
 

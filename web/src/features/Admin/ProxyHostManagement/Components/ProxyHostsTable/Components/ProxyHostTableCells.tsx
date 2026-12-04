@@ -1,5 +1,6 @@
 import { CustomTooltip } from '@rentnerkev/tooltips/tooltip'
-import { useId } from 'react'
+import { useContext, useId } from 'react'
+import { AppHostTableContext } from '@/features/AppUi/appHostTableContext.ts'
 
 import ManagedDomainLink from '@/shared/Domain/ManagedDomainLink.tsx'
 import ManagedDomainOverflow from '@/shared/Domain/ManagedDomainOverflow.tsx'
@@ -56,9 +57,12 @@ export function ProxyHostDomainsCell({
     certificateId,
     allowLinks = true,
     discovery,
+    appManagedHostId,
     enabled,
 }: ProxyHostDomainsCellProps) {
     const { t } = useTranslationStore()
+    const appTable = useContext(AppHostTableContext)
+    const ownerName = appManagedHostId && appTable?.view.ownerNames.get(appManagedHostId)
     const descriptionId = useId()
     const status = enabled === undefined ? undefined : enabled ? 'enabled' : 'disabled'
     const visibleDomains = domains.slice(0, 2)
@@ -108,6 +112,12 @@ export function ProxyHostDomainsCell({
                             ? 'admin.dockerDiscovery.host.orphaned'
                             : 'admin.dockerDiscovery.host.managed',
                     )}
+                </span>
+            ) : appManagedHostId ? (
+                <span className="text-xs font-bold text-muted">
+                    {ownerName
+                        ? t('admin.proxyHosts.managedByApp', { name: ownerName })
+                        : t('admin.proxyHosts.appManaged')}
                 </span>
             ) : null}
         </div>

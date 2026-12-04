@@ -29,6 +29,8 @@ export interface ProxyHostSummary {
     readonly responseCache?: ResponseCacheSettings | null | undefined
     readonly tags?: readonly HostTag[]
     readonly discovery?: { readonly state: 'managed' | 'orphaned' } | null
+    /** Ownership on the platform. This listing never includes a private installation ID. */
+    readonly appManaged?: true
     readonly certificateJob?: CertificateJobSummary | null
     readonly id: string
     readonly domains: Array<string>

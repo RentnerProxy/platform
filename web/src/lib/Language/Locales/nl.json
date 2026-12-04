@@ -1921,6 +1921,8 @@
             }
         },
         "proxyHosts": {
+            "appManaged": "Beheerd door een app",
+            "managedByApp": "Beheerd door {{name}}",
             "page": {
                 "eyebrow": "Proxybeheer",
                 "title": "Proxyhosts",
