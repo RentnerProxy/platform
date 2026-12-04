@@ -34,6 +34,139 @@ fn grant(id: &str, scope: &str, resource: &str, permission: Option<&str>) -> Gra
 }
 
 #[test]
+fn scoped_capabilities_use_their_own_platform_permission_and_declared_provider_profile() {
+    for (capability, scope, resource, required) in [
+        (
+            "proxy.hosts.manage-owned.v1",
+            "ownedProxyHosts",
+            FIRST,
+            "proxy_hosts.update",
+        ),
+        (
+            "notifications.publish.v1",
+            "installation",
+            INSTALLATION,
+            "notifications.manage",
+        ),
+        (
+            "notifications.incidents.manage.v1",
+            "installation",
+            INSTALLATION,
+            "notifications.manage",
+        ),
+        (
+            "docker.inventory.observe.v1",
+            "dockerConnections",
+            "local",
+            "docker_discovery.view",
+        ),
+        (
+            "dns.challenge.manage.v1",
+            "dnsZones",
+            "primary",
+            "dns_connections.manage",
+        ),
+        (
+            "access.logs.read.v1",
+            PROXY_HOSTS,
+            FIRST,
+            "proxy-access-logs:view",
+        ),
+        (
+            "security.enforcement.contribute.v1",
+            "ownedEngineResources",
+            "policy",
+            "crowdsec.update",
+        ),
+        (
+            "app.provider.register",
+            "providerProfiles",
+            "dns",
+            "app.access",
+        ),
+    ] {
+        let grants = [grant(capability, scope, resource, None)];
+        let declared = [capability.to_owned()];
+        assert!(valid_declared_grant(
+            &grants[0],
+            INSTALLATION,
+            &declared,
+            &["dns".into()],
+            &[]
+        ));
+        let subject = Subject {
+            app_id: "fixture.ui",
+            owner: false,
+            platform_permissions: &[],
+            app_permissions: &[],
+            grants: &grants,
+        };
+        assert!(!subject.resource_authorized(&grants[0].capability, resource));
+        let allowed = Subject {
+            platform_permissions: &[required.into()],
+            ..subject
+        };
+        assert!(
+            allowed.resource_authorized(&grants[0].capability, resource),
+            "{capability}"
+        );
+    }
+    let supported = grant("app.provider.register", "providerProfiles", "dns", None);
+    assert!(!valid_declared_grant(
+        &supported,
+        INSTALLATION,
+        &[],
+        &["oidc".into()],
+        &[]
+    ));
+    let unknown = grant("app.provider.register", "providerProfiles", "custom", None);
+    assert!(!valid_declared_grant(
+        &unknown,
+        INSTALLATION,
+        &[],
+        &["custom".into()],
+        &[]
+    ));
+}
+
+#[test]
+fn grants_without_platform_permissions_require_an_explicit_app_key_even_for_owners() {
+    for (capability, scope) in [
+        ("engine.contributions.submit.v1", "ownedEngineResources"),
+        ("identity.provider.register.v1", "identityProviders"),
+        ("app.secret.read", "secretReferences"),
+    ] {
+        let declared = [capability.to_owned()];
+        for key in [None, Some("read")] {
+            let grants = [grant(capability, scope, "fixture", key)];
+            assert!(valid_declared_grant(
+                &grants[0],
+                INSTALLATION,
+                &declared,
+                &[],
+                &["read".into()]
+            ));
+            let owner = Subject {
+                app_id: "fixture.ui",
+                owner: true,
+                platform_permissions: &[],
+                app_permissions: &[],
+                grants: &grants,
+            };
+            assert!(!owner.resource_authorized(&grants[0].capability, "fixture"));
+            let delegated = Subject {
+                app_permissions: &["app:fixture.ui:read".into()],
+                ..owner
+            };
+            assert_eq!(
+                delegated.resource_authorized(&grants[0].capability, "fixture"),
+                key.is_some()
+            );
+        }
+    }
+}
+
+#[test]
 fn operation_requires_the_same_apps_key_before_considering_the_resource() {
     let permissions = vec!["app:other.greeting:read".to_owned()];
     let unrestricted = grant("proxy.hosts.read.v1", ALL_PROXY_HOSTS, ALL_HOSTS, None);

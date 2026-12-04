@@ -12,7 +12,7 @@ FROM rentnerproxy.roles WHERE key = 'owner'
 ON CONFLICT DO NOTHING;
 
 INSERT INTO rentnerproxy.sessions (id, user_id, token_hash, expires_at, oidc_proof)
-VALUES (:'session', 'ba22fdd6-b5aa-4ac6-844a-477cd466072d', repeat('a', 64), now() + interval '1 hour', NULL)
+VALUES (:'session', 'ba22fdd6-b5aa-4ac6-844a-477cd466072d', :'token_hash', now() + interval '1 hour', NULL)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO rentnerproxy.app_runtime_installations (id, app_id, uid)

@@ -30,6 +30,7 @@ use crate::app_ipc::{
     filesystem::require_safe_parents,
     gateway::{HEADER_TIMEOUT, MAX_HEADER_BYTES, MAX_HEADERS, RPC_TIMEOUT},
 };
+use crate::management_ingress::ASSET_SOCKET;
 
 use super::{
     Registry,
@@ -41,7 +42,6 @@ use super::{
     protected, response,
 };
 
-const SOCKET: &str = "/run/rentnerproxy/management/assets.sock";
 const INGRESS_UID: u32 = 10_004;
 const PREFIX: &str = "/__app-ui/";
 const MAX_CONNECTIONS: usize = 64;
@@ -58,7 +58,7 @@ pub(in crate::app_manager) async fn serve(registry: Registry) -> io::Result<()> 
     let origin: Arc<str> = public_origin()
         .ok_or_else(|| io::Error::other("Invalid app UI origin"))?
         .into();
-    let listener = bind(Path::new(SOCKET))?;
+    let listener = bind(Path::new(ASSET_SOCKET))?;
     let authority = registry.authority.clone();
     let blocking = Arc::new(Semaphore::new(MAX_FILE_READS));
     let mut connections = JoinSet::new();
@@ -112,6 +112,10 @@ fn public_origin() -> Option<String> {
     let configured = env::var("PUBLIC_ORIGIN")
         .or_else(|_| env::var("RENTNERPROXY_PUBLIC_ORIGIN"))
         .ok()?;
+    canonical_origin(&configured)
+}
+
+fn canonical_origin(configured: &str) -> Option<String> {
     let input = configured.trim();
     let url = reqwest::Url::parse(input).ok()?;
     if url.scheme() != "https"
@@ -126,20 +130,27 @@ fn public_origin() -> Option<String> {
 }
 
 fn maintenance_started() -> bool {
-    let active = [
-        "/run/rentnerproxy/backups/request.json",
-        "/run/rentnerproxy/backups/active.json",
-    ].into_iter().any(|path| !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound));
-    active || !assets_admitted().unwrap_or(false)
+    maintenance_at(
+        [
+            Path::new("/run/rentnerproxy/backups/request.json"),
+            Path::new("/run/rentnerproxy/backups/active.json"),
+        ],
+        Path::new("/run/rentnerproxy/backups/app-ui-admission.json"),
+    )
 }
 
-fn assets_admitted() -> io::Result<bool> {
+fn maintenance_at(markers: [&Path; 2], admission: &Path) -> bool {
+    let active = markers.into_iter().any(|path| !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound));
+    active || !assets_admitted(admission).unwrap_or(false)
+}
+
+fn assets_admitted(path: &Path) -> io::Result<bool> {
     use std::io::Read;
 
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open("/run/rentnerproxy/backups/app-ui-admission.json")?;
+        .open(path)?;
     let info = file.metadata()?;
     if !info.is_file()
         || info.uid() != 0
@@ -154,13 +165,7 @@ fn assets_admitted() -> io::Result<bool> {
     Ok(&value == b"true\n")
 }
 
-async fn handle(
-    registry: &Registry,
-    authority: &Authority,
-    origin: &str,
-    blocking: &Arc<Semaphore>,
-    request: Request<Incoming>,
-) -> Result<Response<Body>, StatusCode> {
+fn asset_route<B>(request: &Request<B>) -> Result<(&str, &str), StatusCode> {
     if request.method() != Method::GET
         || request.version() != Version::HTTP_11
         || request.uri().authority().is_some()
@@ -168,13 +173,23 @@ async fn handle(
     {
         return Err(StatusCode::NOT_FOUND);
     }
-    let (token, path) = request
+    request
         .uri()
         .path()
         .strip_prefix(PREFIX)
         .and_then(|path| path.split_once('/'))
         .filter(|(_, path)| valid_relative_path(path))
-        .ok_or(StatusCode::NOT_FOUND)?;
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn handle(
+    registry: &Registry,
+    authority: &Authority,
+    origin: &str,
+    blocking: &Arc<Semaphore>,
+    request: Request<Incoming>,
+) -> Result<Response<Body>, StatusCode> {
+    let (token, path) = asset_route(&request)?;
     let keys = registry
         .frame_keys
         .as_deref()

@@ -21,6 +21,19 @@ const INSTALLATION: &str = "/v1/apps/demo/1";
 const OPERATION: &str = "/v1/apps/demo/1/operations/greeting";
 const REQUEST_BODY: &[u8] = br#"{"resourceId":"fixture","name":"Kevin"}"#;
 
+pub(in crate::app_manager) fn fixture_expired_bootstrap_asset_token(
+    mut grant: Value,
+    origin: &str,
+    root: &[u8; 32],
+) -> String {
+    grant["assetLease"]["bootstrapExpiresAt"] = Value::from(1);
+    let grant: frame_tokens::FrameGrant = serde_json::from_value(grant).unwrap();
+    frame_tokens::FrameKeys::from_root(root)
+        .unwrap()
+        .seal(&grant, origin, frame_tokens::FrameUse::Asset)
+        .unwrap()
+}
+
 pub(in crate::app_manager) async fn manager_catalog(
     action: Option<&Value>,
     expected_status: u16,
@@ -976,6 +989,18 @@ async fn assert_frame_requests(client: &Client) {
             "sessionId": session_id, "expiresAt": expires_at, "origin": origin,
         })
     };
+    client
+        .request(
+            "POST",
+            "/v1/frames/mint",
+            "Content-Type: text/plain\r\n",
+            &serde_json::to_vec(&mint(1)).unwrap(),
+        )
+        .await
+        .assert(400);
+    let mut expired = mint(1);
+    expired["expiresAt"] = Value::from(1);
+    post("/v1/frames/mint", expired).await.assert(400);
     post("/v1/frames/mint", mint(2)).await.assert(412);
     let source = post("/v1/frames/mint", mint(1)).await;
     source.assert(200);

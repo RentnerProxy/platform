@@ -36,6 +36,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::shutdown::{SHUTDOWN_TIMEOUT, wait_for_shutdown};
 
 const MANAGEMENT_PEER: &str = "x-rentnerproxy-management-peer";
+pub(crate) const ASSET_SOCKET: &str = "/run/rentnerproxy/management/assets.sock";
 const MAX_CONNECTIONS: usize = 512;
 const MAX_ASSET_REQUESTS: usize = 64;
 const MAX_HEADERS: usize = 128;
@@ -198,7 +199,7 @@ pub async fn run_management_ingress() -> ExitCode {
             uid: 10_002,
         },
         assets: Endpoint {
-            path: "/run/rentnerproxy/management/assets.sock".into(),
+            path: ASSET_SOCKET.into(),
             uid: 0,
         },
     };

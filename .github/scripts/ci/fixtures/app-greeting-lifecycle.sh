@@ -13,11 +13,12 @@ stop_postgres() {
 }
 
 if [[ ${1:-} == --container || ${1:-} == --gates || ${1:-} == --migrations || ${1:-} == --grants ||
-    ${1:-} == --restore ]]; then
+    ${1:-} == --restore || ${1:-} == --authority ]]; then
     postgres=/usr/lib/postgresql/18/bin
     database=/tmp/greeting-postgres
     install -d -m 0700 -o postgres -g postgres "$database" /var/run/postgresql
     install -d -m 0711 /run/rentnerproxy
+    install -d -m 0755 /run/rentnerproxy/management
     install -d -m 0755 -o postgres -g postgres /run/rentnerproxy/app-db
     gosu postgres "$postgres/initdb" --pgdata="$database" --auth-local=peer \
         --auth-host=scram-sha-256 --encoding=UTF8 --no-locale >/dev/null
@@ -51,6 +52,11 @@ if [[ ${1:-} == --container || ${1:-} == --gates || ${1:-} == --migrations || ${
     elif [[ $1 == --grants ]]; then
         /app-tests --ignored --exact app_manager::tests::lifecycle::published_greeting::grants::privileged_published_greeting_grants --nocapture
         test -s "$RP_GREETING_GRANTS_REPORT"
+    elif [[ $1 == --authority ]]; then
+        authority_test=app_manager::ui::authority::tests::privileged_postgres_ui_authority_tracks_committed_policy
+        /app-tests --ignored --exact "$authority_test" --list | grep -Fx "$authority_test: test" >/dev/null
+        RENTNERPROXY_TEST_UI_AUTHORITY_DB=isolated \
+            /app-tests --ignored --exact "$authority_test" --nocapture
     else
         /app-tests --ignored --exact app_manager::tests::lifecycle::published_greeting::portable_backup::privileged_restore_published_greeting --nocapture
         test -s "$RP_GREETING_RECOVERY_REPORT"
@@ -181,6 +187,9 @@ run_fixture() {
         "$appliance" \
         /fixture/run.sh "$mode"
 }
+
+# The authority reads PostgreSQL through the production peer role and privileges.
+run_fixture --authority
 
 # The source catalog is served over loopback TLS to the regular manager and sandbox.
 run_fixture --container \

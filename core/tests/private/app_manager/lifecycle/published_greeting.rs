@@ -11,6 +11,8 @@ use std::{
 };
 use tokio::process::{Child, Command as Process};
 
+#[path = "published_greeting/asset_ingress.rs"]
+mod asset_ingress;
 #[path = "published_greeting/data_migrations.rs"]
 mod data_migrations;
 #[path = "published_greeting/distribution.rs"]
@@ -33,6 +35,8 @@ const PERSISTED_GREETING: &str = "Gude from the published Greeting fixture!";
 const NO_PROXY: &str = "raw.githubusercontent.com,github.com,127.0.0.1";
 const UI_ORIGIN: &str = "https://fixture.invalid";
 const OWNER_SESSION: &str = "bb32a892-7150-4afa-a5c2-60c95eb99bbc";
+const OWNER_COOKIE: &str = "fixture_owner_session_000000000000000000000";
+const FRAME_KEY: [u8; 32] = [42; 32];
 static NEXT_IDEMPOTENCY_KEY: AtomicUsize = AtomicUsize::new(1);
 
 async fn send_ui(method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
@@ -131,6 +135,13 @@ async fn post_lifecycle(request: &Value) {
 }
 
 async fn mint_greeting_frame(installation_id: &str, generation: u64) -> String {
+    mint_greeting_source(installation_id, generation).await["frameToken"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn mint_greeting_source(installation_id: &str, generation: u64) -> Value {
     let (status, metadata) = send_ui(
         "GET",
         &format!("/v1/apps/{installation_id}/{generation}/metadata"),
@@ -145,47 +156,22 @@ async fn mint_greeting_frame(installation_id: &str, generation: u64) -> String {
     assert!((20_000..=59_999).contains(&uid));
     // The test's lifecycle authority stub does not write the web database. Mirror the
     // already-published native generation so the fixture call uses the real peer policy.
-    let mut child = Process::new("gosu")
-        .args([
-            "postgres",
-            "/usr/lib/postgresql/18/bin/psql",
-            "--no-psqlrc",
-            "--no-password",
-            "--host=/var/run/postgresql",
-            "--username=rentnerproxy",
-            "--dbname=rentnerproxy",
-            "--quiet",
-            "--set=ON_ERROR_STOP=1",
-            "--single-transaction",
-            "--file=-",
-        ])
-        .arg(format!("--set=session={OWNER_SESSION}"))
-        .arg(format!("--set=installation={installation_id}"))
-        .arg(format!("--set=app={APP_ID}"))
-        .arg(format!("--set=uid={uid}"))
-        .arg(format!("--set=generation={generation}"))
-        .arg(format!("--set=permissions={}", metadata["permissionKeys"]))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(include_bytes!(
-            "published_greeting/ui-authority-fixture.sql"
-        ))
-        .await
-        .unwrap();
-    let output = child.wait_with_output().await.unwrap();
-    assert!(
-        output.status.success(),
-        "could not publish Greeting fixture authorization: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    authority_sql(
+        include_bytes!("published_greeting/ui-authority-fixture.sql"),
+        &[
+            ("session", OWNER_SESSION.into()),
+            (
+                "token_hash",
+                rentnerproxy_artifacts::digest(OWNER_COOKIE.as_bytes()),
+            ),
+            ("installation", installation_id.into()),
+            ("app", APP_ID.into()),
+            ("uid", uid.to_string()),
+            ("generation", generation.to_string()),
+            ("permissions", metadata["permissionKeys"].to_string()),
+        ],
+    )
+    .await;
     let expires_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -204,7 +190,42 @@ async fn mint_greeting_frame(installation_id: &str, generation: u64) -> String {
     )
     .await;
     assert_eq!(status, 200, "{frame}");
-    frame["frameToken"].as_str().unwrap().to_owned()
+    frame
+}
+
+async fn authority_sql(sql: &[u8], variables: &[(&str, String)]) {
+    let mut child = Process::new("gosu")
+        .args([
+            "postgres",
+            "/usr/lib/postgresql/18/bin/psql",
+            "--no-psqlrc",
+            "--no-password",
+            "--host=/var/run/postgresql",
+            "--username=rentnerproxy",
+            "--dbname=rentnerproxy",
+            "--quiet",
+            "--set=ON_ERROR_STOP=1",
+            "--single-transaction",
+            "--file=-",
+        ])
+        .args(
+            variables
+                .iter()
+                .map(|(key, value)| format!("--set={key}={value}")),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(sql).await.unwrap();
+    let output = child.wait_with_output().await.unwrap();
+    assert!(
+        output.status.success(),
+        "could not publish Greeting fixture authorization: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 async fn invoke_greeting(
@@ -401,7 +422,7 @@ impl InstallerFixture {
         let frame_key = work.path().join("app-ui-key");
         fs::write(
             &frame_key,
-            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [42; 32]),
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, FRAME_KEY),
         )
         .unwrap();
         fs::set_permissions(&frame_key, fs::Permissions::from_mode(0o400)).unwrap();
@@ -488,6 +509,15 @@ async fn privileged_published_greeting_lifecycle() {
     assert_eq!(first_install["version"], first.version);
     assert_eq!(first_install["archiveSha256"], first.archive_sha256);
     let first_generation = first_install["generation"].as_u64().unwrap();
+    asset_ingress::exercise(
+        &installation_id,
+        first_generation,
+        &store
+            .join("packages")
+            .join(&first.archive_sha256)
+            .join("ui"),
+    )
+    .await;
     assert_eq!(
         read_greeting(&installation_id, first_generation).await,
         "Hello from RentnerProxy!",
