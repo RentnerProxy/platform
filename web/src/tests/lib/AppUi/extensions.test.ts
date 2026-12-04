@@ -7,6 +7,7 @@ import {
     resolveAppExtensions,
     type AppExtensionSource,
 } from '@/lib/AppUi/extensions.ts'
+import { appPageRoute, isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 
 const page = {
     target: 'app.page',
@@ -203,8 +204,7 @@ describe('appUiExtensions', () => {
                     icon: 'activity',
                 },
             ],
-            // The checks page's own route stays closed by URL without its key.
-            deniedRoutes: ['checks'],
+            deniedRoutes: ['checks', 'details'],
             hostColumns: [{ id: 'open-column', title: 'Upstream availability' }],
             hostActions: [],
         })
@@ -223,6 +223,57 @@ describe('appUiExtensions', () => {
             hostColumns: [],
             hostActions: [],
         })
+    })
+
+    test('opens a shared route only on surfaces with a granted entry', () => {
+        const app = source({
+            version: '1.0.0',
+            extensions: [
+                page,
+                { ...page, id: 'public', entry: 'overview', permission: undefined },
+                { ...action, entry: page.entry, permission: 'write' },
+            ],
+        })
+        expect(appUiExtensions(app, ['read', 'write']).deniedRoutes).toEqual([])
+        const summary = { slots: [...app.slots], routes: [...app.routes] }
+
+        const pageOnly = { ...summary, ...appUiExtensions(app, ['read']) }
+        expect(pageOnly.pages.map(({ route }) => route)).toEqual(['checks', 'overview'])
+        expect(pageOnly.hostActions).toEqual([])
+        expect(appPageRoute(pageOnly, 'checks', undefined)?.route).toBe('checks')
+        expect(isAppUiRouteAllowed(pageOnly, 'checks', 'another-action')).toBeFalse()
+
+        const actionOnly = { ...summary, ...appUiExtensions(app, ['write']) }
+        expect(actionOnly.pages.map(({ route }) => route)).toEqual(['overview'])
+        expect(actionOnly.hostActions.map(({ route }) => route)).toEqual(['checks'])
+        expect(appPageRoute(actionOnly, 'checks', undefined)).toBeUndefined()
+        expect(isAppUiRouteAllowed(actionOnly, 'checks', action.id)).toBeTrue()
+    })
+
+    test('keeps a partially granted route closed on a surface with no entry for it', () => {
+        const app = source({
+            version: '1.0.0',
+            extensions: [
+                page,
+                { ...page, id: 'configure-checks', permission: 'write' },
+                action,
+                { ...action, id: 'configure-monitoring', permission: 'write' },
+            ],
+        })
+        const summary = {
+            slots: [...app.slots],
+            routes: [...app.routes],
+            ...appUiExtensions(app, ['read']),
+        }
+
+        expect(summary).toMatchObject({
+            deniedRoutes: ['details'],
+            deniedHostActionRoutes: ['checks'],
+        })
+        expect(appPageRoute(summary, 'checks', undefined)?.route).toBe('checks')
+        expect(appPageRoute(summary, 'details', undefined)).toBeUndefined()
+        expect(isAppUiRouteAllowed(summary, 'details', action.id)).toBeTrue()
+        expect(isAppUiRouteAllowed(summary, 'checks', action.id)).toBeFalse()
     })
 
     test('keeps one apps entry for a slot-only navigation app and no host extensions', () => {

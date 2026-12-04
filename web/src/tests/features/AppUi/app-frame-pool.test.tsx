@@ -19,7 +19,10 @@ const app: AppUiSummary = {
     events: [],
     permissionKeys: ['monitoring-read'],
     hostColumns: [],
-    hostActions: [],
+    hostActions: [
+        { id: 'inspect', route: 'host', title: 'Inspect' },
+        { id: 'summary', route: 'overview', title: 'Summary' },
+    ],
     pages: [],
 }
 const request = {
@@ -27,6 +30,7 @@ const request = {
     sessionId: 'session-1',
     slot: 'proxyHostTab' as const,
     hostId: '01a0a457-893a-7a46-a5ac-243e83ef9129',
+    hostActionId: 'inspect',
     route: 'host',
 }
 
@@ -157,10 +161,11 @@ describe('pooled app frames in the page', () => {
         const toastSpy = spyOn(toast, 'info').mockImplementation(() => '')
         const pool = createAppFramePool()
         const openDialog = mock(() => {})
+        const onNavigate = mock((_route: string) => {})
         // A detached container: happy-dom does not load frame documents, and need not try.
         const container = document.createElement('div')
         root = createRoot(container)
-        const render = async (shown: boolean) => {
+        const render = async (shown: boolean, currentApp: AppUiSummary = app) => {
             await act(async () => {
                 root!.render(
                     withTestLanguage(
@@ -177,10 +182,10 @@ describe('pooled app frames in the page', () => {
                             {shown ? (
                                 <PooledAppFrameView
                                     pool={pool}
-                                    request={request}
+                                    request={{ ...request, app: currentApp }}
                                     theme="dark"
                                     fill
-                                    onNavigate={() => {}}
+                                    onNavigate={onNavigate}
                                     onRetry={() => {}}
                                     onFrameRendering={() => {}}
                                 />
@@ -194,6 +199,7 @@ describe('pooled app frames in the page', () => {
 
         // The user opens the row menu: the frame opens hidden and connects.
         await act(async () => pool.prewarm(request))
+        expect(appFrameKey(request)).not.toBe(appFrameKey({ ...request, hostActionId: undefined }))
         await render(false)
         expect(openFrame).toHaveBeenCalledTimes(1)
         const frame = container.querySelector('iframe')
@@ -243,6 +249,17 @@ describe('pooled app frames in the page', () => {
         expect(callbacks.mayToast?.()).toBe(true)
         callbacks.onToast(saved)
         expect(toastSpy).toHaveBeenCalledTimes(1)
+
+        callbacks.onNavigate('overview')
+        expect(onNavigate).toHaveBeenCalledWith('overview')
+        await render(true, {
+            ...app,
+            hostActions: app.hostActions.filter(({ id }) => id === request.hostActionId),
+            deniedHostActionRoutes: ['overview'],
+        })
+        callbacks.onNavigate('overview')
+        expect(onNavigate).toHaveBeenCalledTimes(1)
+        expect(bindFrame).toHaveBeenCalledTimes(1)
 
         // The dialog closes: the frame and its bridge go with it.
         await render(false)

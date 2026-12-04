@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { appUiExtensions, type AppExtensionSource } from '@/lib/AppUi/extensions.ts'
 import { appPageRoute } from '@/lib/AppUi/page-access.ts'
 
 const page = (route: string) => ({
@@ -19,12 +20,45 @@ describe('app page routes', () => {
     }
 
     test('an app with extensions opens at the first page the user may open', () => {
-        expect(appPageRoute(extended, undefined, undefined)).toEqual({
+        const app = { ...extended, pages: [page('checks'), page('overview')], deniedRoutes: [] }
+        expect(appPageRoute(app, undefined, undefined)).toEqual({
             route: 'checks',
             slot: 'navigation',
         })
+        expect(appPageRoute(app, 'overview', undefined)?.route).toBe('overview')
         // Other routes of the app stay reachable from inside its pages.
         expect(appPageRoute(extended, 'details', undefined)?.route).toBe('details')
+    })
+
+    test('a refused host action stays closed when its route is requested as an app page', () => {
+        const source = {
+            name: 'Watcher',
+            routes: ['checks', 'host-settings'],
+            slots: [],
+            permissionKeys: ['configure'],
+            extensions: {
+                version: '1.0.0',
+                extensions: [
+                    {
+                        target: 'app.page',
+                        id: 'checks',
+                        title: 'Checks',
+                        entry: 'checks',
+                        navigation: { group: 'operations', icon: 'activity' },
+                    },
+                    {
+                        target: 'proxyHosts.table.rowAction',
+                        id: 'configure',
+                        title: 'Configure',
+                        entry: 'host-settings',
+                        permission: 'configure',
+                    },
+                ],
+            },
+        } satisfies AppExtensionSource
+        const app = { ...source, ...appUiExtensions(source, []) }
+        expect(appPageRoute(app, undefined, undefined)?.route).toBe('checks')
+        expect(appPageRoute(app, 'host-settings', undefined)).toBeUndefined()
     })
 
     test('a page the user may not open stays closed when typed into the URL', () => {
@@ -54,5 +88,12 @@ describe('app page routes', () => {
         expect(
             appPageRoute({ ...slotOnly, slots: ['navigation'] }, 'search', 'search'),
         ).toBeUndefined()
+        const searchOnly = { ...slotOnly, slots: ['search' as const], pages: [] }
+        expect(appPageRoute(searchOnly, undefined, undefined)).toBeUndefined()
+        expect(appPageRoute(searchOnly, 'overview', undefined)).toBeUndefined()
+        expect(appPageRoute(searchOnly, undefined, 'search')).toEqual({
+            route: 'overview',
+            slot: 'search',
+        })
     })
 })

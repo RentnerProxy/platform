@@ -7,7 +7,7 @@ import { useId, useState } from 'react'
 
 import { NAVIGATION_GROUP_IDS } from '@/config/navigation.config.ts'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
-import { appUiDefaultRoute } from '@/lib/AppUi/bridge.ts'
+import { appPageDefaultRoute } from '@/lib/AppUi/page-access.ts'
 import { parseStoredNavigationGroupPreferences } from '@/lib/Navigation/navigationPreferences.ts'
 import type { NavigationGroupId } from '@/config/Types/navigation-config.types.ts'
 
@@ -62,12 +62,12 @@ export default function useApplicationNavigationLogic(
     const appPages = apps.flatMap((app) => {
         const basePath = `/apps/${encodeURIComponent(app.installationId)}`
         const inApp = pathname === basePath || pathname.startsWith(`${basePath}/`)
-        const defaultRoute = appUiDefaultRoute(app)
+        const defaultRoute = appPageDefaultRoute(app)
         const currentRoute = pathname.slice(basePath.length + 1).split('/')[0] || defaultRoute
-        // A route the app declares but offers no page for keeps its first page highlighted.
+        // Internal routes keep the app's default page highlighted.
         const activeRoute = app.pages.some((page) => page.route === currentRoute)
             ? currentRoute
-            : app.pages[0]?.route
+            : defaultRoute
         return app.pages.map(
             (page): { group: NavigationGroupId; page: ApplicationNavigationAppPage } => ({
                 group: page.group,

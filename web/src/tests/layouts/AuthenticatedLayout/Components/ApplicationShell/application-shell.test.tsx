@@ -408,14 +408,23 @@ describe('application navigation groups', () => {
             const [checks, watch] = ['Health checks', 'Watcher'].map((label) =>
                 [...container.querySelectorAll('a')].find((link) => link.textContent === label)!,
             )
-            expect(checks?.getAttribute('href')).toBe('/apps/test-extensions/checks')
-            expect(watch?.getAttribute('href')).toBe('/apps/test-extensions')
+            expect(checks?.getAttribute('href')).toBe('/apps/test-extensions')
+            expect(watch?.getAttribute('href')).toBe('/apps/test-extensions/overview')
             expect(checks?.querySelector('svg')?.getAttribute('class')).toContain('lucide-activity')
             // A declared route without its own page keeps the app's first page highlighted.
             expect(checks?.className).toContain('bg-brand-500/12')
             expect(watch?.className).not.toContain('bg-brand-500/12')
             const operations = sections[0]!.querySelector('button')!
             expect(operations.getAttribute('aria-expanded')).toBe('true')
+
+            await act(async () => {
+                await router.navigate({
+                    to: '/apps/$installationId/{-$routeId}',
+                    params: { installationId: extensionApp.installationId, routeId: undefined },
+                })
+            })
+            expect(checks?.className).toContain('bg-brand-500/12')
+            expect(watch?.className).not.toContain('bg-brand-500/12')
         } finally {
             await act(async () => activeRoot?.unmount())
             activeRoot = null

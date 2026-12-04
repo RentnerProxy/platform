@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 
+import { isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 import { supportsRemoteRendering } from '@/lib/AppUi/session.ts'
 import { useAppUi } from '../AppUiProvider.tsx'
 import type { AppHostTableAction } from '../Types/app-host-table.types.ts'
@@ -11,15 +12,24 @@ import type { AppHostTableAction } from '../Types/app-host-table.types.ts'
 export default function usePrewarmAppHostAction() {
     const ui = useAppUi()
     return useCallback(
-        (hostId: string, action: Pick<AppHostTableAction, 'installationId' | 'route'>) => {
+        (hostId: string, action: Pick<AppHostTableAction, 'installationId' | 'actionId'>) => {
             const app = ui?.apps.find((entry) => entry.installationId === action.installationId)
-            if (!ui?.sessionId || !app || !supportsRemoteRendering(app)) return
+            const entry = app?.hostActions.find(({ id }) => id === action.actionId)
+            if (
+                !ui?.sessionId ||
+                !app ||
+                !entry ||
+                !supportsRemoteRendering(app) ||
+                !isAppUiRouteAllowed(app, entry.route, entry.id)
+            )
+                return
             ui.framePool.prewarm({
                 app,
                 sessionId: ui.sessionId,
                 slot: 'proxyHostTab',
                 hostId,
-                route: action.route,
+                hostActionId: entry.id,
+                route: entry.route,
             })
         },
         [ui],

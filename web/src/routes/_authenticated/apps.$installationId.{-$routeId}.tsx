@@ -30,8 +30,8 @@ function ApplicationRoute() {
     const page = appPageRoute(app, routeId, search.slot)
     if (!page) return <output>{t('appUi.unavailable')}</output>
     const { route: activeRoute, slot } = page
-    function openRoute(route: string) {
-        if (route === activeRoute) return
+    const openRoute = (route: string) => {
+        if (route === activeRoute || !appPageRoute(app, route, search.slot)) return
         void navigate({
             to: '/apps/$installationId/{-$routeId}',
             params: { installationId, routeId: route },
