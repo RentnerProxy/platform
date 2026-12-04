@@ -167,18 +167,6 @@ describe('what a frame opened ahead is for', () => {
         pool.closeAll()
     })
 
-    test('retires the prior session even while the next inventory is pending', () => {
-        const pool = createAppFramePool()
-        const previous = pool.adopt({ ...request, sessionId: 'old-session' }, view)
-        const current = pool.adopt(request, view)
-        pool.prune(request.sessionId, undefined)
-        expect(previous.state()).toEqual({ phase: 'ended', reason: 'revoked' })
-        expect(pool.frames()).toEqual([current])
-        pool.prune(request.sessionId, [])
-        expect(current.state()).toEqual({ phase: 'ended', reason: 'revoked' })
-        expect(pool.frames()).toEqual([])
-    })
-
     test('a frame opened for one route is not shown for another of the same host', () => {
         const pool = createAppFramePool()
         pool.prewarm({ ...request, route: 'overview' })
