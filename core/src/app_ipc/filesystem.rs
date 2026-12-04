@@ -1,6 +1,6 @@
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     os::{
         fd::{AsRawFd, FromRawFd, RawFd},
         unix::fs::{
@@ -17,7 +17,8 @@ use tokio::net::{UnixListener, UnixStream};
 use super::LaunchConfig;
 
 const CONTROLLER_UID: u32 = 10001;
-const MAX_OLDER_GENERATION_LOCKS_PER_STOP: usize = 32;
+const MAX_OLDER_GENERATION_LOCKS_PER_STOP: u64 = 32;
+const GENERATION_RETIREMENT_CURSOR: &str = ".generation-retirement";
 
 #[cfg(test)]
 #[path = "../../tests/private/app_ipc_generation_locks.rs"]
@@ -219,26 +220,57 @@ pub(crate) fn retire_generation_locks(root: &Path, uid: u32, generation: u64) ->
         }
         Err(error) => return Err(error),
     };
-    retire_generation_lock(&parent, uid, generation)?;
-
-    // Revisit older artifacts left while a watchdog still held its inherited lock.
-    let mut checked = 0;
-    for entry in fs::read_dir(&parent)? {
-        let name = entry?.file_name();
-        let Some(older) = name.to_str().and_then(|name| {
-            let digits = name.strip_prefix('.')?.strip_suffix(".lock")?;
-            let number = digits.parse::<u64>().ok()?;
-            (number > 0 && number < generation && digits == number.to_string()).then_some(number)
-        }) else {
-            continue;
-        };
-        retire_generation_lock(&parent, uid, older)?;
-        checked += 1;
-        if checked >= MAX_OLDER_GENERATION_LOCKS_PER_STOP {
-            break;
-        }
+    let current = retire_generation_lock(&parent, uid, generation);
+    if generation == 1 {
+        return current;
     }
-    Ok(())
+
+    // A watchdog may still hold the previous generation's inherited lock on its first pass.
+    let previous = retire_generation_lock(&parent, uid, generation - 1);
+    let older = if generation > 2 {
+        retire_older_generation_locks(&parent, uid, generation - 2)
+    } else {
+        Ok(())
+    };
+    current.and(previous).and(older)
+}
+
+fn retire_older_generation_locks(parent: &Path, gid: u32, newest: u64) -> io::Result<()> {
+    // The UID flock protects the cursor. Probe a fixed number of numeric generations
+    // so preserved locks and unrelated directory entries cannot stall the scan or grow its work.
+    let mut cursor = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(parent.join(GENERATION_RETIREMENT_CURSOR))?;
+    require_private_file(&cursor.metadata()?)?;
+    let mut saved = [0; 8];
+    let start = match cursor.read_exact(&mut saved) {
+        Ok(()) => u64::from_le_bytes(saved),
+        // A new cursor or interrupted first write is safe to restart from the latest generation.
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => 0,
+        Err(error) => return Err(error),
+    };
+    let start = if (1..=newest).contains(&start) {
+        start
+    } else {
+        newest
+    };
+    let end = start
+        .saturating_sub(MAX_OLDER_GENERATION_LOCKS_PER_STOP - 2)
+        .max(1);
+    let mut result = Ok(());
+    for generation in (end..=start).rev() {
+        let retired = retire_generation_lock(parent, gid, generation);
+        result = result.and(retired);
+    }
+    // Advance even if this batch encountered a malformed or still-live artifact.
+    cursor.rewind()?;
+    cursor.write_all(&(end - 1).to_le_bytes())?;
+    result
 }
 
 fn retire_generation_lock(parent: &Path, gid: u32, generation: u64) -> io::Result<()> {

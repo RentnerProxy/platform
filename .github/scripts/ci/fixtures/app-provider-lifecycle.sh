@@ -24,6 +24,7 @@ rustc --edition=2024 -C opt-level=s -C strip=symbols \
     core/tests/fixtures/app-manager/app.rs -o "$work/fixture-app"
 
 docker run --rm --network none --read-only --user 0:0 \
+    --add-host github.com:127.0.0.1 --cap-add NET_BIND_SERVICE \
     --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL \
     --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges \
     --tmpfs '/run:rw,exec,mode=0755,size=512m' \

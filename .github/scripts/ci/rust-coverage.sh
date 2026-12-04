@@ -58,6 +58,7 @@ if [[ ${1:-} == --privileged-app-ipc ]]; then
                 app_manager::ui::tests::privileged_web_socket_serves_generation_scoped_ui
         '
     "${runner[@]}" \
+        --add-host github.com:127.0.0.1 --cap-add NET_BIND_SERVICE \
         --tmpfs /var/lib/rentnerproxy:rw,exec,mode=0755,size=128m \
         --tmpfs /tmp:rw,mode=01777,size=128m \
         --mount "type=bind,source=$profiles/fixture-app,target=/fixture-app,readonly" \

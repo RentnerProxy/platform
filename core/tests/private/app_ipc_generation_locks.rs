@@ -108,3 +108,67 @@ fn retirement_preserves_unmarked_generations_and_rejects_linked_locks() {
     assert!(linked.is_symlink());
     assert_eq!(fs::read(guard).unwrap(), b"preserve");
 }
+
+#[test]
+fn retirement_advances_past_a_full_batch_of_preserved_generations() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let scratch = tempfile::tempdir_in("/run").unwrap();
+    let app_root = scratch.path();
+    let uid = 20_018;
+    let parent = app_root.join(uid.to_string());
+    retry_lock(|| create_checked_directory(&parent, uid, 0o710));
+
+    let generation = MAX_OLDER_GENERATION_LOCKS_PER_STOP + 8;
+    for existing in 8..generation {
+        DirBuilder::new()
+            .mode(0o700)
+            .create(parent.join(existing.to_string()))
+            .unwrap();
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(parent.join(format!(".{existing}.lock")))
+            .unwrap();
+        fs::write(parent.join(format!("unrelated-{existing}")), b"preserve").unwrap();
+    }
+    let older = parent.join(".1.lock");
+    drop(retry_lock(|| {
+        lock_generation(&parent, &parent.join("1"), uid, 1)
+    }));
+    let unrelated = parent.join("unrelated-8");
+    let linked = parent.join(".4.lock");
+    unix_fs::symlink(&unrelated, &linked).unwrap();
+    let future = parent.join(format!(".{}.lock", generation + 1));
+    drop(retry_lock(|| {
+        lock_generation(
+            &parent,
+            &parent.join((generation + 1).to_string()),
+            uid,
+            generation + 1,
+        )
+    }));
+
+    retire_generation_locks(app_root, uid, generation).unwrap();
+    assert!(
+        older.is_file(),
+        "the first pass must stop at its scan budget"
+    );
+    assert!(
+        retire_generation_locks(app_root, uid, generation).is_err(),
+        "the second pass must reach and report the unsafe older lock"
+    );
+    assert!(
+        !older.exists(),
+        "an unsafe entry must not stall older cleanup"
+    );
+    for existing in 8..generation {
+        assert!(parent.join(existing.to_string()).is_dir());
+        assert!(parent.join(format!(".{existing}.lock")).is_file());
+    }
+    assert!(linked.is_symlink());
+    assert!(future.is_file());
+    assert_eq!(fs::read(unrelated).unwrap(), b"preserve");
+}

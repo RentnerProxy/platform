@@ -340,7 +340,10 @@ pub(crate) fn lifecycle_packages(
         .zip(archives)
         .map(|(v, bytes)| {
             installer
-                .prepare(&catalog, ID, v, PackageSource::Catalog(None), |_| {
+                .prepare(&catalog, ID, v, PackageSource::Catalog(None), |asset| {
+                    // Serve the original signed archive again when the fixture retires its cache.
+                    let url = reqwest::Url::parse(&asset.url).unwrap();
+                    files.insert(url.path().trim_start_matches('/').into(), bytes.clone());
                     Ok(io::Cursor::new(bytes))
                 })
                 .unwrap()

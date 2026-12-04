@@ -342,16 +342,28 @@ impl Manager {
             slot.acknowledge_fence();
             self.journal.save(id, slot)?;
         }
-        Self::prune_generation_locks(uid, generation);
+        Self::prune_generation_locks(uid, generation).await;
         Ok(writer)
     }
 
-    fn prune_generation_locks(uid: u32, generation: u64) {
-        if let Err(error) = crate::app_ipc::filesystem::retire_generation_locks(
-            Path::new(crate::app_ipc::APP_ROOT),
-            uid,
-            generation,
-        ) {
+    async fn prune_generation_locks(uid: u32, generation: u64) {
+        // Dropping the cleanup at the drain deadline cancels queued blocking work.
+        // A running removal still owns the filesystem locks until it finishes.
+        let mut cleanup = JoinSet::new();
+        cleanup.spawn_blocking(move || {
+            crate::app_ipc::filesystem::retire_generation_locks(
+                Path::new(crate::app_ipc::APP_ROOT),
+                uid,
+                generation,
+            )
+        });
+        if let Err(error) = cleanup
+            .join_next()
+            .await
+            .expect("queued generation cleanup")
+            .map_err(io::Error::other)
+            .and_then(|result| result)
+        {
             eprintln!("Could not clean application generation locks: {error}");
         }
     }
@@ -1313,7 +1325,7 @@ impl Manager {
             broker?;
             database?;
             authority?;
-            Self::prune_generation_locks(uid, generation);
+            Self::prune_generation_locks(uid, generation).await;
             Ok(())
         }));
         self.draining.insert(task.id(), drain);
