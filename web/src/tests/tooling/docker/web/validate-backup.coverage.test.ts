@@ -222,12 +222,19 @@ async function fixture(database = true, mixedEncryption = false) {
     ])
     const root = fileURLToPath(new URL('../../../../../../', import.meta.url))
     const original = await coverageFixtureSource('docker/web/validate-backup.ts')
-    const source = original
-        .replace(/from\s*(['"])bun\1/gu, "from 'rentnerproxy-coverage-sql-fixture'")
-        .replace(
-            "'/usr/local/bin/rentnerproxy-controller',",
-            `${JSON.stringify(process.execPath)}, '--no-env-file', ${JSON.stringify(controller)},`,
+    const controllerCall =
+        /(\bBun\.spawn\s*\(\s*\[\s*)(['"])\/usr\/local\/bin\/rentnerproxy-controller\2\s*,/u
+    const withFixtureController = original.replace(
+        controllerCall,
+        (_match, call: string) =>
+            `${call}${JSON.stringify(process.execPath)}, '--no-env-file', ${JSON.stringify(controller)},`,
+    )
+    if (withFixtureController === original || controllerCall.test(withFixtureController))
+        throw new Error(
+            'Expected exactly one controller invocation in the backup validator fixture.',
         )
+    const source = withFixtureController
+        .replace(/from\s*(['"])bun\1/gu, "from 'rentnerproxy-coverage-sql-fixture'")
         .replaceAll('/opt/rentnerproxy/web/web/drizzle', migrations.replaceAll('\\', '/'))
         .replace(
             /(from ['"])\.\.\/\.\.\/(web\/src\/[^'"]+)(['"])/gu,
