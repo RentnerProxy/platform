@@ -25,6 +25,20 @@ if [[ ${1:-} == --container || ${1:-} == --gates || ${1:-} == --migrations || ${
     trap 'stop_postgres' EXIT
     gosu postgres "$postgres/pg_ctl" --pgdata="$database" --log="$database/server.log" --wait --timeout=15 \
         --options='-c listen_addresses= -c unix_socket_directories=/var/run/postgresql,/run/rentnerproxy/app-db -c hba_file=/fixture/pg_hba.conf -c ident_file=/fixture/pg_ident.conf' start >/dev/null
+
+    psql=(gosu postgres "$postgres/psql" --no-psqlrc --no-password --host=/var/run/postgresql --set=ON_ERROR_STOP=1)
+    "${psql[@]}" --username=postgres --dbname=postgres \
+        --command='CREATE ROLE rentnerproxy LOGIN' \
+        --command='CREATE DATABASE rentnerproxy OWNER rentnerproxy' >/dev/null
+    migrations=()
+    for migration in /fixture/drizzle/*.sql; do
+        migrations+=(--file="$migration")
+    done
+    "${psql[@]}" --username=rentnerproxy --dbname=rentnerproxy --single-transaction \
+        --command='CREATE SCHEMA rentnerproxy' "${migrations[@]}" >/dev/null
+    "${psql[@]}" --username=postgres --dbname=rentnerproxy --single-transaction \
+        --file=/fixture/ui-authority.sql >/dev/null
+
     if [[ $1 == --container ]]; then
         /app-tests --ignored --exact app_manager::tests::lifecycle::published_greeting::privileged_published_greeting_lifecycle --nocapture
         test -s "$RP_GREETING_LIFECYCLE_REPORT"
@@ -154,6 +168,8 @@ run_fixture() {
         --tmpfs "/var/lib/rentnerproxy:rw,exec,mode=0711,size=$state" \
         --mount "type=bind,source=$app_tests,target=/app-tests,readonly" \
         "${controller_mount[@]}" \
+        --mount "type=bind,source=$PWD/web/drizzle,target=/fixture/drizzle,readonly" \
+        --mount "type=bind,source=$PWD/docker/production/apps/ui-authority.sql,target=/fixture/ui-authority.sql,readonly" \
         --mount "type=bind,source=$fixture_script,target=/fixture/run.sh,readonly" \
         --mount "type=bind,source=$PWD/docker/production/apps/pg_hba.conf,target=/fixture/pg_hba.conf,readonly" \
         --mount "type=bind,source=$PWD/docker/production/apps/pg_ident.conf,target=/fixture/pg_ident.conf,readonly" \

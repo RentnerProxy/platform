@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::{PermissionsExt, chown},
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::process::{Child, Command as Process};
 
@@ -31,28 +31,18 @@ const APP_API_SOCKET: &str = "/run/rentnerproxy/app-api/web.sock";
 const APP_UI_SOCKET: &str = "/run/rentnerproxy/app-ui/web.sock";
 const PERSISTED_GREETING: &str = "Gude from the published Greeting fixture!";
 const NO_PROXY: &str = "raw.githubusercontent.com,github.com,127.0.0.1";
+const UI_ORIGIN: &str = "https://fixture.invalid";
+const OWNER_SESSION: &str = "bb32a892-7150-4afa-a5c2-60c95eb99bbc";
 static NEXT_IDEMPOTENCY_KEY: AtomicUsize = AtomicUsize::new(1);
 
 async fn send_ui(method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
     let bytes = body.map_or_else(Vec::new, |value| serde_json::to_vec(value).unwrap());
-    let idempotency = if path.contains("/operations/") {
-        format!(
-            "Idempotency-Key: fixture-{}\r\n",
-            NEXT_IDEMPOTENCY_KEY.fetch_add(1, Ordering::Relaxed)
-        )
+    let headers = if body.is_some() {
+        "Content-Type: application/json\r\n"
     } else {
-        String::new()
+        ""
     };
-    let headers = format!(
-        "{}{}",
-        if body.is_some() {
-            "Content-Type: application/json\r\n"
-        } else {
-            ""
-        },
-        idempotency,
-    );
-    crate::app_manager::ui::tests::fixture_request(method, path, &headers, &bytes).await
+    crate::app_manager::ui::tests::fixture_request(method, path, headers, &bytes).await
 }
 
 async fn catalog_view() -> Value {
@@ -140,16 +130,126 @@ async fn post_lifecycle(request: &Value) {
     assert_eq!(body["status"], "pending");
 }
 
+async fn mint_greeting_frame(installation_id: &str, generation: u64) -> String {
+    let (status, metadata) = send_ui(
+        "GET",
+        &format!("/v1/apps/{installation_id}/{generation}/metadata"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{metadata}");
+    assert_eq!(metadata["appId"], APP_ID);
+    assert_eq!(metadata["installationId"], installation_id);
+    assert_eq!(metadata["generation"], generation);
+    let uid = metadata["uid"].as_u64().unwrap();
+    assert!((20_000..=59_999).contains(&uid));
+    // The test's lifecycle authority stub does not write the web database. Mirror the
+    // already-published native generation so the fixture call uses the real peer policy.
+    let mut child = Process::new("gosu")
+        .args([
+            "postgres",
+            "/usr/lib/postgresql/18/bin/psql",
+            "--no-psqlrc",
+            "--no-password",
+            "--host=/var/run/postgresql",
+            "--username=rentnerproxy",
+            "--dbname=rentnerproxy",
+            "--quiet",
+            "--set=ON_ERROR_STOP=1",
+            "--single-transaction",
+            "--file=-",
+        ])
+        .arg(format!("--set=session={OWNER_SESSION}"))
+        .arg(format!("--set=installation={installation_id}"))
+        .arg(format!("--set=app={APP_ID}"))
+        .arg(format!("--set=uid={uid}"))
+        .arg(format!("--set=generation={generation}"))
+        .arg(format!("--set=permissions={}", metadata["permissionKeys"]))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(include_bytes!(
+            "published_greeting/ui-authority-fixture.sql"
+        ))
+        .await
+        .unwrap();
+    let output = child.wait_with_output().await.unwrap();
+    assert!(
+        output.status.success(),
+        "could not publish Greeting fixture authorization: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expires_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 600_000;
+    let (status, frame) = send_ui(
+        "POST",
+        "/v1/frames/mint",
+        Some(&json!({
+            "installationId": installation_id,
+            "generation": generation,
+            "sessionId": OWNER_SESSION,
+            "expiresAt": expires_at,
+            "origin": UI_ORIGIN,
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{frame}");
+    frame["frameToken"].as_str().unwrap().to_owned()
+}
+
+async fn invoke_greeting(
+    installation_id: &str,
+    generation: u64,
+    frame: &str,
+    operation: &str,
+    payload: Value,
+) -> (u16, Value) {
+    send_ui(
+        "POST",
+        &format!("/v1/apps/{installation_id}/{generation}/operations/{operation}"),
+        Some(&json!({
+            "sessionId": OWNER_SESSION,
+            "idempotencyKey": format!("fixture-{}", NEXT_IDEMPOTENCY_KEY.fetch_add(1, Ordering::Relaxed)),
+            "binding": {"kind": "frame", "token": frame, "origin": UI_ORIGIN},
+            "payload": payload,
+        })),
+    ).await
+}
+
 async fn read_greeting(installation_id: &str, generation: u64) -> String {
-    let read_path = format!("/v1/apps/{installation_id}/{generation}/operations/get-greeting");
-    let (status, value) = send_ui("POST", &read_path, Some(&json!({}))).await;
+    let frame = mint_greeting_frame(installation_id, generation).await;
+    let (status, value) = invoke_greeting(
+        installation_id,
+        generation,
+        &frame,
+        "get-greeting",
+        json!({}),
+    )
+    .await;
     assert_eq!(status, 200, "{value}");
     value["greeting"].as_str().unwrap().to_owned()
 }
 
 async fn save_greeting(installation_id: &str, generation: u64, greeting: &str) {
-    let save_path = format!("/v1/apps/{installation_id}/{generation}/operations/save-greeting");
-    let (status, value) = send_ui("POST", &save_path, Some(&json!({"greeting": greeting}))).await;
+    let frame = mint_greeting_frame(installation_id, generation).await;
+    let (status, value) = invoke_greeting(
+        installation_id,
+        generation,
+        &frame,
+        "save-greeting",
+        json!({"greeting": greeting}),
+    )
+    .await;
     assert_eq!(status, 200, "{value}");
     assert_eq!(value["greeting"], greeting);
 }
@@ -188,6 +288,12 @@ async fn start_manager(
         .arg("--app-manager")
         .arg(config)
         .env(crate::config::CONTROLLER_TOKEN_FILE_ENV, token)
+        .env_remove("APP_ENCRYPTION_KEY")
+        .env(
+            "APP_ENCRYPTION_KEY_FILE",
+            config.with_file_name("app-ui-key"),
+        )
+        .env("PUBLIC_ORIGIN", UI_ORIGIN)
         .env("NO_PROXY", NO_PROXY)
         .env("no_proxy", NO_PROXY)
         .kill_on_drop(true)
@@ -292,6 +398,13 @@ impl InstallerFixture {
         let token = work.path().join("controller-token");
         fs::write(&token, b"local-lifecycle-fixture").unwrap();
         fs::set_permissions(&token, fs::Permissions::from_mode(0o400)).unwrap();
+        let frame_key = work.path().join("app-ui-key");
+        fs::write(
+            &frame_key,
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [42; 32]),
+        )
+        .unwrap();
+        fs::set_permissions(&frame_key, fs::Permissions::from_mode(0o400)).unwrap();
         let config = work.path().join("installer.json");
         fs::write(
             &config,
