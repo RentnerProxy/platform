@@ -430,6 +430,7 @@ test('resets native bad input with an empty value and keeps the number field foc
     await apply(store, [
         [3, '7', 'values', { ...savedValues, interval: null }],
         [3, '10', 'required', false],
+        [3, '10', 'value', 10],
     ])
 
     const interval = input('interval')
@@ -460,8 +461,51 @@ test('resets native bad input with an empty value and keeps the number field foc
 
     await type(interval, '90')
     await type(interval, '')
+    expect(interval.value).toBe('')
     expect(onEvent).toHaveBeenLastCalledWith('10', 'change', { value: null })
     expect(button('Discard')).toBeUndefined()
+})
+
+test('preserves empty number values both inside and outside a form', async () => {
+    const store = createRemoteUiStore()
+    await render(<RemoteAppView store={store} onEvent={onEvent} />)
+    expect(await apply(store, [[0, '~', dialog, 0]])).toBe(true)
+    await click(button('Settings'))
+    expect(
+        await apply(store, [
+            [3, '10', 'required', false],
+            [3, '10', 'value', 10],
+            [
+                0,
+                '~',
+                element('20', 'ui-number-field', {
+                    properties: { name: 'standalone', label: 'Standalone', value: null },
+                    eventListeners: { change: true },
+                }),
+                1,
+            ],
+        ]),
+    ).toBe(true)
+
+    expect(input('interval').value).toBe('60')
+    await type(input('interval'), '')
+    expect(input('interval').value).toBe('')
+    await click(button('Save'))
+    expect(onEvent).toHaveBeenLastCalledWith('7', 'submit', {
+        values: { ...savedValues, interval: null },
+        version: 'v1',
+    })
+
+    const standalone = input('standalone')
+    expect(standalone.value).toBe('')
+    expect(await apply(store, [[3, '20', 'value', 20]])).toBe(true)
+    expect(standalone.value).toBe('20')
+    await type(standalone, '')
+    expect(standalone.value).toBe('')
+    expect(onEvent).toHaveBeenLastCalledWith('20', 'change', { value: null })
+    await type(standalone, '30')
+    expect(await apply(store, [[3, '20', 'value', null]])).toBe(true)
+    expect(standalone.value).toBe('')
 })
 
 test('fills the host action dialog with the app dialog instead of opening a second one', async () => {
