@@ -1,4 +1,5 @@
 import type { AppUiSlot, AppUiSummary } from '@/lib/AppUi/contract.ts'
+import { appPageRoute, isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 import {
     createRemoteUiStore,
     type RemoteUiEvent,
@@ -76,9 +77,12 @@ type Entry = PooledFrame & {
 
 const opening: PooledFrameState = { phase: 'opening' }
 
+export function appFramePermissionScope({ permissionKeys }: Pick<AppUiSummary, 'permissionKeys'>) {
+    return [...new Set(permissionKeys)].toSorted().join(' ')
+}
+
 /**
- * One key per document: the session, app generation, slot, host, action and route it
- * starts on. A frame opened for one action never shows up in the dialog of another.
+ * One key per document, including the permissions it starts with and the surface it was opened for.
  */
 export function appFrameKey({
     sessionId,
@@ -92,6 +96,7 @@ export function appFrameKey({
         sessionId,
         app.installationId,
         app.generation,
+        appFramePermissionScope(app),
         slot ?? null,
         hostId ?? null,
         hostActionId ?? null,
@@ -104,6 +109,23 @@ function appKey({
     generation,
 }: Pick<AppUiSummary, 'installationId' | 'generation'>) {
     return `${installationId}:${generation}`
+}
+
+function allowsFrame(entry: Entry, app: AppUiSummary): boolean {
+    const { hostActionId, route, slot } = entry.request
+    const visibleRoute = entry.view()?.route ?? route
+    if (
+        !isAppUiRouteAllowed(app, route, hostActionId) ||
+        !isAppUiRouteAllowed(app, visibleRoute, hostActionId)
+    )
+        return false
+    if (hostActionId !== undefined) {
+        const action = app.hostActions.find(({ id }) => id === hostActionId)
+        return action !== undefined && (entry.viewRef !== null || action.route === route)
+    }
+    if (slot === 'navigation' || slot === 'search')
+        return appPageRoute(app, visibleRoute, slot === 'search' ? slot : undefined) !== undefined
+    return slot === undefined || app.slots.includes(slot)
 }
 
 export function createAppFramePool({
@@ -126,12 +148,16 @@ export function createAppFramePool({
         entry.timer = undefined
     }
 
-    function close(entry: Entry) {
+    function close(entry: Entry, revoked = false) {
         if (entries.get(entry.nonce) !== entry) return
         stopTimer(entry)
         entries.delete(entry.nonce)
         entry.viewRef = null
         entry.bridge = null
+        if (revoked) {
+            entry.current = { phase: 'ended', reason: 'revoked' }
+            for (const listener of entry.listeners) listener()
+        }
         changed()
     }
 
@@ -247,6 +273,21 @@ export function createAppFramePool({
         connect(frame: PooledFrame, bridge: PooledFrameConnection | null) {
             const entry = entryOf(frame)
             if (entry) entry.bridge = bridge
+        },
+
+        /** Retires frames whose document or access no longer matches the current inventory. */
+        prune(sessionId: string | null, apps: readonly AppUiSummary[]) {
+            const inventory = new Map(apps.map((app) => [appKey(app), app]))
+            for (const entry of entries.values()) {
+                const app = inventory.get(appKey(entry.request.app))
+                if (
+                    entry.request.sessionId !== sessionId ||
+                    !app ||
+                    appFramePermissionScope(entry.request.app) !== appFramePermissionScope(app) ||
+                    !allowsFrame(entry, app)
+                )
+                    close(entry, true)
+            }
         },
 
         /** Closes every frame, for example when the session ends. */

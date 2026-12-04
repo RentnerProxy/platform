@@ -1,6 +1,9 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
-import type { AppUiOperationPolicy } from '@/server/AppRuntime/ui/transport.server.ts'
+import type {
+    AppUiOperationCall,
+    AppUiOperationPolicy,
+} from '@/server/AppRuntime/ui/transport.server.ts'
 
 const capability = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' } as const
 const identity = {
@@ -10,6 +13,7 @@ const identity = {
     uid: 20_001,
 }
 const events: string[] = []
+const forwardedKeys: (string | null)[] = []
 let policy: AppUiOperationPolicy
 let appResult: unknown
 let grants: string[]
@@ -21,10 +25,14 @@ let revokedAtFinalRead: boolean
 const realAuthority = await import('@/server/AppRuntime/authority.server.ts')
 const realServices = await import('@/server/AppRuntime/services.server.ts')
 const realTransport = await import('@/server/AppRuntime/ui/transport.server.ts')
+const env = await import('@/server/env.server.ts')
 
 void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
     ...realAuthority,
-    readAppUiActorInTransaction: () => Promise.resolve({}),
+    readAppUiActorInTransaction: (_transaction: unknown, sessionId: string) =>
+        Promise.resolve({
+            session: { userId: sessionId === 'other-user-session' ? 'user-b' : 'user-a' },
+        }),
     readAppUiPrincipalInTransaction: (
         _transaction: unknown,
         _identity: unknown,
@@ -57,14 +65,10 @@ void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
     appUiEnabled: () => true,
     nativeAppUi: () => Promise.resolve({ ...identity }),
     nativeAppUiPolicy: () => Promise.resolve(policy),
-    nativeAppUiCall: () => {
-        events.push('call')
-        afterCall()
-        return Promise.resolve(appResult)
-    },
 }))
 
-const { executeAppUiCall } = await import('@/server/AppRuntime/ui/access.server.ts')
+const { executeAppUiCall, runAppUiOperation } =
+    await import('@/server/AppRuntime/ui/access.server.ts')
 
 const input = {
     installationId: 'monitoring',
@@ -75,19 +79,60 @@ const input = {
     idempotencyKey: 'ui-call',
     payload: {},
 }
-const run = () =>
-    executeAppUiCall('session', input, identity, AbortSignal.timeout(1_000)) as Promise<unknown>
+const run = (call = input) =>
+    executeAppUiCall('session', call, identity, AbortSignal.timeout(1_000)) as Promise<unknown>
+const runDirect = (call: AppUiOperationCall, sessionId = 'second-session') =>
+    runAppUiOperation(
+        sessionId,
+        { ...identity, installationId: call.installationId, generation: call.generation },
+        policy,
+        call,
+        AbortSignal.timeout(1_000),
+    )
 const results = { capability, listField: 'hosts', resourceIdField: 'hostId' }
 const page = { hosts: [{ hostId: 'host-a' }, { hostId: 'host-b' }] }
 
 beforeEach(() => {
     events.length = 0
+    forwardedKeys.length = 0
     policy = { permissionKey: 'monitoring-read', results }
     appResult = page
     grants = ['host-a']
     platformPermissions = [PERMISSIONS.APP_ACCESS, PERMISSIONS.PROXY_HOSTS_VIEW]
     afterCall = () => undefined
     revokedAtFinalRead = false
+    spyOn(env, 'getAppEncryptionKey').mockReturnValue(Buffer.alloc(32, 24))
+    const fetchCall = (_input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
+        events.push('call')
+        forwardedKeys.push(new Headers(init?.headers).get('idempotency-key'))
+        afterCall()
+        return Promise.resolve(Response.json(appResult))
+    }
+    spyOn(globalThis, 'fetch').mockImplementation(
+        Object.assign(fetchCall, { preconnect: fetch.preconnect }),
+    )
+})
+
+afterEach(() => {
+    mock.restore()
+})
+
+test('scopes the forwarded key and keeps it stable across call paths and sessions for one user', async () => {
+    await run()
+    await run({ ...input, requestId: 'ui-retry' })
+    const { installationId, generation, operationId, idempotencyKey, payload } = input
+    await runDirect({ installationId, generation, operationId, idempotencyKey, payload })
+    await runDirect(input, 'other-user-session')
+    await runDirect({ ...input, installationId: 'other-installation' })
+    await runDirect({ ...input, generation: 2 })
+    await runDirect({ ...input, operationId: 'get-details' })
+    await runDirect({ ...input, idempotencyKey: 'second-call' })
+
+    const [frameKey, retryKey, directKey, ...differentKeys] = forwardedKeys
+    for (const key of forwardedKeys) expect(key).toMatch(/^[a-f0-9]{64}$/u)
+    expect(frameKey).toBe(retryKey)
+    expect(frameKey).toBe(directKey)
+    expect(new Set([frameKey, ...differentKeys]).size).toBe(6)
 })
 
 describe('executeAppUiCall result filtering', () => {
@@ -125,7 +170,7 @@ describe('executeAppUiCall result filtering', () => {
         policy = { permissionKey: 'monitoring-read' }
         appResult = { ...page, total: 99, nested: { anything: [1, 2] } }
         const answer = await run()
-        expect(answer).toBe(appResult)
+        expect(answer).toEqual(appResult)
         expect(events).not.toContain('principal:grants')
     })
 })

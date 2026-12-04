@@ -1,8 +1,10 @@
 import '@tanstack/react-start/server-only'
 
+import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { APP_HOST_TABLE } from '@/config/app-extensions.config.ts'
 import type { AppUiPayload } from '@/lib/AppUi/contract.ts'
+import { getAppEncryptionKey } from '@/server/env.server.ts'
 
 import {
     appCapabilitySchema,
@@ -120,8 +122,10 @@ const appUiPayload = z.custom<AppUiPayload>(
         !Array.isArray(value) &&
         isAppWireJson(value),
 )
-const appUiCallInput = appUiBinding.extend({
+export const appUiFrameProof = appUiBinding.extend({
     frameToken: z.string().regex(appUiTokenPattern),
+})
+const appUiCallInput = appUiFrameProof.extend({
     requestId: appRecordId,
     operationId: appRecordId,
     idempotencyKey: appRecordId,
@@ -274,13 +278,27 @@ export function nativeAppUiPolicy(input: Binding & { operationId: string }, sign
     return nativeAppRuntimeJson(operationPolicy, path, signal)
 }
 
-export function nativeAppUiCall(input: AppUiOperationCall, signal: AbortSignal) {
+export function nativeAppUiCall(input: AppUiOperationCall, userId: string, signal: AbortSignal) {
+    const key = getAppEncryptionKey()
+    if (!key) throw uiProblems.unavailable
+    const idempotencyKey = createHmac('sha256', key)
+        .update(
+            JSON.stringify([
+                'app-ui-idempotency:v1',
+                userId,
+                input.installationId,
+                input.generation,
+                input.operationId,
+                input.idempotencyKey,
+            ]),
+        )
+        .digest('hex')
     const path = nativePath(input) + '/operations/' + input.operationId
     return nativeAppRuntimeJson(appUiPayload, path, signal, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'Idempotency-Key': input.idempotencyKey,
+            'Idempotency-Key': idempotencyKey,
         },
         body: JSON.stringify(input.payload),
     })

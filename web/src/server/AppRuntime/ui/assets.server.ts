@@ -1,13 +1,15 @@
 import '@tanstack/react-start/server-only'
 
 import { z } from 'zod'
-import { appUiAssetPolicy, appUiAssetType } from '@/lib/AppUi/asset-policy.ts'
+import { APP_UI_ASSET_LEASE_MS } from '@/config/app-ui.config.ts'
+import { appUiAssetHeaders, appUiAssetType } from '@/lib/AppUi/asset-policy.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import {
     decodeBase64Url,
     decryptSecret,
     encryptSecret,
 } from '@/server/Auth/Core/encryption.server.ts'
+import { getValkeyClient } from '@/server/Valkey/client.server.ts'
 import { appGenerationSchema, appIdSchema, appRecordId, appUidSchema } from '../contract.ts'
 import { authorizeAppUi } from './access.server.ts'
 import {
@@ -26,12 +28,14 @@ const frameGrant = z.strictObject({
     document: z.string().refine(validUiPackagePath),
     sessionId: z.uuid(),
     expiresAt: z.number().int().positive(),
+    assetLease: z.strictObject({ id: z.uuid(), bootstrapExpiresAt: z.number().int() }).optional(),
 })
 
 type FrameGrantUse = 'asset' | 'rpc'
 
 function frameContext(origin: string, use: FrameGrantUse): string {
-    return 'app-ui-frame:v1:' + use + ':' + origin
+    // Older asset URLs had no short lease. Existing RPC grants keep their original binding.
+    return 'app-ui-frame:' + (use === 'asset' ? 'v2:' : 'v1:') + use + ':' + origin
 }
 
 async function sealFrameGrant(plaintext: string, origin: string, use: FrameGrantUse) {
@@ -49,6 +53,7 @@ export async function appUiFrameSource(
 ) {
     const { appId, installationId, generation, uid } = app
     const document = app.entrypoint.slice('ui/'.length)
+    const expiresAt = sessionExpiresAt.getTime()
     const plaintext = JSON.stringify({
         appId,
         installationId,
@@ -56,7 +61,11 @@ export async function appUiFrameSource(
         uid,
         document,
         sessionId,
-        expiresAt: sessionExpiresAt.getTime(),
+        expiresAt,
+        assetLease: {
+            id: crypto.randomUUID(),
+            bootstrapExpiresAt: Math.min(expiresAt, Date.now() + APP_UI_ASSET_LEASE_MS),
+        },
     })
     const [assetToken, frameToken] = await Promise.all([
         sealFrameGrant(plaintext, origin, 'asset'),
@@ -97,6 +106,33 @@ export async function requireAppUiFrameGrant(
     return grant
 }
 
+function assetLeaseKey(id: string): string {
+    return 'rentnerproxy:app-ui:asset-lease:' + id
+}
+
+/** The authenticated frame parent may renew the same URL without reloading the document. */
+export async function renewAppUiAssetLease(
+    token: string,
+    binding: { installationId: string; generation: number },
+    sessionId: string,
+    origin: string,
+    signal: AbortSignal,
+): Promise<boolean> {
+    const grant = await requireAppUiFrameGrant(token, binding, sessionId, origin)
+    if (!grant.assetLease) return false
+    await authorizeAppUi(sessionId, grant, signal)
+    signal.throwIfAborted()
+    const ttl = Math.min(APP_UI_ASSET_LEASE_MS, grant.expiresAt - Date.now())
+    if (ttl <= 0) return false
+    const result = await getValkeyClient()?.send('SET', [
+        assetLeaseKey(grant.assetLease.id),
+        '1',
+        'PX',
+        String(ttl),
+    ])
+    return result === 'OK'
+}
+
 export async function serveAppUiAsset(
     request: Request,
     url: URL,
@@ -109,22 +145,20 @@ export async function serveAppUiAsset(
     const path = parts.join('/')
     if (!token || !validUiPackagePath(path)) throw uiProblems.missing
     const grant = await readFrameGrant(token, origin, 'asset')
-    if (!grant) throw uiProblems.missing
+    if (!grant?.assetLease) throw uiProblems.missing
     const document = path === grant.document
     const contentType = appUiAssetType(request, path, document)
     if (!contentType) throw uiProblems.forbidden
     if (document && (await readDocumentSessionId()) !== grant.sessionId) throw uiProblems.forbidden
+    const { bootstrapExpiresAt, id } = grant.assetLease
+    if (
+        bootstrapExpiresAt <= Date.now() &&
+        (await getValkeyClient()?.get(assetLeaseKey(id))) !== '1'
+    )
+        throw uiProblems.missing
     await authorizeAppUi(grant.sessionId, grant, signal)
     const response = await nativeAppUiAsset(grant, path, signal)
     return new Response(response.body, {
-        headers: {
-            'Content-Type': contentType,
-            'Content-Security-Policy': appUiAssetPolicy(origin, token),
-            'Cache-Control': 'private, no-store',
-            'X-Content-Type-Options': 'nosniff',
-            'Referrer-Policy': 'no-referrer',
-            ...(!document && { 'Access-Control-Allow-Origin': 'null' }),
-            ...(origin.startsWith('https:') && { 'Strict-Transport-Security': 'max-age=31536000' }),
-        },
+        headers: appUiAssetHeaders(origin, token, contentType, document),
     })
 }

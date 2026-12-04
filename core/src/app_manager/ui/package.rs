@@ -12,7 +12,7 @@ use std::{
 
 use jsonschema::{Draft, PatternOptions, Validator};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::{
     app_install::{StagedPackage, UI_ASSET_LIMIT, UI_DOCUMENT_LIMIT, parse_ui_api},
@@ -32,6 +32,7 @@ const MAX_PATTERN_BYTES: usize = 1024;
 const MAX_PATTERN_ENGINE_BYTES: usize = 32 * 1024;
 const MAX_NATIVE_PRESENTATION_BYTES: usize = 8 * 1024;
 const MAX_EXTENSIONS_BYTES: usize = 8 * 1024;
+const MAX_APP_CURSOR_LENGTH: usize = 256;
 
 #[cfg(test)]
 #[path = "../../../tests/private/app_ui_package.rs"]
@@ -361,33 +362,38 @@ fn read_operation(
     {
         return None;
     }
-    let response_schema = content_schema(document, &post["responses"]["200"])?;
-    if let Some(results) = &access.results
-        && (!valid_field(&results.list_field)
+    let mut response_schema = expand(
+        document,
+        content_schema(document, &post["responses"]["200"])?,
+    )?;
+    if let Some(results) = &access.results {
+        if !valid_field(&results.list_field)
             || !valid_field(&results.resource_id_field)
             || !capabilities.contains(&results.capability)
-            || !filterable_response(document, response_schema, results))
-    {
-        return None;
+            || !filterable_response(&response_schema, results)
+        {
+            return None;
+        }
+        if let Some(cursor) = response_schema["properties"].get_mut("nextCursor") {
+            // Apply the platform bound alongside the app's declaration, including older packages.
+            *cursor = json!({
+                "allOf": [
+                    cursor.take(),
+                    { "minLength": 1, "maxLength": MAX_APP_CURSOR_LENGTH, "pattern": "^[A-Za-z0-9_-]+$" },
+                ],
+            });
+        }
     }
     Some(Operation {
         access,
         request: compile(document, content_schema(document, &post["requestBody"])?)?,
-        response: compile(document, response_schema)?,
+        response: compile_expanded(&response_schema)?,
     })
 }
 
 /// A filterable response is an object that holds only the list and an optional cursor, where the
 /// list items are objects that require the resource ID as a string.
-fn filterable_response(document: &Value, schema: &Value, results: &Results) -> bool {
-    let mut budget = Expansion {
-        nodes: MAX_SCHEMA_NODES,
-        bytes: MAX_SCHEMA_BYTES,
-        patterns: MAX_SCHEMA_PATTERNS,
-    };
-    let Some(schema) = expand_schema(document, schema, &mut budget, 0) else {
-        return false;
-    };
+fn filterable_response(schema: &Value, results: &Results) -> bool {
     let composed = |schema: &Value| {
         ["allOf", "anyOf", "oneOf"]
             .iter()
@@ -397,7 +403,7 @@ fn filterable_response(document: &Value, schema: &Value, results: &Results) -> b
         return false;
     };
     if schema["type"] != "object"
-        || composed(&schema)
+        || composed(schema)
         || schema["additionalProperties"] != false
         || properties
             .keys()
@@ -494,12 +500,19 @@ impl Access {
 }
 
 fn compile(document: &Value, schema: &Value) -> Option<Validator> {
+    compile_expanded(&expand(document, schema)?)
+}
+
+fn expand(document: &Value, schema: &Value) -> Option<Value> {
     let mut budget = Expansion {
         nodes: MAX_SCHEMA_NODES,
         bytes: MAX_SCHEMA_BYTES,
         patterns: MAX_SCHEMA_PATTERNS,
     };
-    let expanded = expand_schema(document, schema, &mut budget, 0)?;
+    expand_schema(document, schema, &mut budget, 0)
+}
+
+fn compile_expanded(schema: &Value) -> Option<Validator> {
     jsonschema::options()
         .with_draft(Draft::Draft202012)
         .with_pattern_options(
@@ -507,7 +520,7 @@ fn compile(document: &Value, schema: &Value) -> Option<Validator> {
                 .size_limit(MAX_PATTERN_ENGINE_BYTES)
                 .dfa_size_limit(MAX_PATTERN_ENGINE_BYTES),
         )
-        .build(&expanded)
+        .build(schema)
         .ok()
 }
 

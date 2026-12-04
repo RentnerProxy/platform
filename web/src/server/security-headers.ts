@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
 import { isCspNonce } from '@/lib/Security/cspNonce.ts'
+import { appUiPrivateResourceHeaders } from '@/lib/AppUi/asset-policy.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 
 function getAdminUiContentSecurityPolicy(nonce?: string, appUiOrigin?: string | null): string {
@@ -44,6 +45,7 @@ export function getAdminUiSecurityHeaders(
     appUiOrigin?: string | null,
 ): Record<string, string> {
     return {
+        ...(appUiOrigin ? appUiPrivateResourceHeaders : {}),
         'Content-Security-Policy': getAdminUiContentSecurityPolicy(nonce, appUiOrigin),
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',

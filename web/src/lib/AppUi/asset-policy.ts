@@ -1,5 +1,10 @@
 import { APP_UI_PREFIX } from './paths.ts'
 
+export const appUiPrivateResourceHeaders = {
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+} as const
+
 const script = { type: 'text/javascript; charset=utf-8', destination: 'script' }
 const mimeTypes = new Map([
     ['js', script],
@@ -32,6 +37,29 @@ export function appUiAssetPolicy(origin: string, token: string): string {
         'font-src ' + source,
         'sandbox allow-scripts',
     ].join('; ')
+}
+
+export function appUiAssetHeaders(
+    origin: string,
+    token: string,
+    contentType: string,
+    document: boolean,
+): HeadersInit {
+    return {
+        'Content-Type': contentType,
+        'Content-Security-Policy': appUiAssetPolicy(origin, token),
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        ...(document
+            ? appUiPrivateResourceHeaders
+            : {
+                  // A sandboxed document has an opaque origin even for its own package files.
+                  'Cross-Origin-Resource-Policy': 'cross-origin',
+                  'Access-Control-Allow-Origin': 'null',
+              }),
+        ...(origin.startsWith('https:') && { 'Strict-Transport-Security': 'max-age=31536000' }),
+    }
 }
 
 export function appUiAssetType(request: Request, path: string, document: boolean): string | null {

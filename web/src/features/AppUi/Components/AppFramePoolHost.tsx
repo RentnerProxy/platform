@@ -14,6 +14,7 @@ import { bindAppUiFrame } from '@/lib/AppUi/session.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import type { AppFramePool, AppFrameRequest, PooledFrame } from '../appFramePool.ts'
 import { showAppToast } from '../appUiToast.ts'
+import { useAppUiAssetLease, type RenewAppUiAssets } from '../Hooks/useAppUiAssetLease.ts'
 
 /** The document grant for a frame: its source and the token its operations carry. */
 type AppFrameOpening =
@@ -23,6 +24,7 @@ type AppFrameOpening =
 /** How the pool opens documents and runs operations; the platform, fixtures and tests differ. */
 export type AppFrameTransport = {
     readonly openSource: (request: AppFrameRequest, signal: AbortSignal) => Promise<AppFrameOpening>
+    readonly renewAssets?: RenewAppUiAssets | undefined
     readonly callApi: (
         call: Pick<AppUiApiRequest, 'requestId' | 'operationId' | 'idempotencyKey' | 'payload'> & {
             readonly installationId: string
@@ -73,12 +75,16 @@ function PooledFrameDocument({
     cancelDialog,
     refresh,
     openSource,
+    renewAssets,
     callApi,
 }: DialogHandlers & { readonly frame: PooledFrame; readonly pool: AppFramePool }) {
     const { locale } = useTranslationStore()
     const { app, slot, hostId } = frame.request
     const iframe = useRef<HTMLIFrameElement>(null)
     const [source, setSource] = useState<FrameSource>()
+    const { phase } = useSyncExternalStore(frame.subscribe, frame.state, frame.state)
+    const ended = phase === 'ended'
+    useAppUiAssetLease(app, phase === 'open' ? source?.frameToken : undefined, renewAssets)
     const refreshInventory = useEffectEvent(refresh)
     const open = useEffectEvent(openSource)
 
@@ -175,16 +181,16 @@ function PooledFrameDocument({
 
     useLayoutEffect(() => {
         const element = iframe.current
-        if (!element || !source) return
+        if (ended || !element || !source) return
         const session = bind(element, source)
         pool.connect(frame, session)
         return () => {
             pool.connect(frame, null)
             session.close()
         }
-    }, [frame, pool, source])
+    }, [ended, frame, pool, source])
 
-    return source ? (
+    return source && !ended ? (
         <iframe
             ref={iframe}
             src={source.url}

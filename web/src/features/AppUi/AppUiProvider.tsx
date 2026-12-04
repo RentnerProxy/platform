@@ -4,6 +4,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -20,6 +21,7 @@ import { ModalActionButton, ModalCancelButton } from '@/shared/Modal/Components/
 import { createAppFramePool, type AppFramePool } from './appFramePool.ts'
 import AppFramePoolHost, { type AppFrameTransport } from './Components/AppFramePoolHost.tsx'
 import { callAppUi } from '@/lib/AppUi/client.ts'
+import { renewAppUiAssets } from './appUiAssetLease.ts'
 import { listAppUisHandler, openAppUiHandler } from './middleware.ts'
 
 /** The platform's frame grants and operation gateway for pooled app frames. */
@@ -30,6 +32,7 @@ const platformTransport: AppFrameTransport = {
             signal,
         }),
     callApi: (data, signal) => callAppUi({ data, signal }),
+    renewAssets: renewAppUiAssets,
 }
 
 type DialogOutcome = 'confirmed' | 'cancelled'
@@ -113,6 +116,9 @@ export default function AppUiProvider({
         current?.settle(outcome)
     }, [])
     const { data, isError, isFetching, isPending, refetch } = inventory
+    useLayoutEffect(() => {
+        if (enabled) framePool.prune(sessionId, isError ? [] : (data ?? []))
+    }, [data, enabled, framePool, isError, sessionId])
     const refreshInventory = useCallback(() => {
         if (enabled) void refetch().catch(() => undefined)
     }, [enabled, refetch])

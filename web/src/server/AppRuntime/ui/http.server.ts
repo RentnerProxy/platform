@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import { SESSION_COOKIE_NAME } from '@/config/auth.config.ts'
+import { appUiPrivateResourceHeaders } from '@/lib/AppUi/asset-policy.ts'
 import { APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import { getSessionByTokenService } from '@/server/Auth/Access/sessions.service.ts'
 import { getPublicOrigin } from '@/server/env.server.ts'
@@ -16,6 +17,7 @@ async function requestSessionId(request: Request): Promise<string | undefined> {
 
 function safeResponseHeaders() {
     return {
+        ...appUiPrivateResourceHeaders,
         'Cache-Control': 'private, no-store',
         'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
         'X-Content-Type-Options': 'nosniff',

@@ -7,6 +7,7 @@ import type {
 } from '@/lib/HostMonitoring/Types/host-monitoring.types.ts'
 import type { HostMonitoringAppSummary } from '@/lib/HostMonitoring/Types/host-monitoring-app.types.ts'
 import type { AppUiHostTable, AppUiSummary } from '@/lib/AppUi/contract.ts'
+import type { AppFrameRequest } from '@/features/AppUi/appFramePool.ts'
 import BrowserCacheFields from '@/features/Admin/ProxyHostManagement/Components/BrowserCacheFields/index.tsx'
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -398,6 +399,7 @@ const watcherApp = {
     hostActions: [{ id: 'inspect', title: { en: 'Inspect', de: 'Prüfen' }, route: 'host' }],
 } satisfies AppUiSummary
 let appInventory: { apps: AppUiSummary[]; sessionId: string } | null = null
+const prewarmAppFrame = mock((_request: AppFrameRequest) => {})
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     ...appUiModule,
     useAppUi: () =>
@@ -409,6 +411,7 @@ await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
             refresh: async () => appInventory?.apps ?? [],
             openDialog: () => undefined,
             cancelDialog: () => undefined,
+            framePool: { prewarm: prewarmAppFrame },
         },
     useAppUiSlot: (slot: Parameters<typeof realUseAppUiSlot>[0]) =>
         slot === 'proxyHostTab' ? proxyHostTabApps : realUseAppUiSlot(slot),
@@ -420,6 +423,7 @@ const readAppHostTablesMock = mock(
 )
 await mock.module('@/features/AppUi/middleware.ts', () => ({
     listAppUisHandler: async () => [],
+    renewAppUiAssetsHandler: async () => true,
     openAppUiHandler: async () => ({
         ok: false,
         problem: {
@@ -749,6 +753,7 @@ beforeEach(() => {
     saveHostMonitoringPolicyMock.mockReset().mockResolvedValue(monitoringPolicy)
     proxyHostTabApps = []
     appInventory = null
+    prewarmAppFrame.mockClear()
     readAppHostTablesMock.mockReset().mockResolvedValue([])
     getHostMonitoringAppSummaryMock.mockReset().mockImplementation(async (ids) => ({
         status: 'available',
@@ -1400,6 +1405,61 @@ const watcherAnswer = (): AppUiHostTable[] => [
 ]
 
 describe('ProxyHost app extensions', () => {
+    test('prewarms only the row action the user hovers or focuses', async () => {
+        appInventory = {
+            apps: [
+                {
+                    ...watcherApp,
+                    uiBridgeVersion: '1.3.0',
+                    hostActions: [
+                        ...watcherApp.hostActions,
+                        { id: 'details', title: 'Details', route: 'host' },
+                        { id: 'history', title: 'History', route: 'host' },
+                        { id: 'summary', title: 'Summary', route: 'overview' },
+                    ],
+                },
+            ],
+            sessionId: 'session',
+        }
+        readAppHostTablesMock.mockResolvedValue(watcherAnswer())
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(
+            () => findButtonContaining('Open the app action for app.example.com') !== null,
+        )
+
+        const trigger = getButton('Open actions for app.example.com')
+        await act(async () => {
+            trigger.dispatchEvent(
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }),
+            )
+        })
+        await waitFor(() => document.querySelector('[role="menu"]') !== null)
+        expect(prewarmAppFrame).not.toHaveBeenCalled()
+
+        const inspect = getMenuItem('Inspect')
+        await act(async () => {
+            inspect.dispatchEvent(
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }),
+            )
+        })
+        expect(prewarmAppFrame.mock.calls.map(([frame]) => frame.hostActionId)).toEqual(['inspect'])
+
+        prewarmAppFrame.mockClear()
+        await act(async () => getMenuItem('History').focus())
+        expect(prewarmAppFrame).toHaveBeenCalledTimes(1)
+        expect(prewarmAppFrame).toHaveBeenCalledWith(
+            expect.objectContaining({ hostId: enabledHost.id, hostActionId: 'history' }),
+        )
+
+        prewarmAppFrame.mockClear()
+        await act(async () => {
+            getMenuItem('History').dispatchEvent(
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }),
+            )
+        })
+        expect(prewarmAppFrame.mock.calls.map(([frame]) => frame.hostActionId)).toEqual(['history'])
+    })
+
     test('adds the app column and offers its row action only for hosts the app covers', async () => {
         appInventory = { apps: [watcherApp], sessionId: 'session' }
         readAppHostTablesMock.mockResolvedValue(watcherAnswer())

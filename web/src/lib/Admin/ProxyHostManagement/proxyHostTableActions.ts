@@ -49,6 +49,7 @@ export function getProxyHostTableActionItems(
             label: action.label,
             id: `app:${action.key}`,
             onSelect: action.onSelect,
+            onIntent: action.onIntent,
             disabled: isPending,
         })
     }

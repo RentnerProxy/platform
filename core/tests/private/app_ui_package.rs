@@ -788,6 +788,35 @@ fn results_accept_referenced_response_schemas() {
 }
 
 #[test]
+fn results_apply_platform_cursor_bounds_to_existing_declarations() {
+    let operations = read_operations(&results_document(), &["read".into()], &capabilities());
+    let response = &operations["greeting"].response;
+    for cursor in [json!("c"), json!("Az0_-".repeat(51) + "x"), Value::Null] {
+        assert!(response.is_valid(&json!({"hosts": [], "nextCursor": cursor})));
+    }
+    for cursor in [
+        json!(""),
+        json!("x".repeat(257)),
+        json!("cursor="),
+        json!("cursor\n"),
+        json!("ç"),
+        json!(1),
+        json!({}),
+    ] {
+        assert!(!response.is_valid(&json!({"hosts": [], "nextCursor": cursor})));
+    }
+
+    let mut document = results_document();
+    response_schema(&mut document)["properties"]["nextCursor"] =
+        json!({"type": "string", "maxLength": 4});
+    let operations = read_operations(&document, &["read".into()], &capabilities());
+    let response = &operations["greeting"].response;
+    assert!(response.is_valid(&json!({"hosts": [], "nextCursor": "page"})));
+    assert!(!response.is_valid(&json!({"hosts": [], "nextCursor": "page2"})));
+    assert!(!response.is_valid(&json!({"hosts": [], "nextCursor": null})));
+}
+
+#[test]
 fn results_drop_operations_with_invalid_declarations() {
     let permissions = ["read".into()];
     assert!(

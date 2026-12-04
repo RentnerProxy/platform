@@ -11,7 +11,7 @@ import {
     requireAppRuntimeAuthorization,
     requireAppRuntimePermission,
 } from '../authority.server.ts'
-import { appRecordId } from '../contract.ts'
+import { appCursorSchema, appRecordId } from '../contract.ts'
 import { appRuntimeTransaction, withAppRuntimeErrors } from '../services.server.ts'
 import { AppRuntimeAuthorityError, type AppRuntimeIdentity } from '../Types/authority.types.ts'
 import { resolveNativePresentation } from './native-presentation.server.ts'
@@ -104,13 +104,22 @@ export async function activeAppUi(
     return found
 }
 
-export function authorizeAppUi(
+export async function authorizeAppUi(
+    sessionId: string,
+    app: AppRuntimeIdentity,
+    signal: AbortSignal,
+): Promise<readonly string[]> {
+    const { permissions } = await authorizeAppUiPrincipal(sessionId, app, signal)
+    return permissions
+}
+
+function authorizeAppUiPrincipal(
     sessionId: string,
     app: AppRuntimeIdentity,
     signal: AbortSignal,
     policy?: AppUiOperationPolicy,
     payload?: AppUiCallInput['payload'],
-): Promise<readonly string[]> {
+) {
     return withAppRuntimeErrors(() =>
         appRuntimeTransaction(signal, async (transaction) => {
             const actor = await readAppUiActorInTransaction(transaction, sessionId)
@@ -121,7 +130,7 @@ export function authorizeAppUi(
                 policy?.resource !== undefined,
             )
             if (policy) requireAppUiOperation(principal, policy, payload)
-            return principal.appPermissions
+            return { permissions: principal.appPermissions, userId: actor.session.userId }
         }),
     )
 }
@@ -168,10 +177,10 @@ export async function runAppUiOperation(
     call: AppUiOperationCall,
     signal: AbortSignal,
 ): Promise<AppUiPayload> {
-    await authorizeAppUi(sessionId, app, signal, policy, call.payload)
-    const result = await nativeAppUiCall(call, signal)
+    const { userId } = await authorizeAppUiPrincipal(sessionId, app, signal, policy, call.payload)
+    const result = await nativeAppUiCall(call, userId, signal)
     if (!policy.results) {
-        await authorizeAppUi(sessionId, app, signal, policy, call.payload)
+        await authorizeAppUiPrincipal(sessionId, app, signal, policy, call.payload)
         return result
     }
     return authorizeAndFilterAppUiResult(sessionId, app, signal, policy, policy.results, {
@@ -182,6 +191,7 @@ export async function runAppUiOperation(
 
 type AppUiResultsPolicy = NonNullable<AppUiOperationPolicy['results']>
 type AppUiResultsPrincipal = Parameters<typeof isAppRuntimeAuthorized>[0]
+const appUiNextCursor = appCursorSchema.nullable()
 
 /**
  * Keeps only the list items the principal may see. Anything but a plain object that holds the
@@ -204,6 +214,10 @@ export function filterAppUiResult(
         throw uiProblems.invalid
     const items: unknown = body[listField]
     if (!Array.isArray(items)) throw uiProblems.invalid
+    const cursor = Object.hasOwn(body, 'nextCursor')
+        ? appUiNextCursor.safeParse(body.nextCursor)
+        : undefined
+    if (cursor && !cursor.success) throw uiProblems.invalid
     const visible = items.filter((item: unknown) => {
         if (item === null || typeof item !== 'object' || Array.isArray(item)) return false
         const id = appRecordId.safeParse(
@@ -215,7 +229,7 @@ export function filterAppUiResult(
     })
     return {
         [listField]: visible,
-        ...(Object.hasOwn(body, 'nextCursor') && { nextCursor: body.nextCursor }),
+        ...(cursor && { nextCursor: cursor.data }),
     } as AppUiPayload
 }
 

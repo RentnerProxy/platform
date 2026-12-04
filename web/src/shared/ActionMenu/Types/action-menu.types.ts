@@ -1,4 +1,5 @@
 import type { MenuItem } from '@rentnerkev/menu'
+import type { FocusEvent, PointerEvent } from 'react'
 
 export interface ActionMenuItem {
     readonly id: string
@@ -7,6 +8,7 @@ export interface ActionMenuItem {
     readonly disabled?: boolean
     readonly label: string
     readonly onSelect: () => void
+    readonly onIntent?: (() => void) | undefined
 }
 
 export interface ActionMenuProps {
@@ -25,5 +27,6 @@ export interface ActionMenuLogicResult {
     readonly handler: {
         readonly handleOpenChange: (open: boolean) => void
         readonly handleAction: (id: string) => void
+        readonly handleItemIntent: (event: FocusEvent | PointerEvent) => void
     }
 }

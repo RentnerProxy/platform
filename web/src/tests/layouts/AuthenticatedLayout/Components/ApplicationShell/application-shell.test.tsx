@@ -70,6 +70,7 @@ const extensionApp: AppUiSummary = {
 let inventory: AppUiSummary[] = slotApps
 await mock.module('@/features/AppUi/middleware.ts', () => ({
     listAppUisHandler: async () => inventory,
+    renewAppUiAssetsHandler: async () => true,
     // The provider's frame pool opens frames only when a view asks; the shell opens none.
     openAppUiHandler: async () => ({
         ok: false as const,
