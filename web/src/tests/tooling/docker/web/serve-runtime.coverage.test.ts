@@ -21,7 +21,12 @@ afterEach(async () => {
     )
 })
 
-async function fixture(port: number, application = true, drainFailure = false, startupFailure = false) {
+async function fixture(
+    port: number,
+    application = true,
+    drainFailure = false,
+    startupFailure = false,
+) {
     const directory = await mkdtemp(prefix)
     fixtures.push(directory)
     const code = join(directory, 'code')
@@ -138,7 +143,9 @@ test('web launcher exits before opening its listener on key initialization failu
     const timer = setTimeout(() => context.child.kill('SIGKILL'), 3_000)
     try {
         expect(await context.child.exited).toBe(1)
-        expect(await new Response(context.child.stderr).text()).toContain('key initialization failed')
+        expect(await new Response(context.child.stderr).text()).toContain(
+            'key initialization failed',
+        )
     } finally {
         clearTimeout(timer)
     }
