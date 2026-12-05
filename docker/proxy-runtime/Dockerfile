@@ -73,7 +73,7 @@ RUN go test -mod=readonly -race -short -timeout=120s -p=1 \
     github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy \
     github.com/caddyserver/caddy/v2/modules/caddytls
 
-FROM mirror.gcr.io/library/alpine:3.24.4
+FROM mirror.gcr.io/library/alpine:3.25.0
 
 COPY --from=caddy-build /usr/bin/caddy /usr/bin/caddy
 COPY docker/licenses/Caddy-LICENSE /usr/share/licenses/caddy/LICENSE
