@@ -50,6 +50,11 @@ beforeAll(async () => {
             upstream_tls_server_name text, trusted_ca_id uuid, access_policy_id uuid,
             created_at timestamptz not null, updated_at timestamptz not null
         );
+        create table if not exists rentnerproxy.app_runtime_owned_proxy_hosts (
+            installation_id varchar(64) not null, host_id varchar(64) not null,
+            proxy_host_id uuid not null unique references rentnerproxy.proxy_hosts(id) on delete cascade,
+            primary key (installation_id, host_id)
+        );
         create table if not exists rentnerproxy.redirect_hosts (
             id uuid primary key, destination text not null, status_code integer not null,
             preserve_request_uri boolean not null, enabled boolean not null, certificate_id uuid,
@@ -78,7 +83,7 @@ beforeAll(async () => {
 beforeEach(async () => {
     if (!enabled || !client) return
     await client.unsafe(
-        'truncate rentnerproxy.host_domains, rentnerproxy.proxy_hosts, rentnerproxy.redirect_hosts, rentnerproxy.system_settings, rentnerproxy.certificate_binding_jobs',
+        'truncate rentnerproxy.host_domains, rentnerproxy.proxy_hosts, rentnerproxy.redirect_hosts, rentnerproxy.system_settings, rentnerproxy.certificate_binding_jobs, rentnerproxy.app_runtime_owned_proxy_hosts',
     )
     const inserts: PromiseLike<unknown>[] = []
     for (const index of [1, 2, 3]) {
@@ -101,6 +106,7 @@ beforeEach(async () => {
         }
     }
     await Promise.all(inserts)
+    await client`insert into rentnerproxy.app_runtime_owned_proxy_hosts (installation_id, host_id, proxy_host_id) values ('fixture-installation', 'fixture-app-host', ${id(1)})`
     await client`insert into rentnerproxy.system_settings (key, value) values ('host_tags_proxy_v1', ${JSON.stringify(state)}::jsonb), ('host_tags_redirect_v1', ${JSON.stringify({ ...state, assignments: { [id(11)]: [tag.id] } })}::jsonb)`
     const registry = discoveryRegistry({
         owners: [
@@ -172,6 +178,7 @@ describe('host page storage on isolated PostgreSQL', () => {
                     expect(
                         queries.every(
                             ({ query }) =>
+                                !query.includes('app_runtime_owned_proxy_hosts') &&
                                 !query.includes('certificate_binding_jobs') &&
                                 !query.includes('system_settings'),
                         ),
@@ -192,6 +199,7 @@ describe('host page storage on isolated PostgreSQL', () => {
                         id: id(1),
                         upstreamTlsServerName: 'tls.internal',
                         forwardScheme: 'https',
+                        appManaged: true,
                         certificateJob: { id: id(201) },
                         discovery: { state: 'managed' },
                     })
@@ -214,7 +222,11 @@ describe('host page storage on isolated PostgreSQL', () => {
                         [],
                     )
                     expect(queries).toHaveLength(count)
-                    expect(await readProxyHostSummariesInTransaction(transaction)).toHaveLength(3)
+                    const allProxy = await readProxyHostSummariesInTransaction(transaction)
+                    expect(allProxy).toHaveLength(3)
+                    expect(allProxy.find((host) => host.id === id(2))).not.toHaveProperty(
+                        'appManaged',
+                    )
                     expect(await readRedirectHostSummariesInTransaction(transaction)).toHaveLength(
                         3,
                     )

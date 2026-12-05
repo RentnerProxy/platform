@@ -19,7 +19,7 @@ import { AuthDomainError } from '@/server/Auth/Core/errors.server.ts'
 import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 
 import { PERMISSIONS } from '@/config/permissions.config.ts'
-import { certificateJobs, hostDomains, proxyHosts } from '@/db/schema.ts'
+import { appRuntimeOwnedProxyHosts, certificateJobs, hostDomains, proxyHosts } from '@/db/schema.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import type { ProxyRuntimeMutationStatus } from '@/lib/ProxyRuntime/Types/proxy-runtime.types.ts'
 import { reconcileProxyConfigurationWithAudit } from '@/server/ProxyRuntime/proxy-runtime.service.ts'
@@ -88,9 +88,17 @@ export async function readProxyHostSummariesInTransaction(
 ): Promise<Array<ProxyHostSummary>> {
     if (ids?.length === 0) return []
     const rows = await transaction
-        .select({ ...proxyHostSummaryColumns, domain: hostDomains.domain })
+        .select({
+            ...proxyHostSummaryColumns,
+            domain: hostDomains.domain,
+            appManaged: sql<boolean>`${appRuntimeOwnedProxyHosts.proxyHostId} is not null`,
+        })
         .from(proxyHosts)
         .leftJoin(hostDomains, eq(hostDomains.proxyHostId, proxyHosts.id))
+        .leftJoin(
+            appRuntimeOwnedProxyHosts,
+            eq(appRuntimeOwnedProxyHosts.proxyHostId, proxyHosts.id),
+        )
         .where(ids ? inArray(proxyHosts.id, [...ids]) : undefined)
         .orderBy(asc(proxyHosts.id), asc(hostDomains.domain))
     const summaries = new Map<string, ProxyHostSummary>()
@@ -105,7 +113,10 @@ export async function readProxyHostSummariesInTransaction(
             continue
         }
 
-        summaries.set(row.id, toProxyHostSummary(row, row.domain ? [row.domain] : []))
+        summaries.set(row.id, {
+            ...toProxyHostSummary(row, row.domain ? [row.domain] : []),
+            ...(row.appManaged && { appManaged: true }),
+        })
     }
 
     const result: Array<ProxyHostSummary> = []
@@ -140,7 +151,8 @@ export async function readProxyHostSummariesInTransaction(
     for (const summary of summaries.values()) {
         const owner = ownersByHost.get(summary.id)
         result.push({
-            ...toProxyHostSummary(summary, summary.domains),
+            ...summary,
+            domains: summary.domains.toSorted(),
             responseCompression: httpSettings.get(summary.id)?.responseCompression ?? null,
             browserCache: httpSettings.get(summary.id)?.browserCache,
             ...(responseCacheSettings.has(summary.id)
