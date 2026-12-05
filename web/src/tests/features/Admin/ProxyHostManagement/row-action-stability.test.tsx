@@ -81,7 +81,6 @@ test('row actions keep their identity while the page refreshes and a mutation ru
         'openDuplicate',
         'openConfigEditor',
         'openDomainCheck',
-        'openMonitoring',
         'openAppMonitoring',
         'openAppAction',
         'openCertificateRequest',

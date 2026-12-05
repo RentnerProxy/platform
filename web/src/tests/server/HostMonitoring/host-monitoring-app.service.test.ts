@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { AuthDomainError } from '@/server/Auth/Core/errors.server.ts'
+import { createHostMonitoringAppHttpHandler } from '@/server/HostMonitoring/host-monitoring-app-response.server.ts'
 import {
     createMonitoringSampleCache,
     monitoringResultSchema,
@@ -49,6 +50,7 @@ function harness(
         now: () => clock,
     })
     return {
+        service,
         calls,
         advance: (ms: number) => {
             clock += ms
@@ -58,9 +60,22 @@ function harness(
 }
 
 describe('monitoring app summary', () => {
-    test('uses the built-in path until the app owns monitoring', async () => {
+    test('reports that monitoring has not been handed off when there is no app owner', async () => {
         const { read, calls } = harness({ owner: 'platform' }, async () => [healthy])
         await expect(read()).rejects.toMatchObject({ code: 'not_handed_off' })
+        expect(calls).toEqual([])
+    })
+
+    test('keeps the app summary HTTP contract when there is no app owner', async () => {
+        const { service, calls } = harness({ owner: 'platform' }, async () => [healthy])
+        const handler = createHostMonitoringAppHttpHandler(service)
+        const url = `https://appliance.example.test/api/admin/monitoring/app-summary?proxyHostIds=${hostId}`
+        const response = await handler(new Request(url))
+        expect(response.status).toBe(409)
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+        expect(await response.json()).toEqual({ error: 'not_handed_off' })
+        const unexpectedQuery = await handler(new Request(url + '&unknown=yes'))
+        expect(unexpectedQuery.status).toBe(400)
         expect(calls).toEqual([])
     })
 

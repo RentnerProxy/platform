@@ -5,7 +5,6 @@ import {
     certificateEventCursor,
     certificateEventReceipts,
     certificateJobs,
-    hostCheckPolicies,
 } from '../../web/src/db/schema.ts'
 import { synchronizeCertificateEventsOnce } from '../../web/src/server/Admin/CertificateManagement/certificate-events.worker.ts'
 import type { FixtureContext } from '../runtime-reliability/Types/fixture.types.ts'
@@ -99,16 +98,11 @@ export async function backgroundRecoveryFixture(context: FixtureContext) {
         before,
         'Replaying actual controller outcomes restores the final durable cursor without duplicate receipts/audit effects',
     )
-    const leases = await database
-        .select({ id: hostCheckPolicies.id })
-        .from(hostCheckPolicies)
-        .where(sql`${hostCheckPolicies.leaseToken} is not null`)
     return {
         status: 'met',
         finalCursor: after.cursor,
         receiptIds: after.receiptIds,
         auditedEventCount: after.auditEventIds.length,
         duplicateAuditEffects: 0,
-        monitoringLeases: leases.length,
     }
 }

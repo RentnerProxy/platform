@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { withContentionCleanup } from '../../../../../../scripts/runtime-scale/background-contention-run.ts'
 import { runBunScript } from '@/tests/Helpers/runBunScript.ts'
 
-test.each(['entry', 'receiver', 'leases', 'sample'])(
+test.each(['entry', 'receiver', 'snapshot', 'sample'])(
     'cancellation during %s preserves its category and drains seeded state',
     async (phase) => {
         const output = await runBunScript(
@@ -15,7 +15,7 @@ test.each(['entry', 'receiver', 'leases', 'sample'])(
             const cancellation = new AbortController(), phases = []
             let dockerCalls = 0, lifetime
             const receiver = { notifications: { accepted: 0, emailAccepted: 0, webhookAccepted: 0, attempts: 0, activeWebhooks: 0, smtpConnections: 0 }, discovery: { streams: 0, emitted: 0, lists: 0, inspections: 0, inventoryCount: 8 } }
-            const state = { notification: { pending: 0, inflight: 0, succeeded: 0, failed: 0, cancelled: 0, deferred: 0 }, discovery: { revision: 9, error: null, detached: 8 }, postgres: { connections: 1, active: 1, lockWaiters: 0, idleTransactions: 0, monitoringLeases: 1 } }
+            const state = { notification: { pending: 0, inflight: 0, succeeded: 0, failed: 0, cancelled: 0, deferred: 0 }, discovery: { revision: 9, error: null, detached: 8 }, postgres: { connections: 1, active: 1, lockWaiters: 0, idleTransactions: 0 } }
             const context = {
                 container: 'owned-fixture',
                 docker: async args => {
@@ -28,8 +28,8 @@ test.each(['entry', 'receiver', 'leases', 'sample'])(
                 fixture: async current => {
                     phases.push(current)
                     if (current === 'background-contention-read') {
-                        if ('${phase}' === 'leases') cancellation.abort()
-                        return { contention: '${phase}' === 'leases' ? null : state }
+                        if ('${phase}' === 'snapshot') cancellation.abort()
+                        return { contention: '${phase}' === 'snapshot' ? null : state }
                     }
                     if (current === 'background-read') { cancellation.abort(); return { background: null } }
                     if (current === 'background-start') return { background: { origin: 0, policies: [], observations: [], managementReadMs: 0 }, desiredRevision: 'fixture' }
@@ -50,7 +50,7 @@ test.each(['entry', 'receiver', 'leases', 'sample'])(
         expect(result.message).toBe('background scenario cancelled')
         if (phase === 'entry') expect(result.dockerCalls).toBe(0)
         else expect(result.lifetime).toBe(1_200_000)
-        if (phase === 'leases' || phase === 'sample')
+        if (phase === 'snapshot' || phase === 'sample')
             expect(result.phases.at(-1)).toBe('background-contention-stop')
         else expect(result.phases).toEqual([])
     },

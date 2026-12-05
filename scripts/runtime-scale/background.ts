@@ -1,16 +1,9 @@
 // oxlint-disable no-await-in-loop -- Ownership proof requires ordered census/readiness checks within one deadline.
 import { memoryResourceEvidence } from '../runtime-reliability/resource-probe.ts'
-import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { createSeededRandom, parseReliabilityOptions } from '../runtime-reliability/control.ts'
+import { parseReliabilityOptions } from '../runtime-reliability/control.ts'
 import { resourceLimits } from '../runtime-reliability/control.config.ts'
-import type {
-    BackgroundOptions,
-    BackgroundPolicy,
-    BackgroundReceipt,
-    BackgroundResourceSample,
-    BackgroundSnapshot,
-} from './Types/background.types.ts'
+import type { BackgroundOptions, BackgroundResourceSample } from './Types/background.types.ts'
 import type {
     ComponentRecoveryDependencies,
     ComponentRecoverySnapshot,
@@ -113,35 +106,18 @@ export function assertCertificateReplayEvidence(evidence: {
 /** Name every selected fault explicitly; selection remains separate from completed execution evidence. */
 export function backgroundFaultSelection(extendedRecovery: boolean): string[] {
     return [
-        'policy-version',
-        'lease-expiry',
-        'host-change',
-        'host-disabled',
-        'access-policy-change',
-        'trusted-ca-change',
-        'database-lock',
-        'cancelled',
-        'duplicate-completion',
         'notification-lease-faults',
         'web-stop',
         'controller-stop',
         'postgres-pause',
         'web-pause',
         ...(extendedRecovery
-            ? [
-                  'interrupted-certificate-jobs',
-                  'active-work-restore',
-                  'monitoring-final-fence',
-                  'audit-cursor-replay',
-              ]
+            ? ['interrupted-certificate-jobs', 'active-work-restore', 'audit-cursor-replay']
             : []),
     ]
 }
 
 export const backgroundSlo = {
-    intervalSeconds: 60,
-    dueToNetworkStartP99Ms: 55000,
-    dueToCommitMaxMs: 60000,
     managementReadP99Ms: 500,
     ssrP99Ms: 1000,
     proxyP99Ms: 1000,
@@ -150,7 +126,6 @@ export const backgroundSlo = {
     extendedRecoveryMs: 600000,
     minimumContinuousSamples: 8,
     minimumContinuousSpanMs: 30000,
-    minimumChecksPerSecond: { 100: 100 / 60, 500: 500 / 60, 1000: 1000 / 60 },
     notifications: {
         attempted: 320,
         acknowledged: 280,
@@ -161,7 +136,7 @@ export const backgroundSlo = {
     discovery: { events: 256, inventory: 8, reconnects: 3, recoveryMs: 45000 },
 } as const
 
-/** Accept unique flag/value pairs for fixed workload profiles and cap the cadence window at five minutes; extended recovery stays explicit. */
+/** Accept bounded recovery-worker options and cap the observation window at five minutes. */
 export function parseBackgroundOptions(args: string[]): BackgroundOptions {
     const flags = new Map<string, string>()
     for (let index = 0; index < args.length; index += 2) {
@@ -169,10 +144,7 @@ export function parseBackgroundOptions(args: string[]): BackgroundOptions {
         const value = args[index + 1]
         if (
             ![
-                '--policies',
                 '--seed',
-                '--pattern',
-                '--profile',
                 '--duration-seconds',
                 '--image',
                 '--report',
@@ -186,18 +158,9 @@ export function parseBackgroundOptions(args: string[]): BackgroundOptions {
             throw new Error('Invalid background option')
         flags.set(flag, value)
     }
-    const policies = flags.get('--policies') ?? '100'
-    const pattern = flags.get('--pattern') ?? 'simultaneous'
-    const profile = flags.get('--profile') ?? 'mixed'
     const extendedRecovery = flags.get('--extended-recovery') ?? 'false'
     const contention = flags.get('--contention') ?? 'false'
-    if (
-        !['100', '500', '1000'].includes(policies) ||
-        !['simultaneous', 'staggered'].includes(pattern) ||
-        !['mixed', 'healthy', 'slow', 'timeout'].includes(profile) ||
-        !['true', 'false'].includes(extendedRecovery) ||
-        !['true', 'false'].includes(contention)
-    )
+    if (!['true', 'false'].includes(extendedRecovery) || !['true', 'false'].includes(contention))
         throw new Error('Background workload outside fixed bounds')
     const inherited = parseReliabilityOptions(
         [...flags]
@@ -211,37 +174,13 @@ export function parseBackgroundOptions(args: string[]): BackgroundOptions {
             'Background scenarios are bounded to five minutes; use release reliability for soaks',
         )
     return {
-        policies: Number(policies) as BackgroundOptions['policies'],
         seed: inherited.seed,
-        pattern: pattern as BackgroundOptions['pattern'],
-        profile: profile as BackgroundOptions['profile'],
         durationSeconds: inherited.durationSeconds,
         ...(inherited.image ? { image: inherited.image } : {}),
         ...(inherited.reportPath ? { reportPath: inherited.reportPath } : {}),
         ...(extendedRecovery === 'true' ? { extendedRecovery: true as const } : {}),
         ...(contention === 'true' ? { contention: true as const } : {}),
     }
-}
-
-/** Derive stable policy identities, latency profiles, and due offsets from the seed without depending on global randomness or wall time. */
-export function backgroundPolicies(options: BackgroundOptions): BackgroundPolicy[] {
-    const random = createSeededRandom(options.seed)
-    return Array.from({ length: options.policies }, (_, index) => {
-        const digest = createHash('sha256')
-            .update(`background:${options.seed}:${index}`)
-            .digest('hex')
-        return {
-            id: `${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`,
-            index,
-            latency:
-                options.profile === 'mixed'
-                    ? (['healthy', 'slow', 'timeout', 'failure'] as const)[
-                          Math.floor(random() * 4)
-                      ]!
-                    : options.profile,
-            offsetMs: options.pattern === 'staggered' ? Math.floor(random() * 10000) : 0,
-        }
-    })
 }
 
 /** Compute nearest-rank tails without mutating input; reject invalid samples and represent missing evidence with null percentiles. */
@@ -333,192 +272,5 @@ export function backgroundResourceEvidence(samples: BackgroundResourceSample[]) 
         processMemoryComplete: processMemory.complete,
         memoryMeasurementSemantics: processMemory.semantics,
         stabilityClaimed: false,
-    }
-}
-
-/** Compare durable once-only outcomes and network receipts with the seeded workload; missing start evidence cannot establish scheduler admission. */
-export function backgroundMonitoringReport(
-    options: BackgroundOptions,
-    snapshot: BackgroundSnapshot,
-    receipts: BackgroundReceipt[],
-    elapsedMs: number,
-    expectedCapture?: { runId: string; sourceSha: string },
-) {
-    const expected = backgroundPolicies(options)
-    const capture = snapshot.schedulerCapture
-    const captured =
-        !!capture &&
-        !!expectedCapture &&
-        capture.runId === expectedCapture.runId &&
-        capture.sourceSha === expectedCapture.sourceSha &&
-        capture.publication.fd !== null &&
-        capture.publication.generation > 0 &&
-        !capture.overflowed &&
-        !capture.expired &&
-        !capture.clockRegressed
-    const policies = snapshot.policies.map((policy) => {
-        const observations = snapshot.observations.filter((item) => item.policyId === policy.id)
-        const network = receipts.filter((item) => item.index === policy.index)
-        const workload = expected[policy.index]!
-        const expectedCode =
-            workload.latency === 'timeout'
-                ? 'upstream_timeout'
-                : workload.latency === 'failure'
-                  ? 'unexpected_status'
-                  : 'expected_status'
-        const first = observations[0]
-        const admitted = captured
-            ? capture.events.filter(
-                  (event) =>
-                      event.kind === 'admitted' &&
-                      event.policyId === policy.id &&
-                      event.policyVersion === policy.version &&
-                      event.dueAt === policy.dueAt,
-              )
-            : []
-        const admission = admitted.length === 1 ? admitted[0] : undefined
-        const started = captured
-            ? capture!.events.filter(
-                  (event) =>
-                      event.kind === 'started' &&
-                      event.policyId === policy.id &&
-                      event.policyVersion === policy.version &&
-                      event.dueAt === policy.dueAt,
-              )
-            : []
-        const adapterStart =
-            started.length === 1 && started[0]!.attemptHash === admission?.attemptHash
-                ? started[0]
-                : undefined
-        const validTiming =
-            admission &&
-            adapterStart &&
-            admission.at >= policy.dueAt &&
-            adapterStart.at >= admission.at &&
-            adapterStart.monotonicMs >= admission.monotonicMs
-        return {
-            id: policy.id,
-            index: policy.index,
-            expectedCode,
-            attempted: 1,
-            schedulerAdmitted: captured ? admitted.length : null,
-            schedulerStarted: captured ? started.length : null,
-            dueToAdmissionMs:
-                admission && admission.at >= policy.dueAt ? admission.at - policy.dueAt : null,
-            admissionToAdapterStartMs: validTiming
-                ? adapterStart.monotonicMs - admission.monotonicMs
-                : null,
-            networkAccepted: network.length,
-            committed: observations.length,
-            correctOutcome:
-                first?.code === expectedCode &&
-                first.policyVersion === policy.version &&
-                first.status === (expectedCode === 'expected_status' ? 'healthy' : 'unhealthy'),
-            dueToStartMs: network[0] ? Math.max(0, network[0].startedAt - policy.dueAt) : null,
-            dueToCommitMs: first ? Math.max(0, first.checkedAt - policy.dueAt) : null,
-            strandedLease: policy.leased,
-        }
-    })
-    const starts = backgroundDistribution(
-        policies.flatMap((policy) => (policy.dueToStartMs === null ? [] : [policy.dueToStartMs])),
-    )
-    const completions = backgroundDistribution(
-        policies.flatMap((policy) => (policy.dueToCommitMs === null ? [] : [policy.dueToCommitMs])),
-    )
-    const committed = policies.reduce((sum, policy) => sum + policy.committed, 0)
-    const admissions = captured
-        ? policies.reduce((sum, policy) => sum + (policy.schedulerAdmitted ?? 0), 0)
-        : null
-    const queueLag = captured
-        ? backgroundDistribution(
-              policies.flatMap((policy) =>
-                  policy.dueToAdmissionMs === null ? [] : [policy.dueToAdmissionMs],
-              ),
-          )
-        : null
-    const schedulerStartLag = captured
-        ? backgroundDistribution(
-              policies.flatMap((policy) =>
-                  policy.admissionToAdapterStartMs === null
-                      ? []
-                      : [policy.admissionToAdapterStartMs],
-              ),
-          )
-        : null
-    const schedulerComplete =
-        captured &&
-        policies.every(
-            (policy) =>
-                policy.schedulerAdmitted === 1 &&
-                policy.schedulerStarted === 1 &&
-                policy.dueToAdmissionMs !== null &&
-                policy.admissionToAdapterStartMs !== null,
-        )
-    const throughput = elapsedMs > 0 ? committed / (elapsedMs / 1000) : null
-    const complete =
-        policies.length === options.policies &&
-        new Set(policies.map((policy) => policy.id)).size === options.policies &&
-        new Set(policies.map((policy) => policy.index)).size === options.policies &&
-        policies.every(
-            (policy) => policy.committed === 1 && policy.correctOutcome && !policy.strandedLease,
-        )
-    return {
-        policies,
-        attempted: options.policies,
-        schedulerAdmitted: admissions,
-        schedulerAdmissionEvidence: captured
-            ? 'actual web owner: committed claim returned to scheduler adapter; not the SQL commit instant'
-            : 'unavailable or invalid capture; upstream receipts establish network acceptance only',
-        schedulerCapture: {
-            status: schedulerComplete ? 'complete' : 'insufficient',
-            expectedAttempts: options.policies,
-            capturedAdmissions: admissions,
-            matchedStartedAttempts: schedulerStartLag?.count ?? null,
-            identity: captured
-                ? {
-                      runId: capture.runId,
-                      sourceSha: capture.sourceSha,
-                      pid: capture.pid,
-                      processStartTicks: capture.processStartTicks,
-                      epoch: capture.epoch,
-                      publication: capture.publication,
-                  }
-                : null,
-            rejected: !!capture && !captured,
-            flags: capture
-                ? {
-                      overflowed: capture.overflowed,
-                      expired: capture.expired,
-                      clockRegressed: capture.clockRegressed,
-                  }
-                : null,
-        },
-        networkAccepted: receipts.length,
-        committed,
-        checksPerSecond: throughput,
-        queueLag,
-        schedulerStartLag,
-        timingSemantics: {
-            queueLag:
-                'policy due wall time to actual committed-claim-return observation in web; includes SQL/admission wait, not exact database commit',
-            schedulerStartLag:
-                'same-attempt monotonic committed-claim-return to probe adapter entry; excludes context lookup/controller/native network start',
-            startLag:
-                'policy due wall time to independent controlled upstream HEAD receipt; never scheduler admission',
-            completionLag:
-                'policy due wall time to persisted observation checkedAt; not exact SQL commit visibility',
-        },
-        startLag: starts,
-        completionLag: completions,
-        status:
-            !complete ||
-            starts.p99! > backgroundSlo.dueToNetworkStartP99Ms ||
-            completions.max! > backgroundSlo.dueToCommitMaxMs ||
-            throughput === null ||
-            throughput < backgroundSlo.minimumChecksPerSecond[options.policies]
-                ? 'unmet'
-                : starts.count < options.policies || !schedulerComplete
-                  ? 'insufficient'
-                  : 'met',
     }
 }

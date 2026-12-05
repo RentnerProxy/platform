@@ -11,7 +11,10 @@ test('context reads are ID-filtered, freshly authorized, bounded read-only trans
         const read = async (_tx, ids) => { calls.push({ ids }); return present ? [{ id, domains: ['app.example.com'], enabled: true, updatedAt: 'PRIVATE', forwardHost: 'PRIVATE-UPSTREAM' }] : [] }
         mock.module('./server/Admin/ProxyHostManagement/proxy-hosts.service.ts', () => ({ readProxyHostSummariesInTransaction: read }))
         mock.module('./server/Admin/RedirectHostManagement/redirect-hosts.service.ts', () => ({ readRedirectHostSummariesInTransaction: read }))
-        mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({ readProxyRuntimeSnapshot: async () => { calls.push('snapshot'); return { revision: 'sha256:' + 'a'.repeat(64), privateKeyPem: 'PRIVATE-PEM' } } }))
+        mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({
+            readProxyRuntimeSnapshot: async () => { calls.push('snapshot'); return { revision: 'sha256:' + 'a'.repeat(64), privateKeyPem: 'PRIVATE-PEM' } },
+            readTrustedCasByIds: async () => { throw new Error('unexpected CA read') },
+        }))
         const { readDomainDiagnosticsContext: readContext } = await import('./server/RuntimeDiagnostics/domain-diagnostics-data.ts')
         const input = { hostType: 'proxy', hostId: id, domain: 'app.example.com' }
         const result = await readContext('actor', input)
@@ -71,7 +74,10 @@ test('monitoring continuity ignores unrelated host/runtime metadata but includes
             },
         }))
         mock.module('./server/Admin/RedirectHostManagement/redirect-hosts.service.ts', () => ({ readRedirectHostSummariesInTransaction: async () => { throw new Error('unexpected redirect read') } }))
-        mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({ readProxyRuntimeSnapshot: async () => { snapshotReads++; return snapshot } }))
+        mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({
+            readProxyRuntimeSnapshot: async () => { snapshotReads++; return snapshot },
+            readTrustedCasByIds: async () => { throw new Error('unexpected CA read') },
+        }))
         const { readDomainDiagnosticsContextInTransaction: interactive, readHostMonitoringContextInTransaction: monitoring } = await import('./server/RuntimeDiagnostics/domain-diagnostics-data.ts')
         const input = { hostType: 'proxy', hostId: id, domain: 'app.example.com' }
         const read = () => monitoring({}, input)
@@ -178,11 +184,17 @@ test('monitoring batches share transaction-local reads while retaining fresh glo
             },
         }))
         mock.module('./server/Admin/RedirectHostManagement/redirect-hosts.service.ts', () => ({ readRedirectHostSummariesInTransaction: async () => { throw new Error('unexpected redirect read') } }))
-        mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({ readProxyRuntimeSnapshot: async tx => {
-            if (tx !== transaction) throw new Error('wrong transaction')
-            calls.push('snapshot'); if (failSnapshot) throw new Error('snapshot unavailable'); return snapshot
-        } }))
-        const { readHostMonitoringContextsInTransaction: batch, readHostMonitoringContextInTransaction: single } = await import('./server/RuntimeDiagnostics/domain-diagnostics-data.ts')
+        mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({
+            readProxyRuntimeSnapshot: async tx => {
+                if (tx !== transaction) throw new Error('wrong transaction')
+                calls.push('snapshot'); if (failSnapshot) throw new Error('snapshot unavailable'); return snapshot
+            },
+            readTrustedCasByIds: async (tx, requested) => {
+                if (tx !== transaction) throw new Error('wrong transaction')
+                calls.push({ caIds: requested }); return snapshot.trustedCas.filter(ca => requested.includes(ca.id))
+            },
+        }))
+        const { readHostAvailabilityContextsInTransaction: archive, readHostMonitoringContextsInTransaction: batch, readHostMonitoringContextInTransaction: single } = await import('./server/RuntimeDiagnostics/domain-diagnostics-data.ts')
         const input = (hostId, domain) => ({ hostType: 'proxy', hostId, domain })
         const inputs = [input(ids[0], '0.example.com'), input(ids[1], '1.example.com'), input(ids[2], 'missing.example.com'), input(ids[3], 'foreign.example.com')]
         const read = async () => Object.fromEntries(await batch(transaction, [...inputs, inputs[0]]))
@@ -200,6 +212,9 @@ test('monitoring batches share transaction-local reads while retaining fresh glo
         const invalidCalls = calls.splice(0)
         const missing = Object.fromEntries(await batch(transaction, inputs.slice(2))); const missingCalls = calls.splice(0)
         failSnapshot = true; const failure = await batch(transaction, inputs).catch(error => error.message)
+        calls.length = 0
+        const archived = Object.fromEntries(await archive(transaction, ids.slice(0, 2)))
+        const archiveCalls = calls.splice(0)
         const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
         console.log(JSON.stringify({
             ids, baseline, firstCalls, singleMatches, globalCalls, caCalls,
@@ -207,6 +222,8 @@ test('monitoring batches share transaction-local reads while retaining fresh glo
             caChange: ids.slice(0, 2).map(id => ({ fullProofUnchanged: caChange[id].proof === baseline[id].proof, continuityProofUnchanged: caChange[id].availability.proof === baseline[id].availability.proof, continuityRevisionChanged: caChange[id].availability.revision !== baseline[id].availability.revision })),
             hostChange: { fullProofChanged: hostChange[ids[0]].proof !== baseline[ids[0]].proof, continuityChanged: hostChange[ids[0]].availability.proof !== baseline[ids[0]].availability.proof },
             emptySize, emptyCalls, invalid, invalidCalls, missing, missingCalls, failure,
+            archived, archiveCalls, caId,
+            sameArchiveProof: ids.slice(0, 2).every(id => same(archived[id], hostChange[id].availability)),
         }))
         `,
         { cwd: new URL('../../..', import.meta.url) },
@@ -238,5 +255,8 @@ test('monitoring batches share transaction-local reads while retaining fresh glo
     expect(result.missing).toEqual({ [missingId]: null, [foreignId]: null })
     expect(result.missingCalls).toEqual([{ ids: [missingId, foreignId] }])
     expect(result.failure).toBe('snapshot unavailable')
+    expect(result.archiveCalls).toEqual([{ ids: [firstId, secondId] }, { caIds: [result.caId] }])
+    expect(result.sameArchiveProof).toBe(true)
+    expect(JSON.stringify(result.archived)).not.toContain('PRIVATE')
     expect(JSON.stringify(result.baseline)).not.toContain('PRIVATE')
 })

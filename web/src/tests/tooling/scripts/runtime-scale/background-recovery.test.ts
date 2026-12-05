@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 import { assertCertificateReplayEvidence } from '../../../../../../scripts/runtime-scale/background.ts'
 import { exerciseExtendedBackgroundRecovery } from '../../../../../../scripts/runtime-scale/background-extended.ts'
-import { parseBackgroundOptions } from '../../../../../../scripts/runtime-scale/background.ts'
 import type { createHarness } from '../../../../../../scripts/runtime-reliability/harness.ts'
 
 test('certificate replay requires a nonempty one-to-one audit effect for every actual receipt', () => {
@@ -30,13 +29,14 @@ test('extended diagnostics identify a fixed stage without replacing the original
         context: {
             domain: 'fixture.invalid',
             container: 'private-fixture',
+            command: async () => '',
             docker: () => Promise.reject(primary),
         },
     } as unknown as Awaited<ReturnType<typeof createHarness>>
     await expect(
         exerciseExtendedBackgroundRecovery(
             harness,
-            parseBackgroundOptions([]),
+            1,
             (operation) => operation(),
             () => {},
             (stage) => {

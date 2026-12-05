@@ -52,8 +52,6 @@ function sample(): ContentionSample {
         },
         elapsedMs: 1000,
         criticalObservedMs: 500,
-        captureSpanMs: 250,
-        leasedPolicies: 64,
         managementMs: 100,
         proxyMs: 20,
         revisionUnchanged: true,
@@ -73,7 +71,6 @@ function sample(): ContentionSample {
                 active: 8,
                 lockWaiters: 0,
                 idleTransactions: 0,
-                monitoringLeases: 64,
             },
         },
         receiver: {
@@ -90,11 +87,10 @@ function sample(): ContentionSample {
     }
 }
 
-test('contention is an explicit bounded option independent of policy capacity and extended recovery', () => {
+test('contention is an explicit bounded option independent of extended recovery', () => {
     expect(parseBackgroundOptions([]).contention).toBeUndefined()
-    expect(parseBackgroundOptions(['--contention', 'true', '--policies', '1000'])).toMatchObject({
+    expect(parseBackgroundOptions(['--contention', 'true'])).toMatchObject({
         contention: true,
-        policies: 1000,
     })
     expect(() => parseBackgroundOptions(['--contention', 'yes'])).toThrow()
     expect(() =>
@@ -142,12 +138,6 @@ test('mixed evidence requires genuine overlapping progress and keeps unavailable
         buildContentionReport([], { attempts: 1, successes: 1, discoveryRevision: 2 }, 0).status,
     ).toBe('insufficient')
     const missing = sample()
-    missing.leasedPolicies = 0
-    expect(
-        buildContentionReport([missing], { attempts: 1, successes: 1, discoveryRevision: 2 }, 0)
-            .status,
-    ).toBe('unmet')
-    missing.leasedPolicies = 64
     missing.receiver.notifications.emailAccepted = 0
     expect(
         buildContentionReport([missing], { attempts: 1, successes: 1, discoveryRevision: 2 }, 0)
@@ -227,7 +217,7 @@ test('native progress must advance between samples taken during mixed overlap', 
     after.critical = { attempts: 3, successes: 3 }
     expect(buildContentionReport([before, after], base, 0).status).toBe('met')
     const idle = sample()
-    idle.leasedPolicies = 0
+    idle.state.notification.inflight = 0
     idle.critical = { attempts: 3, successes: 3 }
     const afterGap = sample()
     afterGap.critical = { attempts: 3, successes: 3 }

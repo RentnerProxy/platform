@@ -59,7 +59,6 @@ export default function useProxyHostManagementLogic({
     const [selectedProxyHost, setSelectedProxyHost] = useState<ProxyHostSummary | null>(null)
     const [initialApp, setInitialApp] = useState<string | undefined>()
     const [domainCheckTarget, setDomainCheckTarget] = useState<ProxyHostSummary | null>(null)
-    const [monitoringTarget, setMonitoringTarget] = useState<ProxyHostSummary | null>(null)
     const [deleteTarget, setDeleteTarget] = useState<ProxyHostSummary | null>(null)
     const [disableTarget, setDisableTarget] = useState<ProxyHostSummary | null>(null)
     const queryClient = useQueryClient()
@@ -70,18 +69,6 @@ export default function useProxyHostManagementLogic({
         enabled: canView,
         placeholderData: (previous) => previous,
     })
-    const currentMonitoringTarget = monitoringTarget
-        ? (proxyHostsQuery.data?.hosts.find((host) => host.id === monitoringTarget.id) ??
-          monitoringTarget)
-        : null
-    if (currentMonitoringTarget && currentMonitoringTarget !== monitoringTarget)
-        setMonitoringTarget(currentMonitoringTarget)
-    const openMonitoring = useCallback(
-        (host: ProxyHostSummary) => {
-            if (canView) setMonitoringTarget(host)
-        },
-        [canView],
-    )
     // An app's row action opens for the host as the list shows it now.
     const [appActionTarget, setAppActionTarget] = useState<{
         readonly host: ProxyHostSummary
@@ -95,9 +82,6 @@ export default function useProxyHostManagementLogic({
     )
     const setAppActionOpen = useCallback((open: boolean) => {
         if (!open) setAppActionTarget(null)
-    }, [])
-    const setMonitoringOpen = useCallback((open: boolean) => {
-        if (!open) setMonitoringTarget(null)
     }, [])
     const currentDomainCheckTarget = domainCheckTarget
         ? (proxyHostsQuery.data?.hosts.find((host) => host.id === domainCheckTarget.id) ??
@@ -354,7 +338,6 @@ export default function useProxyHostManagementLogic({
         state: {
             canView,
             domainCheckTarget: currentDomainCheckTarget,
-            monitoringTarget: canView ? currentMonitoringTarget : null,
             appActionTarget: canView ? appActionTarget : null,
             canApply,
             canAssignCertificates,
@@ -404,9 +387,7 @@ export default function useProxyHostManagementLogic({
         },
         handler: {
             openDomainCheck,
-            openMonitoring,
             openAppMonitoring,
-            setMonitoringOpen,
             openAppAction,
             setAppActionOpen,
             setDomainCheckOpen,

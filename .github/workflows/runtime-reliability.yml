@@ -142,7 +142,7 @@ jobs:
               env:
                   SEED: ${{ inputs.seed }}
               run: |
-                  args=(--policies 100 --duration-seconds 120 --extended-recovery true --image "rentnerproxy-reliability-${RENTNERPROXY_SMOKE_RUN}:current" --report "$RUNNER_TEMP/runtime-reliability-report/report.json")
+                  args=(--duration-seconds 120 --extended-recovery true --image "rentnerproxy-reliability-${RENTNERPROXY_SMOKE_RUN}:current" --report "$RUNNER_TEMP/runtime-reliability-report/report.json")
                   if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi
                   bun --no-env-file --no-orphans scripts/runtime-scale/background-run.ts "${args[@]}"
 

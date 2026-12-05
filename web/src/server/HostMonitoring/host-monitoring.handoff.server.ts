@@ -109,9 +109,8 @@ function columns(): Record<HostMonitoringHandoffRowKind, string[]> {
 }
 
 /**
- * Hand built-in monitoring over to the monitoring app. Every built-in writer runs behind the fence,
- * so the export sees state no platform worker changes; the single cursor snapshot also keeps a host
- * removal that cascades into monitoring rows from splitting the export.
+ * Read the archived built-in monitoring data for older installations. The single cursor snapshot
+ * also keeps a host removal that cascades into monitoring rows from splitting the export.
  */
 export const hostMonitoringHandoffSource: LegacyFeatureHandoffSource = {
     domain: 'monitoring',
@@ -157,9 +156,8 @@ export const hostMonitoringHandoffSource: LegacyFeatureHandoffSource = {
     },
 
     /**
-     * Commit leaves every table and row in place for the removal step: the committed journal marks
-     * them retired, the fence keeps every built-in writer out and the worker gate stops for good.
-     * No lease survives the transfer, so no claimed probe can still complete against these rows.
+     * The committed journal protects the transferred rows. Clearing old leases also protects
+     * downgrades to images that still have a platform monitoring worker.
      * Open built-in outages announce themselves to no further channel; the notices they admitted
      * before stay deliverable and keep their recovery, until the app's continuation takes over.
      */
@@ -178,6 +176,6 @@ export const hostMonitoringHandoffSource: LegacyFeatureHandoffSource = {
         await freezeHostAvailabilityNotificationsInTransaction(transaction)
     },
 
-    /** Host changes the fence kept from monitoring are applied before the worker resumes. */
+    /** Apply deferred host changes before the archive is offered again. */
     restore: restoreHostMonitoringAfterAbortInTransaction,
 }

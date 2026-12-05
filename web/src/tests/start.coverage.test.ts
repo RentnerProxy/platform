@@ -5,7 +5,6 @@ const workers: unknown[] = []
 const workersById = new Map<string, Worker>()
 const admissionsById = new Map<string, () => Promise<boolean>>()
 const platformOwned = mock(async (domain: string) => domain !== 'crowdsec')
-const appOwned = mock(async (domain: string) => domain === 'crowdsec')
 const loaders: Promise<unknown>[] = []
 const key = new Uint8Array(32).fill(7)
 const validate = mock(() => key)
@@ -42,7 +41,6 @@ const jobsStart = mock(() => {})
 const jobsStop = mock(() => {})
 const backup = { start: mock(() => {}), stop: mock(() => {}) }
 const notification = { start: mock(() => {}), stop: mock(() => {}) }
-const monitor = { start: mock(() => {}), stop: mock(() => {}) }
 let releasePrune: (() => void) | undefined
 const prune = mock(
     () =>
@@ -123,13 +121,9 @@ await mock.module('@/server/Admin/Backups/backup-outcomes.server.ts', () => ({
 await mock.module('@/server/Notifications/notification-worker.server.ts', () => ({
     notificationWorker: notification,
 }))
-await mock.module('@/server/HostMonitoring/host-monitoring.worker.server.ts', () => ({
-    hostMonitoringWorker: monitor,
-}))
 await mock.module('@/server/Admin/NpmImport/npm-temp.ts', () => ({ pruneStaleNpmImports: prune }))
 await mock.module('@/server/LegacyHandoff/worker-admission.server.ts', () => ({
     isLegacyFeaturePlatformOwned: platformOwned,
-    isLegacyFeatureAppOwned: appOwned,
 }))
 
 test('server bootstrap validates production, binds every worker and coalesces temporary-file pruning with stop cleanup', async () => {
@@ -151,27 +145,21 @@ test('server bootstrap validates production, binds every worker and coalesces te
         await Promise.all(loaders)
         expect(validate).toHaveBeenCalledTimes(1)
         expect(realtime).toHaveBeenCalledTimes(1)
-        expect(workers).toHaveLength(9)
+        expect(workers).toHaveLength(8)
         // Only the built-in feature workers ask the handoff journal before they start.
         expect([...admissionsById.keys()].toSorted()).toEqual([
             'crowdsec_reconciliation',
             'docker_discovery',
-            'host_monitoring',
         ])
         const admitted = await Promise.all(
-            ['host_monitoring', 'docker_discovery', 'crowdsec_reconciliation'].map((id) =>
-                admissionsById.get(id)!(),
-            ),
+            ['docker_discovery', 'crowdsec_reconciliation'].map((id) => admissionsById.get(id)!()),
         )
-        expect(admitted).toEqual([true, true, false])
-        // Monitoring has a handoff source: its gate follows an open handoff, so only a committed
-        // app keeps it from starting.
-        expect(appOwned.mock.calls.map(([domain]) => domain)).toEqual(['monitoring'])
+        expect(admitted).toEqual([true, false])
         expect(platformOwned.mock.calls.map(([domain]) => domain)).toEqual([
             'docker-discovery',
             'crowdsec',
         ])
-        for (const worker of [reconcileProxy, reconcileCrowdsec, backup, notification, monitor])
+        for (const worker of [reconcileProxy, reconcileCrowdsec, backup, notification])
             expect(workers).toContain(worker)
         const discoveryLifecycle = workersById.get('docker_discovery')!
         expect(discoveryLifecycle.start()).toBeUndefined()
@@ -193,7 +181,7 @@ test('server bootstrap validates production, binds every worker and coalesces te
                 worker !== null &&
                 'start' in worker &&
                 worker !== discoveryLifecycle &&
-                ![discovery, backup, notification, monitor].includes(worker as typeof discovery) &&
+                ![discovery, backup, notification].includes(worker as typeof discovery) &&
                 (worker as Worker).start !== certificateStart &&
                 (worker as Worker).start !== jobsStart,
         ) as Worker

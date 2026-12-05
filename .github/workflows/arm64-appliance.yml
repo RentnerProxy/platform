@@ -147,7 +147,7 @@ jobs:
 
             - name: Native bounded background worker correctness scenarios
               if: env.RUN_CHECK == 'true'
-              run: 'bun --no-env-file --no-orphans scripts/runtime-scale/background-run.ts --policies 100 --duration-seconds 120 --image "rentnerproxy-smoke-${RENTNERPROXY_SMOKE_RUN}:appliance" --report "$RUNNER_TEMP/background-workers.json"'
+              run: 'bun --no-env-file --no-orphans scripts/runtime-scale/background-run.ts --duration-seconds 120 --image "rentnerproxy-smoke-${RENTNERPROXY_SMOKE_RUN}:appliance" --report "$RUNNER_TEMP/background-workers.json"'
 
             - name: Store bounded ARM64 background report
               if: ${{ env.RUN_CHECK == 'true' && always() }}

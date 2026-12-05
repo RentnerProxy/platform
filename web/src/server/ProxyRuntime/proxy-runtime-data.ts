@@ -86,6 +86,13 @@ export async function readProxyRuntimeTrustedCas(
             ),
         ),
     ]
+    return readTrustedCasByIds(transaction, ids)
+}
+
+export async function readTrustedCasByIds(
+    transaction: AuthTransaction,
+    ids: readonly string[],
+): Promise<ProxyRuntimeTrustedCa[]> {
     if (ids.length === 0) return []
     return transaction
         .select({

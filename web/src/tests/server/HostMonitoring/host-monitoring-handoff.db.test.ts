@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { eq, inArray, sql } from 'drizzle-orm'
-import { HOST_MONITORING_HANDOFF, HOST_MONITORING_LIMITS } from '@/config/host-monitoring.config.ts'
+import { HOST_MONITORING_HANDOFF } from '@/config/host-monitoring.config.ts'
 import { LEGACY_HANDOFF_LIMITS } from '@/config/legacy-handoff.config.ts'
 import {
     APP_INCIDENT_LIMITS,
@@ -14,6 +14,8 @@ import {
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
     auditEvents,
+    hostCheckIncidents,
+    hostCheckObservations,
     hostCheckPolicies,
     legacyFeatureHandoffParts,
     legacyFeatureHandoffs,
@@ -26,7 +28,6 @@ import {
     users,
 } from '@/db/schema.ts'
 import { evaluateUpgradePreview } from '@/lib/ApplicationVersion/upgradePreview.ts'
-import type { HostMonitoringOutcome } from '@/lib/HostMonitoring/Types/host-monitoring.types.ts'
 import { APP_RUNTIME_SUPPORT_CAPABILITIES } from '@/server/AppRuntime/authority-policy.server.ts'
 import { appRpcLimits } from '@/server/AppRuntime/contract.ts'
 import { createAppRuntimeGateway } from '@/server/AppRuntime/gateway.server.ts'
@@ -37,21 +38,10 @@ import { ensureAuthorizationRegistryInTransaction } from '@/server/Auth/Access/r
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import { getDatabaseUrl } from '@/server/env.server.ts'
-import { HostMonitoringError } from '@/server/HostMonitoring/host-monitoring.errors.ts'
-import {
-    claimDueHostMonitoringPolicies,
-    completeHostMonitoringClaim,
-    completeHostMonitoringClaims,
-    invalidateHostMonitoringForHostsInTransaction,
-    pruneHostMonitoringHistory,
-    releaseHostMonitoringClaims,
-} from '@/server/HostMonitoring/host-monitoring.repository.ts'
-import { createHostMonitoringService } from '@/server/HostMonitoring/host-monitoring.service.ts'
-import type { HostMonitoringClaim } from '@/server/HostMonitoring/Types/host-monitoring.repository.types.ts'
+import { invalidateHostMonitoringForHostsInTransaction } from '@/server/HostMonitoring/host-monitoring.repository.ts'
 import { inspectLegacyFeaturesInTransaction } from '@/server/LegacyHandoff/journal.server.ts'
 import { legacyFeatureHandoffSources } from '@/server/LegacyHandoff/sources.server.ts'
-import { subscribeToLegacyFeatureOwnership } from '@/server/LegacyHandoff/ownership-signal.server.ts'
-import { createLegacyFeatureWorkerGate } from '@/server/LegacyHandoff/worker-admission.server.ts'
+import { readHostMonitoringContextsInTransaction } from '@/server/RuntimeDiagnostics/domain-diagnostics-data.ts'
 import { appendNotificationIncident } from '@/server/Notifications/incident-engine.ts'
 import { resolveEffectiveNotificationConfigurationInTransaction } from '@/server/Notifications/notification-access.ts'
 import {
@@ -69,6 +59,7 @@ import {
 import type { StoredNotificationChannel } from '@/server/Notifications/Types/notification-internal.types.ts'
 import type { NotificationIncident } from '@/server/Notifications/Types/notification-state.types.ts'
 import { removeEventApps } from '@/tests/Helpers/appHostEvents.ts'
+import { seedHistoricalHostOutage } from '@/tests/Helpers/historicalHostOutage.ts'
 
 const enabled = process.env.RENTNERPROXY_DATABASE_INTEGRATION === '1' && getDatabaseUrl() !== null
 const integrationTest = enabled ? test : test.skip
@@ -91,12 +82,8 @@ const categories = [
 ]
 const channelId = '00000000-0000-4000-8000-000000000b01'
 const fixtureContext = { proof: 'sha256:' + 'a'.repeat(64), revision: 'sha256:' + 'b'.repeat(64) }
-const unhealthy: HostMonitoringOutcome = {
-    status: 'unhealthy',
-    code: 'upstream_timeout',
-    durationMs: null,
-    httpStatus: null,
-}
+// Historical ceilings of the last built-in scheduler, used to size its export fixture.
+const historicalLimits = { maxPolicies: 1_000, maxObservations: 100_000, maxIncidents: 10_000 }
 const encryptionKey = process.env.APP_ENCRYPTION_KEY
 const installed: { appId: string; installationId: string; generation: number; uid: number }[] = []
 const userIds: string[] = []
@@ -273,7 +260,12 @@ function decode(parts: readonly unknown[]) {
     return { rows: rows as Record<'policies' | 'observations' | 'incidents', Row[]>, end }
 }
 
-async function seedHosts(count: number, policy: Record<string, unknown> = {}) {
+async function seedHosts(
+    count: number,
+    policy: Partial<
+        Pick<typeof hostCheckPolicies.$inferInsert, 'failureThreshold' | 'recoveryThreshold'>
+    > = {},
+) {
     const { db } = await import('@/db/index.ts')
     await db.execute(sql`
         insert into ${proxyHosts} (id, forward_scheme, forward_host, forward_port)
@@ -300,10 +292,10 @@ async function seedHosts(count: number, policy: Record<string, unknown> = {}) {
 /** The retained maximum: 1,000 policies, 100,000 observations and 10,000 incidents. */
 async function seedMaximumHistory() {
     const { db } = await import('@/db/index.ts')
-    await seedHosts(HOST_MONITORING_LIMITS.maxPolicies)
+    await seedHosts(historicalLimits.maxPolicies)
     const policies = sql`select p.id, p.version from ${hostCheckPolicies} p
         join ${proxyHosts} h on h.id = p.proxy_host_id where h.forward_host = ${marker}`
-    const perPolicy = HOST_MONITORING_LIMITS.maxObservations / HOST_MONITORING_LIMITS.maxPolicies
+    const perPolicy = historicalLimits.maxObservations / historicalLimits.maxPolicies
     await db.execute(sql`
         insert into rentnerproxy.host_check_observations
             (policy_id, policy_version, checked_at, status, code, duration_ms, http_status)
@@ -314,7 +306,7 @@ async function seedMaximumHistory() {
             case when n % 10 = 0 then null else 20 + n % 50 end,
             case when n % 10 = 0 then null else 200 end
         from (${policies}) p cross join generate_series(1, ${perPolicy}) n`)
-    const closed = HOST_MONITORING_LIMITS.maxIncidents / HOST_MONITORING_LIMITS.maxPolicies - 1
+    const closed = historicalLimits.maxIncidents / historicalLimits.maxPolicies - 1
     await db.execute(sql`
         insert into rentnerproxy.host_check_incidents
             (policy_id, started_at, detected_at, recovery_started_at, recovered_at,
@@ -452,18 +444,105 @@ const outageBody = (resourceId: string, category = 'availability') => ({
     resourceId,
 })
 
-/** Record an outage for every claimed policy, as built-in monitoring did before the handoff. */
-async function recordOutages() {
-    for (const claim of await claimAll()) {
-        // oxlint-disable-next-line no-await-in-loop -- Each outage is recorded on its own.
-        const recorded = await completeHostMonitoringClaim(
-            claim,
-            unhealthy,
-            async () => true,
-            fixtureContext,
+/** Seed the historical policy, sample, incident and any notification work present at upgrade. */
+async function seedHistoricalOutages(hostIds?: readonly string[]) {
+    const { db } = await import('@/db/index.ts')
+    await db.transaction(async (transaction) => {
+        const policies = await transaction
+            .select({ policy: hostCheckPolicies })
+            .from(hostCheckPolicies)
+            .innerJoin(proxyHosts, eq(hostCheckPolicies.proxyHostId, proxyHosts.id))
+            .where(eq(proxyHosts.forwardHost, marker))
+        const outages = policies
+            .map(({ policy }) => policy)
+            .filter((policy) => hostIds === undefined || hostIds.includes(policy.proxyHostId))
+            .map((policy) => ({ policy, id: randomUUID() }))
+        expect(outages.length).toBeGreaterThan(0)
+        const contexts = await readHostMonitoringContextsInTransaction(
+            transaction,
+            outages.map(({ policy }) => ({
+                hostType: 'proxy',
+                hostId: policy.proxyHostId,
+                domain: policy.domain,
+            })),
         )
-        expect(recorded).toBe(true)
-    }
+        const checkedAt = new Date()
+        await transaction.insert(hostCheckObservations).values(
+            outages.map(({ policy }) => ({
+                policyId: policy.id,
+                policyVersion: policy.version,
+                checkedAt,
+                status: 'unhealthy' as const,
+                code: 'upstream_timeout' as const,
+            })),
+        )
+        await transaction.insert(hostCheckIncidents).values(
+            outages.map(({ policy, id }) => ({
+                id,
+                policyId: policy.id,
+                startedAt: checkedAt,
+                detectedAt: checkedAt,
+                failureCode: 'upstream_timeout' as const,
+            })),
+        )
+        const configuration = await resolveEffectiveNotificationConfigurationInTransaction(
+            transaction,
+            await lockNotificationConfiguration(transaction),
+        )
+        const runtime = await lockNotificationRuntime(transaction)
+        let engine = runtime.engine
+        for (const { policy, id } of outages) {
+            const context = contexts.get(policy.proxyHostId)?.availability
+            if (!context) throw new Error('The historical policy needs a host and domain')
+            // oxlint-disable-next-line no-await-in-loop -- Persist each host's distinct proof.
+            await transaction
+                .update(hostCheckPolicies)
+                .set({
+                    state: 'unhealthy',
+                    failureCount: policy.failureThreshold,
+                    failureStartedAt: checkedAt,
+                    lastCheckedAt: checkedAt,
+                    lastOutcome: 'unhealthy',
+                    lastCode: 'upstream_timeout',
+                    contextProof: context.proof,
+                    contextRevision: context.revision,
+                })
+                .where(eq(hostCheckPolicies.id, policy.id))
+            if (
+                !configuration.enabled ||
+                !configuration.channels.some(
+                    (channel) => channel.enabled && channel.events.includes('host_availability'),
+                )
+            )
+                continue
+            engine = seedHistoricalHostOutage(
+                engine,
+                configuration,
+                {
+                    incidentId: id,
+                    proxyHostId: policy.proxyHostId,
+                    startedAt: checkedAt.getTime(),
+                    occurredAt: checkedAt.getTime(),
+                    failures: policy.failureThreshold,
+                    host: {
+                        policyId: policy.id,
+                        policyVersion: policy.version,
+                        contextProof: context.proof,
+                        contextRevision: context.revision,
+                        domain: policy.domain,
+                        failureCode: 'upstream_timeout',
+                        detectedAt: checkedAt.toISOString(),
+                        recoveryStartedAt: null,
+                        managementPath: '/proxy-hosts',
+                    },
+                },
+                checkedAt.getTime(),
+                randomUUID,
+            )
+        }
+        if (engine !== runtime.engine)
+            await writeNotificationRuntime(transaction, { ...runtime, engine })
+    })
 }
 
 /** Begin, import and commit the monitoring handoff for the app. */
@@ -513,25 +592,6 @@ async function createUser() {
         .values(selected.map((permission) => ({ roleId, permissionId: permission.id })))
     await db.insert(userRoles).values({ userId: id, roleId })
     return id
-}
-
-async function claimAll(): Promise<HostMonitoringClaim[]> {
-    const claims: HostMonitoringClaim[] = []
-    for (;;) {
-        // oxlint-disable-next-line no-await-in-loop -- Claims fill one bounded batch at a time.
-        const batch = await claimDueHostMonitoringPolicies(HOST_MONITORING_LIMITS.claimBatchSize)
-        claims.push(...batch)
-        if (batch.length < HOST_MONITORING_LIMITS.claimBatchSize) return claims
-    }
-}
-
-async function waitFor(condition: () => boolean, label: string) {
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-        if (condition()) return
-        // oxlint-disable-next-line no-await-in-loop -- Poll until the gate followed the journal.
-        await Bun.sleep(10)
-    }
-    throw new Error('Timed out waiting for ' + label)
 }
 
 describe('monitoring legacy handoff', () => {
@@ -597,10 +657,9 @@ describe('monitoring legacy handoff', () => {
         async () => {
             const { db } = await import('@/db/index.ts')
             const [renamed, untouched] = await seedHosts(2, { failureThreshold: 1 })
-            await recordOutages()
+            await seedHistoricalOutages()
             const app = await install('1.1.0')
             const first = exported(await app.begin())
-            expect(await claimAll()).toEqual([])
             // The fence keeps this host change from resetting monitoring during the handoff.
             await db.execute(
                 sql`delete from rentnerproxy.host_domains where proxy_host_id = ${renamed!.id}`,
@@ -644,48 +703,6 @@ describe('monitoring legacy handoff', () => {
                 join ${proxyHosts} h on h.id = p.proxy_host_id where h.forward_host = ${marker}`)
             expect(counted?.count).toBe(2)
 
-            // The fence is lifted: built-in monitoring claims and records again.
-            await db.execute(sql`
-                update ${hostCheckPolicies} set next_check_at = statement_timestamp() - interval '1 minute'
-                where proxy_host_id = ${untouched!.id}`)
-            const claims = await claimAll()
-            expect(claims.length).toBeGreaterThan(0)
-            expect(
-                await completeHostMonitoringClaim(
-                    claims[0]!,
-                    unhealthy,
-                    async () => true,
-                    fixtureContext,
-                ),
-            ).toBe(true)
-            const actorId = await createUser()
-            const service = createHostMonitoringService({
-                database: getAuthDatabase,
-                requireActor: async () => ({ id: actorId }),
-                rateLimit: async () => undefined,
-            })
-            const [policy] = await db
-                .select()
-                .from(hostCheckPolicies)
-                .where(eq(hostCheckPolicies.proxyHostId, untouched!.id))
-            await expect(
-                service.savePolicy({
-                    proxyHostId: untouched!.id,
-                    expectedVersion: policy!.version,
-                    settings: {
-                        domain: untouched!.domain,
-                        enabled: true,
-                        intervalSeconds: 60,
-                        timeoutMs: 3_000,
-                        expectedStatus: 200,
-                        failureThreshold: 1,
-                        recoveryThreshold: 2,
-                        retentionDays: 7,
-                        sampleLimit: 1_440,
-                        incidentLimit: 100,
-                    },
-                }),
-            ).resolves.toBeDefined()
             // The app may begin again and gets a fresh export of the retained state.
             expect(exported(await app.begin('begin-2')).partCount).toBeGreaterThan(0)
         },
@@ -724,8 +741,6 @@ describe('monitoring legacy handoff', () => {
                     refused: null,
                 },
             })
-            // Platform workers stay out for good, and the committed state is repeatable.
-            expect(await claimAll()).toEqual([])
             expect(await app.commit(empty.digest, 'commit-2')).toEqual(committed)
         },
         30_000,
@@ -770,10 +785,8 @@ describe('monitoring legacy handoff', () => {
                 await ids(sql`select id::text as id from rentnerproxy.host_check_incidents
                     order by policy_id, started_at, id`),
             )
-            expect(end.counts.observations).toBeGreaterThanOrEqual(
-                HOST_MONITORING_LIMITS.maxObservations,
-            )
-            expect(end.counts.incidents).toBeGreaterThanOrEqual(HOST_MONITORING_LIMITS.maxIncidents)
+            expect(end.counts.observations).toBeGreaterThanOrEqual(historicalLimits.maxObservations)
+            expect(end.counts.incidents).toBeGreaterThanOrEqual(historicalLimits.maxIncidents)
             const { columns } = HOST_MONITORING_HANDOFF
             for (const kind of ['policies', 'observations', 'incidents'] as const)
                 for (const row of rows[kind]) expect(row).toHaveLength(columns[kind].length)
@@ -788,7 +801,7 @@ describe('monitoring legacy handoff', () => {
             const open = rows.incidents.filter(
                 (row) => row[columns.incidents.indexOf('closedReason')] === null,
             )
-            expect(open.length).toBeGreaterThanOrEqual(HOST_MONITORING_LIMITS.maxPolicies)
+            expect(open.length).toBeGreaterThanOrEqual(historicalLimits.maxPolicies)
 
             // Aborting returns the domain; the same retained state exports to the same digest.
             await app.stopAndAbortHandoffs()
@@ -811,70 +824,13 @@ describe('monitoring legacy handoff', () => {
                     'healthy', 'expected_status'
                 from ${hostCheckPolicies} p join ${proxyHosts} h on h.id = p.proxy_host_id
                 where h.forward_host = ${marker}`)
-            // Probes that were claimed before the handoff began; one due policy stays unclaimed.
-            const inFlight = await claimDueHostMonitoringPolicies(3)
-            expect(inFlight.length).toBe(3)
             const app = await install()
             const before = await monitoringSnapshot()
             const export1 = exported(await app.begin())
 
-            expect(await claimAll()).toEqual([])
-            expect(
-                await completeHostMonitoringClaim(
-                    inFlight[0]!,
-                    unhealthy,
-                    async () => true,
-                    fixtureContext,
-                ),
-            ).toBe(false)
-            expect(
-                await completeHostMonitoringClaims(
-                    inFlight.slice(1, 2).map((claim) => ({
-                        claim,
-                        outcome: unhealthy,
-                        // The fence turns the batch away before it reads the probe context.
-                        before: { availability: fixtureContext } as never,
-                        signal: new AbortController().signal,
-                    })),
-                ),
-            ).toEqual([{ status: 'fulfilled', value: false }])
-            expect(await releaseHostMonitoringClaims(inFlight.slice(2))).toEqual([false])
-            await pruneHostMonitoringHistory()
             await getAuthDatabase().transaction((transaction) =>
                 invalidateHostMonitoringForHostsInTransaction(transaction, [hosts[0]!.id]),
             )
-            const actorId = await createUser()
-            const service = createHostMonitoringService({
-                database: getAuthDatabase,
-                requireActor: async () => ({ id: actorId }),
-                rateLimit: async () => undefined,
-            })
-            const [policy] = await db
-                .select()
-                .from(hostCheckPolicies)
-                .where(eq(hostCheckPolicies.proxyHostId, hosts[0]!.id))
-            await expect(
-                service.savePolicy({
-                    proxyHostId: hosts[0]!.id,
-                    expectedVersion: policy!.version,
-                    settings: {
-                        domain: hosts[0]!.domain,
-                        enabled: false,
-                        intervalSeconds: 60,
-                        timeoutMs: 3_000,
-                        expectedStatus: 200,
-                        failureThreshold: 1,
-                        recoveryThreshold: 2,
-                        retentionDays: 7,
-                        sampleLimit: 1_440,
-                        incidentLimit: 100,
-                    },
-                }),
-            ).rejects.toEqual(new HostMonitoringError('handed_off'))
-            // Reads still serve the fenced state until an app commits.
-            expect(await service.getPolicy({ proxyHostId: hosts[0]!.id })).toMatchObject({
-                id: policy!.id,
-            })
 
             expect(await monitoringSnapshot()).toEqual(before)
             expect(exported(await app.begin())).toEqual(export1)
@@ -883,120 +839,57 @@ describe('monitoring legacy handoff', () => {
     )
 
     integrationTest(
-        'begin stops the running worker, abort resumes it with intact data and commit keeps it stopped',
+        'a stopped app may retry its untouched export and become the owner on commit',
         async () => {
             const hosts = await seedHosts(2)
-            const worker = { running: false, starts: 0, stops: 0 }
-            let listening = 0
-            const gate = createLegacyFeatureWorkerGate(
-                'monitoring',
-                {
-                    start: () => {
-                        worker.running = true
-                        worker.starts += 1
-                    },
-                    stop: async () => {
-                        worker.running = false
-                        worker.stops += 1
-                    },
-                },
-                {
-                    subscribe: (domain, listener) => {
-                        listening += 1
-                        const stop = subscribeToLegacyFeatureOwnership(domain, listener)
-                        return () => {
-                            listening -= 1
-                            stop()
-                        }
-                    },
-                },
+            const app = await install()
+            const before = await monitoringSnapshot()
+            const export1 = exported(await app.begin())
+            await app.stopAndAbortHandoffs()
+            expect(await monitoringSnapshot()).toEqual(before)
+            await app.restart()
+            const export2 = exported(await app.begin('begin-2'))
+            expect(export2).toEqual(export1)
+            expect(
+                decode(await readParts(app, export2)).end.counts.policies,
+            ).toBeGreaterThanOrEqual(hosts.length)
+            expect((await app.commit(export2.digest)).body).toEqual({
+                domain: 'monitoring',
+                state: 'committed',
+                digest: export2.digest,
+            })
+            const features = await getAuthDatabase().transaction(
+                (transaction: AuthTransaction) =>
+                    inspectLegacyFeaturesInTransaction(transaction, legacyFeatureHandoffSources),
+                { accessMode: 'read only' },
             )
-            await gate.start()
-            try {
-                expect(worker).toMatchObject({ running: true, starts: 1 })
-                const app = await install()
-                const before = await monitoringSnapshot()
-
-                // The begin's committed journal row reaches the gate without a restart.
-                const export1 = exported(await app.begin())
-                await waitFor(() => !worker.running, 'the begin to stop the worker')
-
-                // Uninstalling before commit aborts: the worker resumes on the untouched data.
-                await app.stopAndAbortHandoffs()
-                await waitFor(() => worker.running, 'the abort to resume the worker')
-                expect(worker.starts).toBe(2)
-                expect(await monitoringSnapshot()).toEqual(before)
-                const resumed = await claimAll()
-                expect(resumed.map(({ policy }) => policy.proxyHostId).toSorted()).toEqual(
-                    hosts.map(({ id }) => id).toSorted(),
-                )
-                expect(await releaseHostMonitoringClaims(resumed)).toEqual([true, true])
-
-                await app.restart()
-                const export2 = exported(await app.begin('begin-2'))
-                expect(export2.partCount).toBe(export1.partCount)
-                await waitFor(() => !worker.running, 'the second begin to stop the worker')
-                expect(
-                    decode(await readParts(app, export2)).end.counts.policies,
-                ).toBeGreaterThanOrEqual(hosts.length)
-                expect((await app.commit(export2.digest)).body).toEqual({
-                    domain: 'monitoring',
-                    state: 'committed',
+            const monitoring = features.find(({ domain }) => domain === 'monitoring')
+            expect(monitoring).toEqual({
+                domain: 'monitoring',
+                ownership: {
+                    owner: 'app',
+                    installationId: app.identity.installationId,
                     digest: export2.digest,
-                })
-                // A committed handoff is final: the gate stops listening and never starts again.
-                await waitFor(() => listening === 0, 'the commit to end the gate')
-                expect(worker).toMatchObject({ running: false, starts: 2 })
-                expect(await claimAll()).toEqual([])
-
-                // The routes report the handed-off state; the upgrade preview reports the app.
-                const actorId = await createUser()
-                const service = createHostMonitoringService({
-                    database: getAuthDatabase,
-                    requireActor: async () => ({ id: actorId }),
-                    rateLimit: async () => undefined,
-                })
-                await expect(service.getSummary({ proxyHostIds: [hosts[0]!.id] })).rejects.toEqual(
-                    new HostMonitoringError('handed_off'),
-                )
-                const features = await getAuthDatabase().transaction(
-                    (transaction: AuthTransaction) =>
-                        inspectLegacyFeaturesInTransaction(
-                            transaction,
-                            legacyFeatureHandoffSources,
-                        ),
-                    { accessMode: 'read only' },
-                )
-                const monitoring = features.find(({ domain }) => domain === 'monitoring')
-                expect(monitoring).toEqual({
-                    domain: 'monitoring',
-                    ownership: {
-                        owner: 'app',
+                },
+            })
+            const preview = evaluateUpgradePreview(
+                [{ domain: 'monitoring', status: 'retired', apps: [appId] }],
+                features,
+                [
+                    {
                         installationId: app.identity.installationId,
-                        digest: export2.digest,
+                        appId,
+                        version: '1.0.0',
+                        state: 'running',
+                        providers: ['monitoring'],
+                        target: 'compatible',
                     },
-                })
-                const preview = evaluateUpgradePreview(
-                    [{ domain: 'monitoring', status: 'retired', apps: [appId] }],
-                    features,
-                    [
-                        {
-                            installationId: app.identity.installationId,
-                            appId,
-                            version: '1.0.0',
-                            state: 'running',
-                            providers: ['monitoring'],
-                            target: 'compatible',
-                        },
-                    ],
-                )
-                expect(preview.features).toEqual([
-                    expect.objectContaining({ domain: 'monitoring', owner: 'app' }),
-                ])
-                expect(preview.issues).toEqual([])
-            } finally {
-                await gate.stop()
-            }
+                ],
+            )
+            expect(preview.features).toEqual([
+                expect.objectContaining({ domain: 'monitoring', owner: 'app' }),
+            ])
+            expect(preview.issues).toEqual([])
         },
         30_000,
     )
@@ -1025,19 +918,15 @@ describe('monitoring legacy handoff', () => {
                     hasAuthorization: false,
                 },
             ])
-            const claims = await claimAll()
-            // The third probe is still running when the app commits.
-            const live = claims.find(({ policy }) => policy.proxyHostId === leased!.id)!
-            for (const claim of claims.filter((candidate) => candidate !== live)) {
-                // oxlint-disable-next-line no-await-in-loop -- Each outage is recorded on its own.
-                const recorded = await completeHostMonitoringClaim(
-                    claim,
-                    unhealthy,
-                    async () => true,
-                    fixtureContext,
-                )
-                expect(recorded).toBe(true)
-            }
+            await seedHistoricalOutages([host!.id, abandoned!.id])
+            const leaseToken = randomUUID()
+            await db
+                .update(hostCheckPolicies)
+                .set({
+                    leaseToken,
+                    leaseExpiresAt: new Date(Date.now() + 60_000),
+                })
+                .where(eq(hostCheckPolicies.proxyHostId, leased!.id))
             const outages = await deliver()
             expect(outages).toEqual([
                 expect.objectContaining({ category: 'host_availability', type: 'incident' }),
@@ -1063,20 +952,11 @@ describe('monitoring legacy handoff', () => {
                         .from(hostCheckPolicies)
                         .where(eq(hostCheckPolicies.proxyHostId, leased!.id))
                 )[0]!.leaseToken
-            expect(await leaseOf()).toBe(live.leaseToken)
+            expect(await leaseOf()).toBe(leaseToken)
             expect((await app.commit(export1.digest)).status).toBe(200)
 
-            // Commit drops the lease of the probe still running, and nothing is claimed again.
+            // Commit clears the outstanding lease of a previously running platform.
             expect(await leaseOf()).toBeNull()
-            expect(
-                await completeHostMonitoringClaim(
-                    live,
-                    unhealthy,
-                    async () => true,
-                    fixtureContext,
-                ),
-            ).toBe(false)
-            expect(await claimAll()).toEqual([])
 
             // The app continues the exported open incident by its ID: no second outage notice.
             const opened = await app.incident(
@@ -1147,15 +1027,7 @@ describe('monitoring legacy handoff', () => {
                 async () => {
                     const [host] = await seedHosts(1, { failureThreshold: 1, recoveryThreshold: 1 })
                     await configureNotifications(channels.map(fixtureChannel))
-                    const [claim] = await claimAll()
-                    expect(
-                        await completeHostMonitoringClaim(
-                            claim!,
-                            unhealthy,
-                            async () => true,
-                            fixtureContext,
-                        ),
-                    ).toBe(true)
+                    await seedHistoricalOutages()
                     const told = channels
                         .filter(
                             ({ events, thresholdSeconds }) =>
@@ -1236,7 +1108,7 @@ describe('monitoring legacy handoff', () => {
     integrationTest('a new episode under a recovered handoff key still coalesces', async () => {
         const [host] = await seedHosts(1, { failureThreshold: 1, recoveryThreshold: 1 })
         await configureNotifications([fixtureChannel(bothChannel)])
-        await recordOutages()
+        await seedHistoricalOutages()
         const [outage] = await deliver()
         expect(outage?.category).toBe('host_availability')
         const incidentId = outage!.incidentId
@@ -1270,16 +1142,7 @@ describe('monitoring legacy handoff', () => {
             const outages = APP_INCIDENT_LIMITS.openPerInstallation + 8
             const hosts = await seedHosts(outages, { failureThreshold: 1 })
             await configureNotifications([fixtureChannel(hostOnlyChannel)])
-            for (const claim of await claimAll()) {
-                // oxlint-disable-next-line no-await-in-loop -- Each outage is recorded on its own.
-                const recorded = await completeHostMonitoringClaim(
-                    claim,
-                    unhealthy,
-                    async () => true,
-                    fixtureContext,
-                )
-                expect(recorded).toBe(true)
-            }
+            await seedHistoricalOutages()
             await deliverTo()
             const engine = await notificationEngine()
             const app = await install()
@@ -1324,7 +1187,7 @@ describe('monitoring legacy handoff', () => {
             async () => {
                 const [host] = await seedHosts(1, { failureThreshold: 1, recoveryThreshold: 1 })
                 await configureNotifications([fixtureChannel(bothChannel)])
-                await recordOutages()
+                await seedHistoricalOutages()
                 // The built-in outage notice is still being sent when the app takes over.
                 const sending = await claimNextNotificationDelivery()
                 expect(sending?.payload).toMatchObject({
@@ -1369,7 +1232,7 @@ describe('monitoring legacy handoff', () => {
                 fixtureChannel(hostOnlyChannel),
                 fixtureChannel(bothChannel),
             ])
-            await recordOutages()
+            await seedHistoricalOutages()
             await deliverTo()
             const incidentId = (await notificationEngine()).incidents[0]!.id
             const app = await install()
@@ -1416,7 +1279,7 @@ describe('monitoring legacy handoff', () => {
         async () => {
             const { db } = await import('@/db/index.ts')
             const [host, other] = await seedHosts(2, { failureThreshold: 1 })
-            await recordOutages()
+            await seedHistoricalOutages()
             const actorId = await createUser()
             const remove = (hostId: string) =>
                 getAuthDatabase().transaction((transaction) =>
@@ -1447,11 +1310,13 @@ describe('monitoring legacy handoff', () => {
     )
 
     integrationTest(
-        'an abort resets policies whose host lost its domain or was disabled meanwhile',
+        'an abort resets disabled, detached and upstream-changed hosts before a new export',
         async () => {
             const { db } = await import('@/db/index.ts')
-            const [renamed, disabled, untouched] = await seedHosts(3, { failureThreshold: 1 })
-            await recordOutages()
+            const [renamed, disabled, rerouted, untouched] = await seedHosts(4, {
+                failureThreshold: 1,
+            })
+            await seedHistoricalOutages()
             const app = await install()
             exported(await app.begin())
             // The fence keeps these host changes from resetting monitoring during the handoff.
@@ -1462,10 +1327,15 @@ describe('monitoring legacy handoff', () => {
                 .update(proxyHosts)
                 .set({ enabled: false })
                 .where(eq(proxyHosts.id, disabled!.id))
+            await db
+                .update(proxyHosts)
+                .set({ forwardPort: 8081 })
+                .where(eq(proxyHosts.id, rerouted!.id))
             await getAuthDatabase().transaction((transaction) =>
                 invalidateHostMonitoringForHostsInTransaction(transaction, [
                     renamed!.id,
                     disabled!.id,
+                    rerouted!.id,
                 ]),
             )
             const state = async (hostId: string) => {
@@ -1481,9 +1351,15 @@ describe('monitoring legacy handoff', () => {
                 return row
             }
             expect(await state(renamed!.id)).toMatchObject({ state: 'unhealthy', reason: 'open' })
-            // The abort applies the skipped resets before the worker resumes, and only once.
+            expect(await state(rerouted!.id)).toMatchObject({ state: 'unhealthy', reason: 'open' })
+            // The abort applies the skipped resets before another export, and only once.
             await app.stopAndAbortHandoffs()
             expect(await state(renamed!.id)).toEqual({
+                state: 'unknown',
+                reason: 'policy_changed',
+                proof: null,
+            })
+            expect(await state(rerouted!.id)).toEqual({
                 state: 'unknown',
                 reason: 'policy_changed',
                 proof: null,
@@ -1499,7 +1375,21 @@ describe('monitoring legacy handoff', () => {
             })
             const reset = await monitoringSnapshot()
             await app.restart()
-            exported(await app.begin('begin-2'))
+            const retry = exported(await app.begin('begin-2'))
+            const { rows } = decode(await readParts(app, retry))
+            const columns = HOST_MONITORING_HANDOFF.columns
+            const policy = rows.policies.find(
+                (row) => row[columns.policies.indexOf('proxyHostId')] === rerouted!.id,
+            )!
+            expect(policy[columns.policies.indexOf('state')]).toBe('unknown')
+            expect(policy[columns.policies.indexOf('failureCount')]).toBe(0)
+            expect(
+                rows.incidents.find(
+                    (row) =>
+                        row[columns.incidents.indexOf('policyId')] ===
+                        policy[columns.policies.indexOf('id')],
+                )?.[columns.incidents.indexOf('closedReason')],
+            ).toBe('policy_changed')
             await app.stopAndAbortHandoffs()
             expect(await monitoringSnapshot()).toEqual(reset)
         },
@@ -1512,7 +1402,7 @@ describe('monitoring legacy handoff', () => {
             const { db } = await import('@/db/index.ts')
             const [first, second] = await seedHosts(2, { failureThreshold: 1 })
             await configureNotifications([fixtureChannel(hostOnlyChannel)])
-            await recordOutages()
+            await seedHistoricalOutages()
             const closed = await db.execute<{ id: string }>(sql`
                 insert into rentnerproxy.host_check_incidents
                     (policy_id, started_at, detected_at, recovery_started_at, recovered_at,
@@ -1591,7 +1481,7 @@ describe('monitoring legacy handoff', () => {
                 fixtureChannel(hostOnlyChannel),
                 fixtureChannel(bothChannel),
             ])
-            await recordOutages()
+            await seedHistoricalOutages()
             expect(await deliverTo()).toEqual(
                 [
                     [hostOnlyChannel.id, 'host_availability', 'incident'],
@@ -1642,7 +1532,7 @@ describe('monitoring legacy handoff', () => {
         async () => {
             const [host, other] = await seedHosts(2, { failureThreshold: 1, recoveryThreshold: 1 })
             await configureNotifications([fixtureChannel(bothChannel)])
-            await recordOutages()
+            await seedHistoricalOutages()
             await deliverTo()
             const incidentId = (await notificationEngine()).incidents.find(
                 (incident) => incident.resourceId === host!.id,
@@ -1675,7 +1565,7 @@ describe('monitoring legacy handoff', () => {
             const { db } = await import('@/db/index.ts')
             const hosts = await seedHosts(4, { failureThreshold: 1, recoveryThreshold: 1 })
             await configureNotifications([fixtureChannel(hostOnlyChannel)])
-            await recordOutages()
+            await seedHistoricalOutages()
             await deliverTo()
             // Other categories fill the rest of the shared limit with incidents nothing may evict.
             const now = Date.now()
@@ -1760,7 +1650,7 @@ describe('monitoring legacy handoff', () => {
         async () => {
             const { db } = await import('@/db/index.ts')
             const started = performance.now()
-            const hosts = await seedHosts(HOST_MONITORING_LIMITS.maxPolicies)
+            const hosts = await seedHosts(historicalLimits.maxPolicies)
             const outages = await db.execute<{ id: string; policy_id: string }>(sql`
                 insert into rentnerproxy.host_check_incidents
                     (policy_id, started_at, detected_at, failure_code)

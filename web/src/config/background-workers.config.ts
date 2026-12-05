@@ -5,7 +5,6 @@ export const backgroundWorkerIds = [
     'certificate_jobs',
     'backup_outcomes',
     'notifications',
-    'host_monitoring',
     'docker_discovery',
     'npm_import_cleanup',
     'app_runtime',

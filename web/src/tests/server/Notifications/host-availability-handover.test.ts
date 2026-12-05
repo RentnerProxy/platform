@@ -11,7 +11,6 @@ import {
     cancelHostAvailabilityIncidents,
     freezeHostAvailabilityIncidents,
     handOverHostAvailabilityIncident,
-    observeHostAvailabilityTransition,
 } from '@/server/Notifications/host-availability.ts'
 import {
     appendNotificationIncident,
@@ -20,6 +19,7 @@ import {
     finishNotificationDelivery,
     observeNotificationSignals,
 } from '@/server/Notifications/incident-engine.ts'
+import { seedHistoricalHostOutage } from '@/tests/Helpers/historicalHostOutage.ts'
 import { notificationStateSchema } from '@/server/Notifications/notification-state.validation.ts'
 import type { AppIncidentChange } from '@/server/Notifications/Types/app-incidents.types.ts'
 import type {
@@ -85,11 +85,10 @@ function outage(configuration: NotificationEngineConfiguration) {
 }
 
 function announce(configuration: NotificationEngineConfiguration) {
-    return observeHostAvailabilityTransition(
+    return seedHistoricalHostOutage(
         createNotificationState(),
         configuration,
         {
-            kind: 'outage',
             incidentId,
             proxyHostId,
             startedAt: 1_000,

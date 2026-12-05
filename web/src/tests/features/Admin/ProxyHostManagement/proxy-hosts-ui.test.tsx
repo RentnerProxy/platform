@@ -1,10 +1,5 @@
 import { HostMonitoringClientError } from '@/lib/HostMonitoring/hostMonitoringClient.ts'
-import { HOST_MONITORING_DEFAULTS } from '@/config/host-monitoring.config.ts'
 import { hostMonitoringQueryKeys } from '@/lib/HostMonitoring/hostMonitoringCache.ts'
-import type {
-    HostMonitoringPolicyView,
-    HostMonitoringSummary,
-} from '@/lib/HostMonitoring/Types/host-monitoring.types.ts'
 import type { HostMonitoringAppSummary } from '@/lib/HostMonitoring/Types/host-monitoring-app.types.ts'
 import type { AppUiHostTable, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import type { AppFrameRequest } from '@/features/AppUi/appFramePool.ts'
@@ -330,37 +325,6 @@ await mock.module('@/features/Admin/RuntimeDiagnostics/middleware.ts', () => ({
     }),
 }))
 
-const monitoringPolicy: HostMonitoringPolicyView = {
-    id: '0198d98a-0000-7000-8000-000000000001',
-    proxyHostId: '018f2f52-7c1b-7cc0-9f3c-6a9952c54019',
-    version: '0198d98a-0000-7000-8000-000000000002',
-    settings: { ...HOST_MONITORING_DEFAULTS, enabled: true, domain: 'app.example.com' },
-    state: 'healthy',
-    availability: 'healthy',
-    lastCheckedAt: new Date(),
-    lastOutcome: 'healthy',
-    lastCode: 'expected_status',
-    lastDurationMs: 12,
-    lastHttpStatus: 200,
-    nextCheckAt: new Date(),
-    observationPoint: 'appliance',
-    publicReachability: 'not_checked',
-}
-const getHostMonitoringSummaryMock = mock(
-    async (_ids: readonly string[]): Promise<HostMonitoringSummary> => ({
-        summaries: [],
-        checkedAt: new Date(),
-    }),
-)
-const getHostMonitoringPolicyMock = mock(
-    async (): Promise<HostMonitoringPolicyView | null> => monitoringPolicy,
-)
-const getHostMonitoringHistoryMock = mock(async () => ({
-    observations: [],
-    incidents: [],
-    nextCursor: null,
-}))
-const saveHostMonitoringPolicyMock = mock(async () => monitoringPolicy)
 const getHostMonitoringAppSummaryMock = mock(
     async (_ids: readonly string[]): Promise<HostMonitoringAppSummary> => ({
         status: 'available',
@@ -370,11 +334,7 @@ const getHostMonitoringAppSummaryMock = mock(
 )
 await mock.module('@/lib/HostMonitoring/hostMonitoringClient.ts', () => ({
     HostMonitoringClientError,
-    getHostMonitoringSummary: getHostMonitoringSummaryMock,
     getHostMonitoringAppSummary: getHostMonitoringAppSummaryMock,
-    getHostMonitoringPolicy: getHostMonitoringPolicyMock,
-    getHostMonitoringHistory: getHostMonitoringHistoryMock,
-    saveHostMonitoringPolicy: saveHostMonitoringPolicyMock,
 }))
 
 // The monitoring cell links to the app's host tab only when the app declares one.
@@ -663,8 +623,6 @@ async function waitForToast(
     })
 }
 
-// The built-in cell names itself in screen-reader text that also carries the state.
-const BUILT_IN_CELL = 'Open monitoring for app.example.com'
 const APP_CELL = 'Open the monitoring app tab for app.example.com'
 const availabilityHeaders = () =>
     (document.body.textContent?.match(/Upstream availability/g) ?? []).length
@@ -739,34 +697,13 @@ beforeEach(() => {
         state: 'unknown',
         members: [],
     })
-    getHostMonitoringSummaryMock.mockReset().mockImplementation(async (ids) => ({
-        summaries: ids.map((proxyHostId) => ({
-            proxyHostId,
-            policy: proxyHostId === enabledHost.id ? monitoringPolicy : null,
-        })),
-        checkedAt: new Date(),
-    }))
-    getHostMonitoringPolicyMock.mockReset().mockResolvedValue(monitoringPolicy)
-    getHostMonitoringHistoryMock
-        .mockReset()
-        .mockResolvedValue({ observations: [], incidents: [], nextCursor: null })
-    saveHostMonitoringPolicyMock.mockReset().mockResolvedValue(monitoringPolicy)
     proxyHostTabApps = []
     appInventory = null
     prewarmAppFrame.mockClear()
     readAppHostTablesMock.mockReset().mockResolvedValue([])
-    getHostMonitoringAppSummaryMock.mockReset().mockImplementation(async (ids) => ({
-        status: 'available',
-        installationId: 'monitoring-app',
-        hosts: ids
-            .filter((proxyHostId) => proxyHostId === enabledHost.id)
-            .map((proxyHostId) => ({
-                proxyHostId,
-                state: 'healthy',
-                latencyMs: 12,
-                observedAt: new Date().toISOString(),
-            })),
-    }))
+    getHostMonitoringAppSummaryMock
+        .mockReset()
+        .mockRejectedValue(new HostMonitoringClientError('not_handed_off'))
     dnsProvidersUnavailable = false
     getCertificateDnsProviders.mockClear()
     toast.dismissAll()
@@ -1578,10 +1515,8 @@ describe('ProxyHost app extensions', () => {
         expect(findButtonContaining('Open the app action for app.example.com')).toBeNull()
     })
 
-    test('an owning app that declares extensions replaces the handoff column with its own', async () => {
-        getHostMonitoringSummaryMock.mockReset().mockImplementation(async () => {
-            throw new HostMonitoringClientError('handed_off')
-        })
+    test('the monitoring app shows just one availability column when it declares its own', async () => {
+        getHostMonitoringAppSummaryMock.mockImplementation(async (ids) => monitoringAnswer(ids))
         proxyHostTabApps = [
             { installationId: 'monitoring-app', slots: ['proxyHostTab'] },
         ] as unknown as typeof proxyHostTabApps
@@ -1589,6 +1524,7 @@ describe('ProxyHost app extensions', () => {
             apps: [
                 {
                     ...watcherApp,
+                    appId: 'rentnerproxy.monitoring',
                     installationId: 'monitoring-app',
                     hostColumns: [{ id: 'state', title: 'Upstream availability' }],
                     hostActions: [],
@@ -1617,7 +1553,6 @@ describe('ProxyHost app extensions', () => {
             () => getRows().length === 2 && getHostMonitoringAppSummaryMock.mock.calls.length > 0,
         )
         await waitFor(() => readAppHostTablesMock.mock.calls.length > 0)
-        // The handoff column leaves once its answer names the owning app, which declares extensions.
         await waitFor(() => availabilityHeaders() === 1 && findButtonContaining(APP_CELL) === null)
         await act(async () => {
             await Bun.sleep(50)
@@ -1640,184 +1575,124 @@ describe('ProxyHost app extensions', () => {
     })
 })
 
-describe('ProxyHost monitoring integration', () => {
-    test('VIEW batches the visible page once and opens read-only monitoring from the row menu', async () => {
-        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
-        await waitFor(
-            () => getRows().length === 2 && getHostMonitoringSummaryMock.mock.calls.length === 1,
-        )
-        expect(document.body.textContent).toContain('Upstream availability')
-        expect(getHostMonitoringSummaryMock.mock.calls[0]?.[0]).toEqual(
-            [enabledHost.id, disabledHost.id].toSorted(),
-        )
-        expect(getHostMonitoringPolicyMock).not.toHaveBeenCalled()
-        await openMenu(getButton('Open actions for app.example.com'))
-        await click(getMenuItem('Monitoring'))
-        await waitFor(
-            () =>
-                getHostMonitoringPolicyMock.mock.calls.length === 1 &&
-                document.querySelector('[role="dialog"]') !== null,
-        )
-        await click(getHostTab('Settings'))
-        const dialog = document.querySelector('[role="dialog"]')!
-        expect(dialog.textContent).toContain('app.example.com')
-        expect(dialog.querySelector('input[name="intervalSeconds"]')).toBeNull()
-        expect(dialog.querySelector('form')).toBeNull()
-        expect(dialog.textContent).not.toContain('Save changes')
-        expect(saveHostMonitoringPolicyMock).not.toHaveBeenCalled()
-    })
+function monitoringAnswer(
+    ids: readonly string[],
+    state: 'healthy' | 'unhealthy' = 'healthy',
+): HostMonitoringAppSummary {
+    return {
+        status: 'available',
+        installationId: 'monitoring-app',
+        hosts: ids
+            .filter((id) => id === enabledHost.id)
+            .map((proxyHostId) => ({
+                proxyHostId,
+                state,
+                latencyMs: 12,
+                observedAt: new Date().toISOString(),
+            })),
+    }
+}
 
-    test('UPDATE exposes editable monitoring settings', async () => {
+describe('ProxyHost monitoring integration', () => {
+    test('without an active provider the table offers Domain check and no built-in scheduling', async () => {
         await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW, PERMISSIONS.PROXY_HOSTS_UPDATE])
-        await waitFor(() => getRows().length === 2)
-        await click(getButton('Open monitoring for app.example.com'))
-        await waitFor(() => getHostMonitoringPolicyMock.mock.calls.length === 1)
-        await click(getHostTab('Settings'))
-        await waitFor(() => document.querySelector('input[name="intervalSeconds"]') !== null)
-        expect(getButton('Save changes').disabled).toBeTrue()
-        expect(document.querySelector('input[name="intervalSeconds"]')).not.toBeNull()
+        await waitFor(
+            () => getRows().length === 2 && getHostMonitoringAppSummaryMock.mock.calls.length > 0,
+        )
+        expect(availabilityHeaders()).toBe(0)
+        expect(findButtonContaining(APP_CELL)).toBeNull()
+        await openMenu(getButton('Open actions for app.example.com'))
+        const actions = [...document.querySelectorAll('[role="menuitem"]')].map(
+            (item) => item.textContent,
+        )
+        expect(actions).toContain('Domain check')
+        expect(actions).not.toContain('Monitoring')
     })
 
     test('without VIEW neither rows nor monitoring requests are exposed', async () => {
         await renderPage([PERMISSIONS.PROXY_HOSTS_UPDATE])
-        expect(document.body.textContent).not.toContain('Upstream availability')
-        expect(document.body.textContent).not.toContain('Open monitoring for app.example.com')
-        expect(getHostMonitoringSummaryMock).not.toHaveBeenCalled()
+        expect(availabilityHeaders()).toBe(0)
         expect(getHostMonitoringAppSummaryMock).not.toHaveBeenCalled()
-        expect(getHostMonitoringPolicyMock).not.toHaveBeenCalled()
-        expect(getHostMonitoringHistoryMock).not.toHaveBeenCalled()
     })
 
-    test('a handoff to an app replaces the built-in monitoring column and action with the app column', async () => {
-        getHostMonitoringSummaryMock.mockReset().mockImplementation(async () => {
-            throw new HostMonitoringClientError('handed_off')
-        })
+    test('the provider batches the visible page and links to the app host tab', async () => {
+        getHostMonitoringAppSummaryMock.mockImplementation(async (ids) => monitoringAnswer(ids))
         proxyHostTabApps = [
             { installationId: 'monitoring-app', slots: ['proxyHostTab'] },
         ] as unknown as typeof proxyHostTabApps
         await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW, PERMISSIONS.PROXY_HOSTS_UPDATE])
         await waitFor(() => getRows().length === 2)
-        // The column stays, but the monitoring app answers it, loaded apart from the host list.
         await waitFor(() => findButtonContaining(APP_CELL) !== null)
         expect(findButtonContaining(APP_CELL)?.textContent).toContain('Healthy')
-        expect(document.body.textContent).toContain('Upstream availability')
-        expect(getHostMonitoringAppSummaryMock).toHaveBeenCalled()
-        expect(findButtonContaining(BUILT_IN_CELL)).toBeNull()
-        await openMenu(getButton('Open actions for app.example.com'))
-        expect(
-            [...document.querySelectorAll('[role="menuitem"]')].some((item) =>
-                item.textContent?.includes('Monitoring'),
-            ),
-        ).toBe(false)
-        // The handoff is final, so the summary is neither retried nor polled again.
-        expect(getHostMonitoringSummaryMock).toHaveBeenCalledTimes(1)
+        expect(availabilityHeaders()).toBe(1)
+        expect(getHostMonitoringAppSummaryMock.mock.calls[0]?.[0]).toEqual(
+            [enabledHost.id, disabledHost.id].toSorted(),
+        )
 
-        // Another host page asks once, keeping the app column while it waits.
-        const answer = Promise.withResolvers<HostMonitoringSummary>()
-        getHostMonitoringSummaryMock.mockImplementation(() => answer.promise)
         await setControlValue(document.querySelector('input[type="search"]')!, 'app.example')
-        await waitFor(() => getRows().length === 1)
-        await waitFor(() => getHostMonitoringSummaryMock.mock.calls.length === 2)
-        expect(findButtonContaining(BUILT_IN_CELL)).toBeNull()
-        // The app column loads the new page on its own and keeps its link once it answered.
-        await waitFor(() => findButtonContaining(APP_CELL) !== null)
-        // Only a summary of built-in monitoring, as after an aborted handoff, brings it back.
-        await act(async () => {
-            answer.resolve({
-                checkedAt: new Date(),
-                summaries: [{ proxyHostId: enabledHost.id, policy: monitoringPolicy }],
-            })
-            await answer.promise
-        })
-        await waitFor(() => findButtonContaining(BUILT_IN_CELL) !== null)
-        expect(findButtonContaining(APP_CELL)).toBeNull()
+        await waitFor(() => getRows().length === 1 && findButtonContaining(APP_CELL) !== null)
+        expect(getHostMonitoringAppSummaryMock.mock.calls[1]?.[0]).toEqual([enabledHost.id])
     })
 
-    test('without a host tab the app column shows the state but offers no link', async () => {
-        getHostMonitoringSummaryMock.mockReset().mockImplementation(async () => {
-            throw new HostMonitoringClientError('handed_off')
-        })
+    test('without a host tab the app column shows the state without a link', async () => {
+        getHostMonitoringAppSummaryMock.mockImplementation(async (ids) => monitoringAnswer(ids))
         await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW, PERMISSIONS.PROXY_HOSTS_UPDATE])
-        await waitFor(() => getRows().length === 2)
-        await waitFor(() => getHostMonitoringAppSummaryMock.mock.calls.length > 0)
         await waitFor(() => document.body.textContent?.includes('Healthy') ?? false)
         expect(findButtonContaining(APP_CELL)).toBeNull()
     })
 
-    test('an unavailable monitoring app never shows its hosts as healthy', async () => {
-        getHostMonitoringSummaryMock.mockReset().mockImplementation(async () => {
-            throw new HostMonitoringClientError('handed_off')
-        })
-        getHostMonitoringAppSummaryMock.mockReset().mockResolvedValue({ status: 'unavailable' })
+    test('the compatibility column disappears when the provider stops answering', async () => {
+        getHostMonitoringAppSummaryMock.mockImplementation(async (ids) => monitoringAnswer(ids))
         await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW, PERMISSIONS.PROXY_HOSTS_UPDATE])
-        await waitFor(() => getRows().length === 2)
-        await waitFor(() => document.body.textContent?.includes('Monitoring unavailable') ?? false)
-        expect(document.body.textContent).not.toContain('Healthy')
-        expect(
-            [...document.querySelectorAll('button')].some((button) =>
-                (button.textContent ?? '').includes('Open monitoring for'),
-            ),
-        ).toBe(false)
-    })
-
-    test('batch refresh updates availability without replacing or closing the open action menu', async () => {
-        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
-        await waitFor(() => getRows().length === 2)
-        await waitFor(
-            () =>
-                getButton('Open monitoring for app.example.com').textContent?.includes(
-                    'Healthy',
-                ) === true,
-        )
-        const trigger = getButton('Open actions for app.example.com')
-        const badge = getButton('Open monitoring for app.example.com')
-        const accessibleName = badge.getAttribute('aria-label') ?? badge.textContent
-        expect(accessibleName).toContain('Open monitoring for app.example.com')
-        expect(accessibleName).toContain('Healthy')
-        await openMenu(trigger)
-        const menu = document.querySelector('[role="menu"]')!
-        getHostMonitoringSummaryMock.mockResolvedValue({
-            summaries: [
-                {
-                    proxyHostId: enabledHost.id,
-                    policy: { ...monitoringPolicy, state: 'unhealthy', availability: 'unhealthy' },
-                },
-                { proxyHostId: disabledHost.id, policy: null },
-            ],
-            checkedAt: new Date(),
-        })
+        await waitFor(() => document.body.textContent?.includes('Healthy') ?? false)
+        getHostMonitoringAppSummaryMock.mockResolvedValue({ status: 'unavailable' })
         await act(async () => {
             await activeQueryClient?.invalidateQueries({ queryKey: hostMonitoringQueryKeys.all })
         })
-        await waitFor(() => badge.textContent?.includes('Unhealthy') === true)
-        expect(getHostMonitoringSummaryMock).toHaveBeenCalledTimes(2)
-        expect(getButton('Open actions for app.example.com')).toBe(trigger)
-        expect(getButton('Open monitoring for app.example.com')).toBe(badge)
-        expect(menu.isConnected).toBeTrue()
-        expect(document.querySelector('[role="menu"]')).toBe(menu)
-        expect(getMenuItem('Monitoring')).not.toBeNull()
+        await waitFor(() => availabilityHeaders() === 0)
+        expect(document.body.textContent).not.toContain('Healthy')
+        expect(findButtonContaining(APP_CELL)).toBeNull()
     })
 
-    test('a denied refresh replaces cached healthy evidence with unavailable and removes its timestamp', async () => {
+    test('provider refresh updates availability without replacing the open action menu', async () => {
+        getHostMonitoringAppSummaryMock.mockImplementation(async (ids) => monitoringAnswer(ids))
         await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
-        await waitFor(() => getRows().length === 2)
-        await waitFor(
-            () =>
-                getButton('Open monitoring for app.example.com').textContent?.includes(
-                    'Healthy',
-                ) === true,
+        await waitFor(() => document.body.textContent?.includes('Healthy') ?? false)
+        const trigger = getButton('Open actions for app.example.com')
+        await openMenu(trigger)
+        const menu = document.querySelector('[role="menu"]')!
+        getHostMonitoringAppSummaryMock.mockImplementation(async (ids) =>
+            monitoringAnswer(ids, 'unhealthy'),
         )
-        const badge = getButton('Open monitoring for app.example.com')
-        expect(badge.querySelector('time')).not.toBeNull()
-        getHostMonitoringSummaryMock.mockRejectedValue(
+        await act(async () => {
+            await activeQueryClient?.invalidateQueries({ queryKey: hostMonitoringQueryKeys.all })
+        })
+        await waitFor(() => document.body.textContent?.includes('Unhealthy') ?? false)
+        expect(getHostMonitoringAppSummaryMock).toHaveBeenCalledTimes(2)
+        expect(getButton('Open actions for app.example.com')).toBe(trigger)
+        expect(menu.isConnected).toBeTrue()
+        expect(document.querySelector('[role="menu"]')).toBe(menu)
+        expect(getMenuItem('Domain check')).not.toBeNull()
+    })
+
+    test('a denied provider refresh clears cached evidence and its timestamp', async () => {
+        getHostMonitoringAppSummaryMock.mockImplementation(async (ids) => monitoringAnswer(ids))
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => document.body.textContent?.includes('Healthy') ?? false)
+        const observation = getRows()
+            .flatMap((row) => Array.from(row.querySelectorAll('time')))
+            .find((time) => time.closest('td')?.textContent?.includes('Healthy'))
+        expect(observation?.isConnected).toBeTrue()
+        getHostMonitoringAppSummaryMock.mockRejectedValue(
             new HostMonitoringClientError('permission_denied'),
         )
         await act(async () => {
             await activeQueryClient?.invalidateQueries({ queryKey: hostMonitoringQueryKeys.all })
         })
-        await waitFor(() => badge.querySelector('time') === null)
-        expect(badge.textContent).not.toContain('Healthy')
-        expect(getHostMonitoringSummaryMock).toHaveBeenCalledTimes(2)
+        await waitFor(() => document.body.textContent?.includes('Monitoring unavailable') ?? false)
+        expect(document.body.textContent).not.toContain('Healthy')
+        expect(observation?.isConnected).toBeFalse()
+        expect(getHostMonitoringAppSummaryMock).toHaveBeenCalledTimes(2)
     })
 })
 
@@ -1829,7 +1704,7 @@ describe('ProxyHost permissions and row actions', () => {
         await openMenu(getButton('Open actions for app.example.com'))
         expect(
             [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent),
-        ).toEqual(['Monitoring', 'Domain check', 'Config'])
+        ).toEqual(['Domain check', 'Config'])
         await click(getMenuItem('Domain check'))
         await waitFor(() => document.querySelector('[role="dialog"]') !== null)
         const domainCheck = document.querySelector('[role="dialog"]')!

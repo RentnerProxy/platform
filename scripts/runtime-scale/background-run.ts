@@ -9,7 +9,6 @@ import { recoverReliabilityComponent } from '../runtime-reliability/component-re
 import { postgresPauseProbe } from '../runtime-reliability/postgres-pause.ts'
 import {
     backgroundDistribution,
-    backgroundMonitoringReport,
     backgroundResourceEvidence,
     backgroundRecoveryBaseline,
     backgroundFailureDiagnostic,
@@ -25,17 +24,11 @@ import {
     withBackgroundPause,
 } from './background-pause.ts'
 import { exerciseExtendedBackgroundRecovery } from './background-extended.ts'
-import { backgroundPolicies } from './background.ts'
 import {
-    backgroundReceiptsSchema,
     backgroundSnapshotSchema,
     backgroundExtendedRecoverySchema,
 } from './background.validation.ts'
 import { stageBackgroundFixtureSources } from './background-source.ts'
-import { settleBackgroundCapture } from './background-capture-settlement.ts'
-import { backgroundCaptureReadCommand } from './background-capture-read.ts'
-import { hostMonitoringCaptureSchema } from '../../web/src/server/HostMonitoring/host-monitoring.capture.ts'
-import { z } from 'zod'
 import {
     backgroundSourceManifest,
     backgroundReportBinding,
@@ -116,29 +109,12 @@ async function installFixture(context: ReliabilityContext) {
         probe,
         context.container + ':/opt/rentnerproxy/web/background-contention-web.js',
     ])
-    const captureReader = join(context.temp, 'background-capture-read.js')
-    await context.command([
-        process.execPath,
-        '--no-env-file',
-        'build',
-        join(source, 'scripts/runtime-scale/background-capture-read.ts'),
-        '--tsconfig-override=' + join(source, 'tsconfig.json'),
-        '--target=bun',
-        '--packages=external',
-        '--outfile=' + captureReader,
-    ])
-    await context.docker([
-        'cp',
-        captureReader,
-        context.container + ':/opt/rentnerproxy/web/background-capture-read.js',
-    ])
     const sourceManifest = await backgroundSourceManifest(source)
     const artifacts = await Promise.all(
         [
             ['reliability-fixture.js', bundle],
             ['background-contention-receiver.js', receiver],
             ['background-contention-web.js', probe],
-            ['background-capture-read.js', captureReader],
         ].map(async ([name, path]) => ({
             name: name!,
             sha256: createHash('sha256')
@@ -153,7 +129,7 @@ async function installFixture(context: ReliabilityContext) {
             'bun',
             '--no-env-file',
             '-e',
-            "const names=['reliability-fixture.js','background-contention-receiver.js','background-contention-web.js','background-capture-read.js'];console.log(JSON.stringify(await Promise.all(names.map(async name=>({name,sha256:new Bun.CryptoHasher('sha256').update(await Bun.file('/opt/rentnerproxy/web/'+name).arrayBuffer()).digest('hex')})))))",
+            "const names=['reliability-fixture.js','background-contention-receiver.js','background-contention-web.js'];console.log(JSON.stringify(await Promise.all(names.map(async name=>({name,sha256:new Bun.CryptoHasher('sha256').update(await Bun.file('/opt/rentnerproxy/web/'+name).arrayBuffer()).digest('hex')})))))",
         ]),
     ) as unknown
     assert.deepEqual(
@@ -255,10 +231,7 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
     )
     const context = harness.context
     const extra = {
-        policyCount: options.policies,
         seed: options.seed,
-        duePattern: options.pattern,
-        backgroundProfile: options.profile,
     }
     const resources: BackgroundResourceSample[] = []
     const proxyMs: number[] = []
@@ -271,10 +244,6 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
     process.on('SIGTERM', interrupt)
     let snapshot: BackgroundSnapshot | undefined
     let contention: Awaited<ReturnType<typeof runContentionWindow>>['report'] | undefined
-    let monitoring: ReturnType<typeof backgroundMonitoringReport> | undefined
-    let captureSettlement:
-        Omit<Awaited<ReturnType<typeof settleBackgroundCapture>>, 'snapshot'> | undefined
-    let fences: unknown
     let notifications: unknown
     let discovery: unknown
     let extendedRecovery: unknown = {
@@ -305,9 +274,6 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
     const scenarioIdentity = {
         runId: context.runId,
         seed: options.seed,
-        policyCount: options.policies,
-        pattern: options.pattern,
-        profile: options.profile,
         durationSeconds: options.durationSeconds,
         contention: options.contention === true,
         extendedRecovery: options.extendedRecovery === true,
@@ -316,7 +282,6 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
     let proxyFailures = 0
     let origin = 0
     let elapsedMs = 0
-    let receiptsOverflowed = false
     /** Accept resource evidence only when before/after ownership matches, tagging warmup and recovered samples separately from continuous work. */
     const sample = async (kind: BackgroundResourceSample['kind']) => {
         const before = await recoveryDependencies(context).snapshot()
@@ -346,7 +311,7 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
                 slo: backgroundSlo,
                 baseline: 'appliance-1g-2cpu-512pid-100conn',
                 evidence:
-                    'real appliance worker, PostgreSQL durable observations, controller HTTP probes and controlled fixture upstream; one cadence window is a correctness regression, not a sustained capacity claim',
+                    'remaining notification and discovery workers, component recovery, authenticated management reads, proxy traffic and bounded resource telemetry; no sustained capacity claim',
             },
         }),
     )
@@ -366,14 +331,6 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
         fixtureProvenance = await installFixture(context)
         checkBackgroundCancellation(abort.signal)
         await context.synced(await context.fixture('prepare'))
-        checkBackgroundCancellation(abort.signal)
-        await context.synced(await context.fixture('background-prepare', extra))
-        if (options.policies === 1000)
-            await context.refreshDns(
-                backgroundPolicies(options)
-                    .slice(-2)
-                    .map((item) => `bg-${item.index}-${item.latency}-${context.domain}`),
-            )
         origin = performance.now()
         enter('workload')
         if (options.contention) {
@@ -396,7 +353,7 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
             proxyFailures += result.proxyErrors
         } else {
             snapshot = backgroundSnapshotSchema.parse(
-                (await context.fixture('background-start', extra)).background,
+                (await context.fixture('background-read', extra)).background,
             )
             while (performance.now() - origin < options.durationSeconds * 1000) {
                 checkBackgroundCancellation(abort.signal)
@@ -436,63 +393,11 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
                 const rejected = responses.find((response) => response.status === 'rejected')
                 if (rejected?.status === 'rejected') throw rejected.reason
                 assert.ok(snapshot)
-                if (
-                    snapshot.observations.length >= options.policies &&
-                    performance.now() - origin >= 35000
-                )
-                    break
                 await Bun.sleep(500)
             }
         }
         elapsedMs = performance.now() - origin
         assert.ok(snapshot)
-        enter('capture-settlement')
-        const settled = await settleBackgroundCapture(
-            snapshot,
-            { runId: context.runId, sourceSha: harness.targetSha },
-            {
-                signal: abort.signal,
-                read: async (remainingMs) => {
-                    const command = backgroundCaptureReadCommand(
-                        context.container,
-                        context.runId,
-                        remainingMs,
-                    )
-                    const output = await context.docker(command.args, {
-                        timeoutMs: command.clientTimeoutMs,
-                    })
-                    const value = z
-                        .strictObject({ capture: hostMonitoringCaptureSchema.nullable() })
-                        .parse(JSON.parse(output))
-                    return { ...snapshot!, schedulerCapture: value.capture }
-                },
-            },
-        )
-        snapshot = settled.snapshot
-        captureSettlement = {
-            status: settled.status,
-            reads: settled.reads,
-            budgetMs: settled.budgetMs,
-            elapsedMs: settled.elapsedMs,
-        }
-        const receipts = backgroundReceiptsSchema.parse(await harness.backgroundReceipts())
-        receiptsOverflowed = receipts.overflowed
-        monitoring = backgroundMonitoringReport(options, snapshot, receipts.receipts, elapsedMs, {
-            runId: context.runId,
-            sourceSha: harness.targetSha,
-        })
-        const quiescent = backgroundSnapshotSchema.parse(
-            (await context.fixture('background-quiesce', extra)).background,
-        )
-        const before = quiescent.observations.length
-        enter('fences')
-        fences = (
-            await withPausedWeb(
-                context,
-                () => context.fixture('background-fences', extra),
-                abort.signal,
-            )
-        ).fences
         enter('discovery')
         discovery = (await context.fixture('background-discovery', extra)).discovery
         enter('notifications')
@@ -547,18 +452,6 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
             })
             enter('recovery-durability')
             await context.synced(await context.fixture('background-read', extra))
-            const final = backgroundSnapshotSchema.parse(
-                (await context.fixture('background-read', extra)).background,
-            )
-            assert.equal(
-                final.observations.length,
-                before + 1,
-                'Recovery must retain once-only fenced completions',
-            )
-            assert.ok(
-                final.policies.every((policy) => !policy.enabled && !policy.leased),
-                'No disabled work is stranded or restarted',
-            )
             const duration = performance.now() - started
             recovery.push({
                 component,
@@ -590,12 +483,10 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
         const pauseElapsedMs = performance.now() - pauseStarted
         if (options.extendedRecovery) {
             enter('extended-recovery')
-            const policy = backgroundPolicies(options)[0]!
-            const domain = `bg-${policy.index}-${policy.latency}-${context.domain}`
             extendedRecovery = await exerciseExtendedBackgroundRecovery(
                 harness,
-                options,
-                (operation) => withPausedWeb(context, operation, abort.signal, domain),
+                options.seed,
+                (operation) => withPausedWeb(context, operation, abort.signal),
                 () => checkBackgroundCancellation(abort.signal),
                 (step) => enter('extended-recovery:' + step),
             )
@@ -656,11 +547,9 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
     }
     const passed =
         !failure &&
-        monitoring?.status === 'met' &&
         (!options.extendedRecovery ||
             backgroundExtendedRecoverySchema.safeParse(extendedRecovery).success) &&
         (!options.contention || contention?.status === 'met') &&
-        !receiptsOverflowed &&
         resourceEvidence.status !== 'unmet' &&
         proxyFailures === 0 &&
         interactive.management.p99 !== null &&
@@ -696,31 +585,12 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
         imageIdentity: harness.imageIdentity,
         imagePlatform,
         seed: options.seed,
-        policyCount: options.policies,
-        duePattern: options.pattern,
-        latencyProfile: options.profile,
-        intervalSeconds: 60,
         observedWorkloadMs: elapsedMs,
         scenarioElapsedMs: performance.now() - scenarioStarted,
         extendedRecoverySelected: options.extendedRecovery === true,
         slo: backgroundSlo,
-        instrumentation: {
-            schedulerCapture:
-                'opt-in actual web owner; instrumentation overhead is included, not an uninstrumented capacity measurement',
-            maximumEvents: 20_000,
-            captureLifetimeMs: 600_000,
-            maximumCaptureBytes: 8 * 1024 * 1024,
-            writeCoalesceMs: 25,
-            finalCaptureSemantics:
-                'Only persisted matching events qualify; an unflushed or missing last event yields insufficient evidence rather than inferred admission',
-            captureReadOwnership:
-                'Capture-only remote Bun reader has a separate timeout --signal=KILL configured deadline of at most 1000ms from remote wrapper startup; client waits at most the remaining settlement budget. Client timeout is not remote-drain proof; final container cleanup retains ownership. No SQL/context is created by the reader.',
-        },
-        monitoring,
-        captureSettlement,
         ...(contention ? { contention } : {}),
         interactive,
-        fences,
         notifications,
         discovery,
         extendedRecovery,
@@ -728,7 +598,7 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
         recovery,
         resources: {
             ...resourceEvidence,
-            scope: 'Monitoring workload and short component recovery; extended restoration has no continuous resource claim',
+            scope: 'Short component recovery and remaining worker activity; extended restoration has no continuous resource claim',
             samples: resources,
         },
         summary: {
@@ -746,13 +616,7 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
     const artifact = { ...report, reportSha256: backgroundReportBinding(report) }
     await writeFile(path, JSON.stringify(artifact, null, 2) + '\n', { mode: 0o600 })
     await chmod(path, 0o600)
-    console.log(
-        'Runtime background: ' +
-            (passed ? 'passed' : 'failed') +
-            '; policies=' +
-            options.policies +
-            '; capacity=insufficient',
-    )
+    console.log('Runtime background: ' + (passed ? 'passed' : 'failed') + '; capacity=insufficient')
     return artifact
 }
 

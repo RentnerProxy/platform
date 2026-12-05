@@ -72,42 +72,6 @@ async function sourceStamp() {
     }
 }
 
-/** Recover only the two historical DELETE templates from the pinned original implementation and verify its numeric policy before binding them. */
-function historicalRetention() {
-    const revision = '3ec345555b1a0b9e545609ee49415f6869f1b513'
-    const path = 'web/src/server/HostMonitoring/host-monitoring.repository.ts'
-    const source = git('show', revision + ':' + path)
-    const config = git('show', revision + ':web/src/config/host-monitoring.config.ts')
-    if (!config.includes('maxObservations: 100_000') || !config.includes('maxIncidents: 10_000'))
-        throw new Error('Historical retention policy no longer matches the reviewed baseline')
-    const start = source.indexOf('async function pruneHistoryInTransaction(')
-    const end = source.indexOf('export async function pruneHostMonitoringHistory(', start)
-    if (start < 0 || end < start) throw new Error('Historical retention source unavailable')
-    const implementation = source.slice(start, end)
-    const statements = Array.from(
-        implementation.matchAll(/transaction\.execute\(sql`([\s\S]*?)`\)/gu),
-        ([, statement]) =>
-            statement!.replace(
-                /\$\{HOST_MONITORING_LIMITS\.(maxObservations|maxIncidents)\}/gu,
-                (_match, policy: string) => (policy === 'maxObservations' ? '100000' : '10000'),
-            ),
-    )
-    if (
-        statements.length !== 2 ||
-        statements.some(
-            (statement) =>
-                statement.includes('${') || !statement.trimStart().startsWith('delete from'),
-        )
-    )
-        throw new Error('Unsupported historical retention SQL')
-    return {
-        revision,
-        path,
-        implementationSha256: crypto.createHash('sha256').update(implementation).digest('hex'),
-        statements,
-    }
-}
-
 /** Observe lazy query settlement without replacing the native query, result mode, SQL text, parameters, or transaction callbacks. */
 function instrumentQuery(
     query: SQL.Query<unknown>,
@@ -523,12 +487,6 @@ const enabled = process.env.RENTNERPROXY_POSTGRES_PROFILE === '1'
                 and query not in ('BEGIN', 'COMMIT', 'ROLLBACK')`
                 expect(pg!.database_count).toBe(1)
                 expect(await scopeStatistics()).toEqual(scopeBeforeOperation)
-                if (name === 'monitoring-complete16') {
-                    expect(sample.rootTransactionAcquireAndBeginMs).toHaveLength(1)
-                    expect(sample.rootTransactionCallbackMs).toHaveLength(1)
-                    expect(sample.nestedSavepointEnterMs).toHaveLength(16)
-                    expect(sample.nestedSavepointCallbackMs).toHaveLength(16)
-                }
                 const [writes] =
                     await observer`select coalesce(sum(bytes),0)::float8 jsonb_text_bytes_written,
                 coalesce(sum(jsonb_columns),0)::int jsonb_column_write_occurrences from worker_profile.writes where operation=${name}`
@@ -570,38 +528,6 @@ const enabled = process.env.RENTNERPROXY_POSTGRES_PROFILE === '1'
                 () => eventsSpy.mockRestore(),
                 () => metadataSpy.mockRestore(),
             )
-            const monitoring = await import('@/server/HostMonitoring/host-monitoring.repository.ts')
-            await db.execute(sql`insert into rentnerproxy.proxy_hosts (id,forward_scheme,forward_host,forward_port)
-            select uuidv7(),'http','fixture.invalid',8080 from generate_series(1,1000)`)
-            await db.execute(sql`insert into rentnerproxy.host_domains (proxy_host_id,domain)
-            select id,'profile-'||row_number() over(order by id)||'.example.test' from rentnerproxy.proxy_hosts`)
-            await db.execute(sql`insert into rentnerproxy.host_check_policies (proxy_host_id,domain,enabled,next_check_at)
-            select proxy_host_id,domain,true,clock_timestamp() from rentnerproxy.host_domains`)
-            await db.execute(sql`insert into rentnerproxy.host_check_observations (policy_id,policy_version,checked_at,status,code)
-            select p.id,p.version,clock_timestamp()-n*interval '1 minute','healthy','expected_status'
-            from rentnerproxy.host_check_policies p cross join generate_series(1,144) n`)
-            const claims = await measure('monitoring-claim16', () =>
-                monitoring.claimDueHostMonitoringPolicies(16),
-            )
-            const contexts = await measure('monitoring-context16', () =>
-                monitoring.readHostMonitoringClaimContexts(claims),
-            )
-            await measure('monitoring-complete16', () =>
-                monitoring.completeHostMonitoringClaims(
-                    claims.map((claim, index) => ({
-                        claim,
-                        before: contexts[index]!,
-                        outcome: {
-                            status: 'healthy',
-                            code: 'expected_status',
-                            durationMs: 2,
-                            httpStatus: 200,
-                        },
-                        signal: new AbortController().signal,
-                    })),
-                ),
-            )
-
             const notifications = await import('@/server/Notifications/notification-repository.ts')
             const storage = await import('@/server/Notifications/notification-storage.ts')
             const engine = await import('@/server/Notifications/incident-engine.ts')
@@ -766,97 +692,6 @@ const enabled = process.env.RENTNERPROXY_POSTGRES_PROFILE === '1'
                 await holder.close()
             }
 
-            const baseline = historicalRetention()
-            const { HOST_MONITORING_LIMITS: limits } =
-                await import('@/config/host-monitoring.config.ts')
-            const { prepareWorkerTransaction } =
-                await import('@/server/HostMonitoring/host-monitoring.storage.ts')
-            expect(limits.maxObservations).toBe(100_000)
-            expect(limits.retentionDeleteLimit).toBe(4096)
-            /** Read counts outside operation timing; the optional identity digest proves the rollback sentinel retained the original observation identities. */
-            const retentionCounts = async (identity = false) => {
-                const [row] = await observer<
-                    { observations: number; incidents: number; identity: string | null }[]
-                >`
-                    select count(*)::int observations,
-                    (select count(*)::int from rentnerproxy.host_check_incidents) incidents,
-                    case when ${identity} then md5(string_agg(id::text,',' order by id)) else null end identity
-                    from rentnerproxy.host_check_observations`
-                return row!
-            }
-            const beforeRetention = await retentionCounts(true)
-            expect(beforeRetention.observations).toBeGreaterThan(limits.maxObservations)
-            const rollback = new Error('owned retention baseline rollback sentinel')
-            await measure('retention-original-rollback', async () => {
-                try {
-                    await db.transaction(async (transaction) => {
-                        // Same 2s deadlines and settings-before-monitoring lock order as the pinned original wrapper.
-                        await prepareWorkerTransaction(transaction)
-                        for (const statement of baseline.statements)
-                            await transaction.execute(sql.raw(statement))
-                        throw rollback
-                    })
-                } catch (error) {
-                    if (error !== rollback) throw error
-                }
-            })
-            expect(await retentionCounts(true)).toEqual(beforeRetention)
-            const pages: Array<{
-                pass: number
-                observationsBefore: number
-                observationsAfter: number
-                observationsDeleted: number
-                incidentsDeleted: number
-            }> = []
-            let count = beforeRetention.observations
-            let arrivals = 0
-            const retentionBegan = performance.now()
-            for (let pass = 0; pass < 24 && count > limits.maxObservations; pass++) {
-                if (pass === 2) {
-                    await db.execute(sql`insert into rentnerproxy.host_check_observations(policy_id,policy_version,checked_at,status,code)
-                        select id,version,clock_timestamp(),'healthy','expected_status' from rentnerproxy.host_check_policies order by id limit 16`)
-                    arrivals += 16
-                }
-                const beforePage = await retentionCounts()
-                await measure('retention-current-page-' + (pass + 1), () =>
-                    monitoring.pruneHostMonitoringHistory(),
-                )
-                const afterPage = await retentionCounts()
-                const observationsDeleted = beforePage.observations - afterPage.observations
-                const incidentsDeleted = beforePage.incidents - afterPage.incidents
-                expect(observationsDeleted).toBeGreaterThan(0)
-                expect(observationsDeleted).toBeLessThanOrEqual(limits.retentionDeleteLimit)
-                expect(incidentsDeleted).toBeGreaterThanOrEqual(0)
-                expect(incidentsDeleted).toBeLessThanOrEqual(limits.retentionDeleteLimit)
-                pages.push({
-                    pass: pass + 1,
-                    observationsBefore: beforePage.observations,
-                    observationsAfter: afterPage.observations,
-                    observationsDeleted,
-                    incidentsDeleted,
-                })
-                count = afterPage.observations
-            }
-            expect(count).toBeLessThanOrEqual(limits.maxObservations)
-            expect(pages.reduce((sum, page) => sum + page.observationsDeleted, 0)).toBe(
-                beforeRetention.observations + arrivals - count,
-            )
-            const retention = {
-                originalSource: {
-                    revision: baseline.revision,
-                    path: baseline.path,
-                    implementationSha256: baseline.implementationSha256,
-                },
-                before: beforeRetention,
-                rollbackIdentityVerified: true,
-                controlledArrivals: arrivals,
-                pages,
-                after: count,
-                currentDrainWallMs: performance.now() - retentionBegan,
-                semantics:
-                    'Original two DELETE statements execute once with original lock order/deadlines and then roll back; current real paged API commits every page. Unequal deleted work is reported, not presented as a same-work speedup; 16 arrivals occur once between pages.',
-            }
-
             const after = await sourceStamp()
             expect(after.productionSha256).toBe(before.productionSha256)
             expect(after.head).toBe(before.head)
@@ -899,7 +734,6 @@ const enabled = process.env.RENTNERPROXY_POSTGRES_PROFILE === '1'
                         'insufficient; bounded per-operation profile, no throughput or capacity claim',
                 },
                 operations: reports,
-                retention,
             }
             const text = JSON.stringify(report)
             console.info(text)

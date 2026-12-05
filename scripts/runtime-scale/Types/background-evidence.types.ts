@@ -12,7 +12,7 @@ export type BackgroundRecoveryEvidence = {
     runId: string
     reportSha256: string
     elapsedMs: number
-    schedulerAdmissions: number
+    deferredDeliveries: number
     deferredIdentities: number
     faults: readonly string[]
     capacity: 'insufficient'

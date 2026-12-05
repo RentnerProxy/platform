@@ -244,9 +244,8 @@ export async function backgroundContentionFixture(context: FixtureContext) {
             active: number
             lockWaiters: number
             idleTransactions: number
-            monitoringLeases: number
         }>(
-            sql`select count(*)::int as connections, count(*) filter (where state = 'active' and pid <> pg_backend_pid())::int as active, count(*) filter (where wait_event_type = 'Lock')::int as "lockWaiters", count(*) filter (where state = 'idle in transaction')::int as "idleTransactions", (select count(*)::int from rentnerproxy.host_check_policies where lease_expires_at > clock_timestamp()) as "monitoringLeases" from pg_stat_activity where datname = current_database()`,
+            sql`select count(*)::int as connections, count(*) filter (where state = 'active' and pid <> pg_backend_pid())::int as active, count(*) filter (where wait_event_type = 'Lock')::int as "lockWaiters", count(*) filter (where state = 'idle in transaction')::int as "idleTransactions" from pg_stat_activity where datname = current_database()`,
         ),
     ])
     const { runtime, configuration, observedAt } = notificationSnapshot

@@ -58,9 +58,6 @@ import { Route as ApiAdminBackupsStartRouteImport } from './routes/api/admin/bac
 import { Route as ApiAdminBackupsStatusRouteImport } from './routes/api/admin/backups/status'
 import { Route as ApiAdminDiagnosticsDomainRouteImport } from './routes/api/admin/diagnostics/domain'
 import { Route as ApiAdminMonitoringAppSummaryRouteImport } from './routes/api/admin/monitoring/app-summary'
-import { Route as ApiAdminMonitoringHistoryRouteImport } from './routes/api/admin/monitoring/history'
-import { Route as ApiAdminMonitoringPolicyRouteImport } from './routes/api/admin/monitoring/policy'
-import { Route as ApiAdminMonitoringSummaryRouteImport } from './routes/api/admin/monitoring/summary'
 import { Route as ApiAdminOidcProvidersRouteImport } from './routes/api/admin/oidc/providers'
 import { Route as ApiAuthOidcCallbackRouteImport } from './routes/api/auth/oidc/callback'
 import { Route as ApiAuthOidcConnectionsRouteImport } from './routes/api/auth/oidc/connections'
@@ -323,24 +320,6 @@ const ApiAdminMonitoringAppSummaryRoute =
     path: '/api/admin/monitoring/app-summary',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiAdminMonitoringHistoryRoute =
-  ApiAdminMonitoringHistoryRouteImport.update({
-    id: '/api/admin/monitoring/history',
-    path: '/api/admin/monitoring/history',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiAdminMonitoringPolicyRoute =
-  ApiAdminMonitoringPolicyRouteImport.update({
-    id: '/api/admin/monitoring/policy',
-    path: '/api/admin/monitoring/policy',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiAdminMonitoringSummaryRoute =
-  ApiAdminMonitoringSummaryRouteImport.update({
-    id: '/api/admin/monitoring/summary',
-    path: '/api/admin/monitoring/summary',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiAdminOidcProvidersRoute = ApiAdminOidcProvidersRouteImport.update({
   id: '/api/admin/oidc/providers',
   path: '/api/admin/oidc/providers',
@@ -433,9 +412,6 @@ export interface FileRoutesByFullPath {
   '/api/admin/backups/status': typeof ApiAdminBackupsStatusRoute
   '/api/admin/diagnostics/domain': typeof ApiAdminDiagnosticsDomainRoute
   '/api/admin/monitoring/app-summary': typeof ApiAdminMonitoringAppSummaryRoute
-  '/api/admin/monitoring/history': typeof ApiAdminMonitoringHistoryRoute
-  '/api/admin/monitoring/policy': typeof ApiAdminMonitoringPolicyRoute
-  '/api/admin/monitoring/summary': typeof ApiAdminMonitoringSummaryRoute
   '/api/admin/oidc/providers': typeof ApiAdminOidcProvidersRouteWithChildren
   '/api/auth/oidc/callback': typeof ApiAuthOidcCallbackRoute
   '/api/auth/oidc/connections': typeof ApiAuthOidcConnectionsRoute
@@ -492,9 +468,6 @@ export interface FileRoutesByTo {
   '/api/admin/backups/status': typeof ApiAdminBackupsStatusRoute
   '/api/admin/diagnostics/domain': typeof ApiAdminDiagnosticsDomainRoute
   '/api/admin/monitoring/app-summary': typeof ApiAdminMonitoringAppSummaryRoute
-  '/api/admin/monitoring/history': typeof ApiAdminMonitoringHistoryRoute
-  '/api/admin/monitoring/policy': typeof ApiAdminMonitoringPolicyRoute
-  '/api/admin/monitoring/summary': typeof ApiAdminMonitoringSummaryRoute
   '/api/admin/oidc/providers': typeof ApiAdminOidcProvidersRouteWithChildren
   '/api/auth/oidc/callback': typeof ApiAuthOidcCallbackRoute
   '/api/auth/oidc/connections': typeof ApiAuthOidcConnectionsRoute
@@ -555,9 +528,6 @@ export interface FileRoutesById {
   '/api/admin/backups/status': typeof ApiAdminBackupsStatusRoute
   '/api/admin/diagnostics/domain': typeof ApiAdminDiagnosticsDomainRoute
   '/api/admin/monitoring/app-summary': typeof ApiAdminMonitoringAppSummaryRoute
-  '/api/admin/monitoring/history': typeof ApiAdminMonitoringHistoryRoute
-  '/api/admin/monitoring/policy': typeof ApiAdminMonitoringPolicyRoute
-  '/api/admin/monitoring/summary': typeof ApiAdminMonitoringSummaryRoute
   '/api/admin/oidc/providers': typeof ApiAdminOidcProvidersRouteWithChildren
   '/api/auth/oidc/callback': typeof ApiAuthOidcCallbackRoute
   '/api/auth/oidc/connections': typeof ApiAuthOidcConnectionsRoute
@@ -617,9 +587,6 @@ export interface FileRouteTypes {
     | '/api/admin/backups/status'
     | '/api/admin/diagnostics/domain'
     | '/api/admin/monitoring/app-summary'
-    | '/api/admin/monitoring/history'
-    | '/api/admin/monitoring/policy'
-    | '/api/admin/monitoring/summary'
     | '/api/admin/oidc/providers'
     | '/api/auth/oidc/callback'
     | '/api/auth/oidc/connections'
@@ -676,9 +643,6 @@ export interface FileRouteTypes {
     | '/api/admin/backups/status'
     | '/api/admin/diagnostics/domain'
     | '/api/admin/monitoring/app-summary'
-    | '/api/admin/monitoring/history'
-    | '/api/admin/monitoring/policy'
-    | '/api/admin/monitoring/summary'
     | '/api/admin/oidc/providers'
     | '/api/auth/oidc/callback'
     | '/api/auth/oidc/connections'
@@ -738,9 +702,6 @@ export interface FileRouteTypes {
     | '/api/admin/backups/status'
     | '/api/admin/diagnostics/domain'
     | '/api/admin/monitoring/app-summary'
-    | '/api/admin/monitoring/history'
-    | '/api/admin/monitoring/policy'
-    | '/api/admin/monitoring/summary'
     | '/api/admin/oidc/providers'
     | '/api/auth/oidc/callback'
     | '/api/auth/oidc/connections'
@@ -769,9 +730,6 @@ export interface RootRouteChildren {
   ApiAdminBackupsStatusRoute: typeof ApiAdminBackupsStatusRoute
   ApiAdminDiagnosticsDomainRoute: typeof ApiAdminDiagnosticsDomainRoute
   ApiAdminMonitoringAppSummaryRoute: typeof ApiAdminMonitoringAppSummaryRoute
-  ApiAdminMonitoringHistoryRoute: typeof ApiAdminMonitoringHistoryRoute
-  ApiAdminMonitoringPolicyRoute: typeof ApiAdminMonitoringPolicyRoute
-  ApiAdminMonitoringSummaryRoute: typeof ApiAdminMonitoringSummaryRoute
   ApiAdminOidcProvidersRoute: typeof ApiAdminOidcProvidersRouteWithChildren
   ApiAuthOidcCallbackRoute: typeof ApiAuthOidcCallbackRoute
   ApiAuthOidcConnectionsRoute: typeof ApiAuthOidcConnectionsRoute
@@ -1126,27 +1084,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAdminMonitoringAppSummaryRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/admin/monitoring/history': {
-      id: '/api/admin/monitoring/history'
-      path: '/api/admin/monitoring/history'
-      fullPath: '/api/admin/monitoring/history'
-      preLoaderRoute: typeof ApiAdminMonitoringHistoryRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/admin/monitoring/policy': {
-      id: '/api/admin/monitoring/policy'
-      path: '/api/admin/monitoring/policy'
-      fullPath: '/api/admin/monitoring/policy'
-      preLoaderRoute: typeof ApiAdminMonitoringPolicyRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/admin/monitoring/summary': {
-      id: '/api/admin/monitoring/summary'
-      path: '/api/admin/monitoring/summary'
-      fullPath: '/api/admin/monitoring/summary'
-      preLoaderRoute: typeof ApiAdminMonitoringSummaryRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/admin/oidc/providers': {
       id: '/api/admin/oidc/providers'
       path: '/api/admin/oidc/providers'
@@ -1341,9 +1278,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminBackupsStatusRoute: ApiAdminBackupsStatusRoute,
   ApiAdminDiagnosticsDomainRoute: ApiAdminDiagnosticsDomainRoute,
   ApiAdminMonitoringAppSummaryRoute: ApiAdminMonitoringAppSummaryRoute,
-  ApiAdminMonitoringHistoryRoute: ApiAdminMonitoringHistoryRoute,
-  ApiAdminMonitoringPolicyRoute: ApiAdminMonitoringPolicyRoute,
-  ApiAdminMonitoringSummaryRoute: ApiAdminMonitoringSummaryRoute,
   ApiAdminOidcProvidersRoute: ApiAdminOidcProvidersRouteWithChildren,
   ApiAuthOidcCallbackRoute: ApiAuthOidcCallbackRoute,
   ApiAuthOidcConnectionsRoute: ApiAuthOidcConnectionsRoute,

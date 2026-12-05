@@ -20,7 +20,6 @@ export interface ProxyHostManagementLogicResult {
         readonly canEnable: boolean
         readonly canUpdate: boolean
         readonly domainCheckTarget: ProxyHostSummary | null
-        readonly monitoringTarget: ProxyHostSummary | null
         readonly appActionTarget: {
             readonly host: ProxyHostSummary
             readonly action: AppHostTableAction
@@ -52,9 +51,7 @@ export interface ProxyHostManagementLogicResult {
         readonly handleFormSuccess: () => void
         readonly handleCertificateRequestSuccess: () => void
         readonly openDomainCheck: (host: ProxyHostSummary) => void
-        readonly openMonitoring: (host: ProxyHostSummary) => void
         readonly openAppMonitoring: (host: ProxyHostSummary, installationId: string) => void
-        readonly setMonitoringOpen: (open: boolean) => void
         readonly openAppAction: (host: ProxyHostSummary, action: AppHostTableAction) => void
         readonly setAppActionOpen: (open: boolean) => void
         readonly setDomainCheckOpen: (open: boolean) => void

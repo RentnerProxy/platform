@@ -1,7 +1,10 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { HOST_MONITORING_APP } from '@/config/host-monitoring.config.ts'
-import { getHostMonitoringAppSummary } from '@/lib/HostMonitoring/hostMonitoringClient.ts'
+import {
+    getHostMonitoringAppSummary,
+    HostMonitoringClientError,
+} from '@/lib/HostMonitoring/hostMonitoringClient.ts'
 import { hostMonitoringQueryKeys } from '@/lib/HostMonitoring/hostMonitoringCache.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
@@ -12,7 +15,7 @@ import type {
 
 /**
  * The monitoring app's state per host, loaded apart from the host list, so the table renders
- * first. It asks only while an app owns monitoring; any failure marks the whole column unavailable.
+ * first. Only a provider answer can establish the compatibility column.
  */
 export default function useHostMonitoringAppSummaries(
     hosts: readonly ProxyHostSummary[],
@@ -27,7 +30,15 @@ export default function useHostMonitoringAppSummaries(
         enabled: active,
         // The server caches the app's answer for about the same time.
         staleTime: HOST_MONITORING_APP.pollIntervalMs / 2,
-        refetchInterval: active ? HOST_MONITORING_APP.pollIntervalMs : false,
+        refetchInterval: ({ state }) => {
+            const error = state.error
+            if (
+                error instanceof HostMonitoringClientError &&
+                (error.code === 'not_handed_off' || error.code === 'permission_denied')
+            )
+                return false
+            return active ? HOST_MONITORING_APP.pollIntervalMs : false
+        },
         refetchIntervalInBackground: false,
         refetchOnWindowFocus: true,
         retry: false,
@@ -47,9 +58,14 @@ export default function useHostMonitoringAppSummaries(
     )
     return useMemo(() => {
         if (!active) return { rows: new Map(), installationId: null }
-        // A failed refetch keeps old data in the query; it never counts as current.
+        // A failed refetch may retain the last provider identity, but never its samples.
+        const absent =
+            query.error instanceof HostMonitoringClientError &&
+            query.error.code === 'not_handed_off'
+        const installationId =
+            !absent && query.data?.status === 'available' ? query.data.installationId : null
+        if (installationId === null) return { rows: new Map(), installationId }
         const answer = query.isError ? undefined : query.data
-        const installationId = answer?.status === 'available' ? answer.installationId : null
         const reported = new Map(
             answer?.status === 'available' ? answer.hosts.map((row) => [row.proxyHostId, row]) : [],
         )
@@ -58,7 +74,6 @@ export default function useHostMonitoringAppSummaries(
             rows: new Map(
                 ids.map((id): [string, ProxyHostAppMonitoringRow] => {
                     const empty = { latency: null, observedAt: null, observedAtLabel: null }
-                    if (query.isPending) return [id, { state: 'loading', ...empty }]
                     if (answer?.status !== 'available')
                         return [id, { state: 'unavailable', ...empty }]
                     const row = reported.get(id)
@@ -81,5 +96,5 @@ export default function useHostMonitoringAppSummaries(
                 }),
             ),
         }
-    }, [active, durationFormatter, formatter, ids, query.data, query.isError, query.isPending])
+    }, [active, durationFormatter, formatter, ids, query.data, query.error, query.isError])
 }
