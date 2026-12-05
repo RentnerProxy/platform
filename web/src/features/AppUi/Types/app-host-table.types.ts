@@ -33,6 +33,7 @@ export type AppHostCellView =
       }
 
 export interface AppHostTableView {
+    readonly ownerNames: ReadonlyMap<string, string>
     readonly columns: readonly AppHostTableColumn[]
     readonly actions: readonly AppHostTableAction[]
     readonly cell: (column: AppHostTableColumn, hostId: string) => AppHostCellView

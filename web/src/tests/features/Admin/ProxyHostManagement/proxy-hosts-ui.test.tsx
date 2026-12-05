@@ -1187,6 +1187,7 @@ describe('ProxyHost management table', () => {
         await renderPage(allManagementPermissions)
         await waitFor(() => getRows().length === 1)
         expect(getRows()[0]?.textContent).toContain('Farm')
+        expect(getRows()[0]?.textContent).toContain('Managed by Docker labels')
         await click(getButton('Edit tags for app.example.com'))
         await waitFor(() => document.querySelector('[role="dialog"]') !== null)
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
@@ -1405,6 +1406,68 @@ const watcherAnswer = (): AppUiHostTable[] => [
 ]
 
 describe('ProxyHost app extensions', () => {
+    test('identifies an app-managed host from the visible generation without a column or row action', async () => {
+        appInventory = {
+            apps: [{ ...watcherApp, hostColumns: [], hostActions: [] }],
+            sessionId: 'session',
+        }
+        loadProxyHostPageFixture.mockResolvedValue([
+            { ...enabledHost, appManaged: true },
+            disabledHost,
+        ])
+        readAppHostTablesMock.mockResolvedValue([
+            {
+                installationId: watcherApp.installationId,
+                generation: watcherApp.generation,
+                coveredHostIds: [],
+                ownedHostIds: [enabledHost.id],
+                columns: [],
+            },
+        ])
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => document.body.textContent?.includes('Managed by Watcher') === true)
+        const ownerRow = getRows().find((row) => row.textContent?.includes('Managed by Watcher'))!
+        expect(ownerRow.textContent).toContain(enabledHost.domains[0]!)
+        expect(ownerRow.querySelector('a')).not.toBeNull()
+        expect(getButton('Open actions for app.example.com')).toBeDefined()
+        const manualRow = getRows().find((row) =>
+            row.textContent?.includes(disabledHost.domains[0]!),
+        )!
+        expect(manualRow.textContent).not.toContain('Managed by')
+        expect(manualRow.textContent).not.toContain('App-managed')
+        expect(readAppHostTablesMock).toHaveBeenCalledTimes(1)
+    })
+
+    test('renders an unnamed owner without an app inventory lookup for a host-only viewer', async () => {
+        appInventory = null
+        loadProxyHostPageFixture.mockResolvedValue([{ ...enabledHost, appManaged: true }])
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => document.body.textContent?.includes('App-managed') === true)
+        expect(readAppHostTablesMock).not.toHaveBeenCalled()
+    })
+
+    test('keeps an unnamed marker for unavailable ownership details and preserves the legacy orphan label', async () => {
+        appInventory = { apps: [watcherApp], sessionId: 'session' }
+        loadProxyHostPageFixture.mockResolvedValue([
+            { ...enabledHost, appManaged: true },
+            { ...disabledHost, discovery: { state: 'orphaned' } },
+        ])
+        readAppHostTablesMock.mockResolvedValue([
+            {
+                installationId: watcherApp.installationId,
+                generation: watcherApp.generation - 1,
+                coveredHostIds: [],
+                ownedHostIds: [enabledHost.id],
+                columns: [],
+            },
+        ])
+        await renderPage([PERMISSIONS.PROXY_HOSTS_VIEW])
+        await waitFor(() => readAppHostTablesMock.mock.calls.length > 0)
+        expect(document.body.textContent).toContain('App-managed')
+        expect(document.body.textContent).not.toContain('Managed by Watcher')
+        expect(document.body.textContent).toContain('Docker source orphaned')
+    })
+
     test('prewarms only the row action the user hovers or focuses', async () => {
         appInventory = {
             apps: [

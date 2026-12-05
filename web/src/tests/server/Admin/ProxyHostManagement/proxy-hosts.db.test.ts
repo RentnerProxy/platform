@@ -1,3 +1,4 @@
+import { readProxyHostOwnersInTransaction } from '@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts'
 import { getProxyHostUpstreamHealthService } from '@/server/Admin/ProxyHostManagement/upstream-health.service.ts'
 import { UPSTREAM_FAILOVER_DEFAULTS } from '@/config/upstream-pools.config.ts'
 import { readProxyRuntimeSnapshot } from '@/server/ProxyRuntime/proxy-runtime-data.ts'
@@ -37,6 +38,7 @@ import { SYSTEM_ROLE_REGISTRY } from '@/lib/Permissions/systemRoles.ts'
 import type { PermissionKey } from '@/config/Types/permissions-config.types.ts'
 import {
     permissions,
+    appRuntimeOwnedProxyHosts,
     hostCheckPolicies,
     redirectHosts,
     hostDomains,
@@ -1310,6 +1312,53 @@ describe('ProxyHost management with PostgreSQL', () => {
                     .from(proxyHosts)
                     .where(eq(proxyHosts.id, created.id)),
             ).toEqual([])
+        },
+    )
+
+    integrationTest(
+        'projects current app ownership without private installation or app host identifiers',
+        async () => {
+            const owner = await createTestUser([SYSTEM_ROLES.OWNER])
+            const database = getAuthDatabase()
+            const app = await installEventApp([])
+            try {
+                const managed = await runAsUser(owner.id, () =>
+                    createProxyHostService(proxyHostInput('app-owned')),
+                )
+                const manual = await runAsUser(owner.id, () =>
+                    createProxyHostService(proxyHostInput('manual')),
+                )
+                const appHostId = 'private-resource-key'
+                await database.insert(appRuntimeOwnedProxyHosts).values({
+                    installationId: app.installationId,
+                    hostId: appHostId,
+                    proxyHostId: managed.id,
+                })
+                const viewer = await createTestUser([SYSTEM_ROLES.VIEWER])
+                const lookup = (ids: string[]) =>
+                    database.transaction((tx) => readProxyHostOwnersInTransaction(tx, ids))
+                expect(await lookup([manual.id])).toEqual([])
+                expect(await lookup([manual.id, managed.id])).toEqual([
+                    { proxyHostId: managed.id, installationId: app.installationId },
+                ])
+                const listed = await runAsUser(viewer.id, getProxyHostsService)
+                expect(listed.find(({ id }) => id === managed.id)?.appManaged).toBe(true)
+                expect(listed.find(({ id }) => id === manual.id)).not.toHaveProperty('appManaged')
+                expect(JSON.stringify(listed)).not.toContain(app.installationId)
+                expect(JSON.stringify(listed)).not.toContain(appHostId)
+                await database
+                    .delete(appRuntimeOwnedProxyHosts)
+                    .where(eq(appRuntimeOwnedProxyHosts.proxyHostId, managed.id))
+                const released = await runAsUser(viewer.id, getProxyHostsService)
+                expect(released.find(({ id }) => id === managed.id)).not.toHaveProperty(
+                    'appManaged',
+                )
+            } finally {
+                await database
+                    .delete(appRuntimeOwnedProxyHosts)
+                    .where(eq(appRuntimeOwnedProxyHosts.installationId, app.installationId))
+                await removeEventApps([app])
+            }
         },
     )
 

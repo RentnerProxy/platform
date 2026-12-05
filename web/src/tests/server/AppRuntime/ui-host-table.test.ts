@@ -58,7 +58,11 @@ const realTransport = await import('@/server/AppRuntime/ui/transport.server.ts')
 
 void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
     ...realAuthority,
-    readAppUiActorInTransaction: () => Promise.resolve({ session: { userId: 'user-a' } }),
+    readAppUiActorInTransaction: () =>
+        Promise.resolve({
+            session: { userId: 'user-a' },
+            actor: { permissions: canViewHosts ? [PERMISSIONS.PROXY_HOSTS_VIEW] : [] },
+        }),
     readAppUiPrincipalInTransaction: (_transaction: unknown, identity: NativeAppUi) => {
         const entry = access[identity.installationId]
         if (!entry) throw new AppRuntimeAuthorityError('forbidden')
@@ -82,10 +86,14 @@ void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
 }))
 /** The hosts the platform knows; a requested ID outside them is never sent to an app. */
 let knownHostIds: string[]
+let ownerRows: { proxyHostId: string; installationId: string }[]
+let canViewHosts: boolean
 const realProxyHosts =
     await import('@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts')
 void mock.module('@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts', () => ({
     ...realProxyHosts,
+    readProxyHostOwnersInTransaction: (_transaction: unknown, ids: readonly string[]) =>
+        Promise.resolve(ownerRows.filter(({ proxyHostId }) => ids.includes(proxyHostId))),
     readExistingProxyHostIdsInTransaction: (_transaction: unknown, ids: readonly string[]) =>
         Promise.resolve(knownHostIds.filter((id) => ids.includes(id))),
 }))
@@ -118,6 +126,8 @@ const read = (ids = [hostA, hostB, hostC], appTimeoutMs?: number) =>
     })
 
 beforeEach(() => {
+    ownerRows = []
+    canViewHosts = true
     calls.length = 0
     knownHostIds = [hostA, hostB, hostC]
     answers = {
@@ -134,6 +144,33 @@ beforeEach(() => {
 })
 
 describe('readAppHostTables', () => {
+    test('only identifies current authorized owners of requested hosts without sending them to any app', async () => {
+        apps = [app('owner'), app('private'), app('unrelated')]
+        access = { owner: { grants: [], held: [] }, unrelated: { grants: [], held: [] } }
+        ownerRows = [
+            { proxyHostId: hostA, installationId: 'owner' },
+            { proxyHostId: hostB, installationId: 'private' },
+            { proxyHostId: hostC, installationId: 'owner' },
+        ]
+        const lookup = () =>
+            readAppHostTables(sessionId, [hostA, hostB], AbortSignal.timeout(1000), {
+                includeOwners: true,
+            })
+        expect(await lookup()).toEqual([
+            {
+                installationId: 'owner',
+                generation: 4,
+                columns: [],
+                coveredHostIds: [],
+                ownedHostIds: [hostA],
+            },
+        ])
+        canViewHosts = false
+        expect(await lookup()).toEqual([])
+        expect(await read()).toEqual([])
+        expect(calls).toEqual([])
+    })
+
     test('never asks an app about a host the platform does not know', async () => {
         knownHostIds = [hostB]
         access = { watcher: { grants: ['all'], held: ['read'] } }

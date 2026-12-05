@@ -63,6 +63,7 @@ export interface ProxyHostDomainsCellProps {
     readonly allowLinks?: boolean
     readonly enabled?: boolean
     readonly discovery?: ProxyHostSummary['discovery']
+    readonly appManagedHostId?: string | undefined
 }
 
 export interface ProxyHostDomainChipProps {

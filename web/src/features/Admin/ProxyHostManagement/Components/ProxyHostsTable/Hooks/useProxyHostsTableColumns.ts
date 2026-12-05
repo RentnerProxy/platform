@@ -99,6 +99,7 @@ export default function useProxyHostsTableColumns(
                         certificateId: row.original.certificateId,
                         enabled: row.original.enabled,
                         discovery: row.original.discovery,
+                        appManagedHostId: row.original.appManaged ? row.original.id : undefined,
                     }),
             },
             tagsColumn,

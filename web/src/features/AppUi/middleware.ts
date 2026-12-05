@@ -39,9 +39,9 @@ export const readAppHostTablesHandler = createServerFn({ method: 'POST' })
         if (!appUiEnabled() || !origin || request.headers.get('origin') !== origin) return []
         const session = await getCurrentSessionService().catch(() => null)
         if (session?.id !== data.sessionId) return []
-        return readAppHostTables(session.id, data.proxyHostIds, appUiSignal(request)).catch(
-            () => [],
-        )
+        return readAppHostTables(session.id, data.proxyHostIds, appUiSignal(request), {
+            includeOwners: data.includeOwners,
+        }).catch(() => [])
     })
 
 export const listAppUisHandler = createServerFn({ method: 'GET' })
