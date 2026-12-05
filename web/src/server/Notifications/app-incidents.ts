@@ -309,6 +309,10 @@ export function observeAppIncident(
         return change.kind === 'open'
             ? open(state, configuration, change, now, makeId)
             : { state, result: 'unchanged' }
+    // The continuation ends an already open built-in outage, which may have recovered
+    // during the handoff. After this one recovery, a new episode still coalesces normally.
+    if (change.kind === 'resolve' && current.continuation === true)
+        return resolve(state, configuration, change, now, makeId)
     const pending = current.pendingAppChange
     const windowMs = APP_INCIDENT_LIMITS.transitionWindowMs
     if (pending?.kind === 'resolve' && now >= pending.dueAt) {
