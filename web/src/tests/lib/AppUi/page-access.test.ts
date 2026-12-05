@@ -45,7 +45,9 @@ describe('app page routes', () => {
             slot: 'navigation',
         })
         expect(appPageRoute(app, 'checks', 'search')).toBeUndefined()
-        expect(appPageRoute({ ...app, deniedRoutes: ['checks'] }, 'checks', undefined)).toBeUndefined()
+        expect(
+            appPageRoute({ ...app, deniedRoutes: ['checks'] }, 'checks', undefined),
+        ).toBeUndefined()
     })
 
     test('a refused host action stays closed when its route is requested as an app page', () => {

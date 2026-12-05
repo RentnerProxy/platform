@@ -37,11 +37,13 @@ export function appPageRoute(
     app: PageApp,
     routeId: string | undefined,
     searchSlot: 'search' | undefined,
-): {
-    readonly route: string
-    readonly slot: 'navigation' | 'search'
-    readonly platformView?: AppUiPage['platformView']
-} | undefined {
+):
+    | {
+          readonly route: string
+          readonly slot: 'navigation' | 'search'
+          readonly platformView?: AppUiPage['platformView']
+      }
+    | undefined {
     if (searchSlot === 'search') {
         if (app.extensionCatalog !== undefined || !app.slots.includes('search')) return undefined
         const route = routeId ?? appUiDefaultRoute(app)

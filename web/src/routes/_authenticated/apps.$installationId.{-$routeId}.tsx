@@ -47,7 +47,12 @@ function ApplicationRoute() {
     if (page.platformView === 'docker-discovery') {
         return (
             <DockerDiscoveryPage
-                key={JSON.stringify([app.installationId, app.generation, user.id, user.permissions])}
+                key={JSON.stringify([
+                    app.installationId,
+                    app.generation,
+                    user.id,
+                    user.permissions,
+                ])}
                 permissions={user.permissions}
                 api={discoveryApi}
             />

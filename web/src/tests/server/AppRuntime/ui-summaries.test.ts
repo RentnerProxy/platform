@@ -76,8 +76,12 @@ void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
         _actor: unknown,
         includeGrants: boolean,
     ) => {
-        const { held, uiBridgeVersion, permissions = [], grants = [] } =
-            principals[app.installationId]!
+        const {
+            held,
+            uiBridgeVersion,
+            permissions = [],
+            grants = [],
+        } = principals[app.installationId]!
         return Promise.resolve({
             kind: 'user',
             identity: app,
@@ -242,20 +246,26 @@ describe('listAuthorizedAppUis', () => {
             },
         ]
         expect(await summarizeHostedPage(source, { ...permitted, grants: [] })).toEqual(fallback)
-        expect(await summarizeHostedPage(source, {
-            ...permitted,
-            grants: [{ ...grant, resourceId: 'other-connection' }],
-        })).toEqual(fallback)
-        expect(await summarizeHostedPage(source, {
-            ...permitted,
-            permissions: [PERMISSIONS.DOCKER_DISCOVERY_VIEW],
-        })).toEqual(fallback)
-        expect(await summarizeHostedPage({
-            ...source,
-            nativePresentation: {
-                ...source.nativePresentation,
-                pages: [{ kind: 'platform', route: 'overview', view: 'unknown-view' }],
-            },
-        })).toEqual(fallback)
+        expect(
+            await summarizeHostedPage(source, {
+                ...permitted,
+                grants: [{ ...grant, resourceId: 'other-connection' }],
+            }),
+        ).toEqual(fallback)
+        expect(
+            await summarizeHostedPage(source, {
+                ...permitted,
+                permissions: [PERMISSIONS.DOCKER_DISCOVERY_VIEW],
+            }),
+        ).toEqual(fallback)
+        expect(
+            await summarizeHostedPage({
+                ...source,
+                nativePresentation: {
+                    ...source.nativePresentation,
+                    pages: [{ kind: 'platform', route: 'overview', view: 'unknown-view' }],
+                },
+            }),
+        ).toEqual(fallback)
     })
 })
