@@ -22,8 +22,9 @@ const serverBuiltins = [
 
 await prepareCountryFlags(fileURLToPath(new URL('./web/public/', import.meta.url)))
 
-export default defineConfig({
+export default defineConfig(({ command, isPreview }) => ({
     define: {
+        RENTNERPROXY_APP_UI_DEV_PREVIEW: command === 'serve' && isPreview !== true,
         RENTNERPROXY_BUILD_VERSION: JSON.stringify(
             process.env.RENTNERPROXY_BUILD_VERSION ||
                 JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
@@ -69,4 +70,4 @@ export default defineConfig({
         viteReact(),
         tailwindcss(),
     ],
-})
+}))

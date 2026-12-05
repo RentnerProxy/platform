@@ -66,6 +66,7 @@ fi
 
 output=${1:?Expected an evidence output directory}
 fixture_script=$(realpath "${BASH_SOURCE[0]}")
+distribution_network=$(realpath "$(dirname "$fixture_script")/app-distribution-network.sh")
 coverage_mount=()
 controller=
 case $# in
@@ -157,18 +158,28 @@ fi
 
 run_fixture() {
     local mode=$1 state=1024m
+    local -a network_options=() command=(/bin/bash /fixture/run.sh "$mode")
     shift
     # Repackaged releases keep their archives and staged packages in the store.
     if [[ $mode == --migrations || $mode == --grants ]]; then
         state=3072m
     fi
-    # Signed metadata and release assets use separate loopback hosts, as in production.
+    # The offline restore requires neither aliases nor network setup capabilities.
+    if [[ $mode != --restore ]]; then
+        network_options=(
+            --add-host github.com:93.184.216.35 --add-host raw.githubusercontent.com:93.184.216.34
+            --cap-add NET_ADMIN --cap-add SETPCAP
+            --mount "type=bind,source=$distribution_network,target=/fixture/network.sh,readonly"
+        )
+        command=(/bin/bash /fixture/network.sh "${command[@]}")
+    fi
+    # Signed metadata and release assets use separate aliases assigned to loopback.
     # Marketplace and GitHub API names point at a stand-in that only counts connections.
     docker run --rm --init --no-healthcheck --network none --read-only --user 0:0 \
-        --add-host github.com:127.0.0.1 --add-host raw.githubusercontent.com:127.0.0.2 \
         --add-host market.rentner.dev:127.0.0.3 --add-host api.github.com:127.0.0.3 \
         --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL \
         --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges \
+        "${network_options[@]}" \
         --tmpfs '/run:rw,exec,mode=0755,size=128m' \
         --tmpfs '/tmp:rw,exec,mode=01777,size=1024m' \
         --tmpfs "/var/lib/rentnerproxy:rw,exec,mode=0711,size=$state" \
@@ -183,9 +194,9 @@ run_fixture() {
         --env "RENTNERPROXY_TEST_CONTROLLER=$controller_path" \
         "${coverage_mount[@]}" \
         "$@" \
-        --entrypoint /bin/bash \
+        --entrypoint "${command[0]}" \
         "$appliance" \
-        /fixture/run.sh "$mode"
+        "${command[@]:1}"
 }
 
 # The authority reads PostgreSQL through the production peer role and privileges.
