@@ -17,9 +17,9 @@ const checkNames = [
 type CheckSelection = Record<(typeof checkNames)[number], boolean>
 
 // Inputs of the native app runtime reference: the app boundary in the core and its fixtures, the
-// production appliance it builds, and the backup tooling that its offline restore uses.
+// production appliance it builds, Monitoring's handoff, and the backup tooling it uses.
 const appRuntimeInputs =
-    /^(?:core\/src\/app_|core\/tests\/(?:private\/app_|fixtures\/app-)|core\/(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml)$|docker\/production\/|docker-compose\.yml$|scripts\/(?:production-(?:backup|restore)\.ts$|backup\/|smoke\/wait\.ts$)|web\/src\/(?:lib\/App(?:Catalog|Ui)\/|server\/security-headers\.ts$|tests\/fixtures\/app-)|\.github\/(?:workflows\/app-runtime-reference\.yml$|scripts\/ci\/fixtures\/app-))/u
+    /^(?:core\/src\/app_|core\/tests\/(?:private\/app_|fixtures\/app-)|core\/(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml)$|docker\/production\/|docker-compose\.yml$|scripts\/(?:production-(?:backup|restore)\.ts$|backup\/|smoke\/wait\.ts$)|web\/src\/(?:lib\/App(?:Catalog|Ui)\/|server\/(?:security-headers\.ts$|HostMonitoring\/|LegacyHandoff\/)|tests\/fixtures\/app-)|\.github\/(?:workflows\/app-runtime-reference\.yml$|scripts\/ci\/fixtures\/app-))/u
 
 function selection(value: boolean): CheckSelection {
     return Object.fromEntries(checkNames.map((name) => [name, value])) as CheckSelection
