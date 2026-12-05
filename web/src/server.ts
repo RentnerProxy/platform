@@ -1,6 +1,7 @@
 import { createStartHandler, defaultStreamHandler } from '@tanstack/react-start/server'
 import { createServerEntry } from '@tanstack/react-start/server-entry'
 
+import { appUiPrivateResourceHeaders } from '@/lib/AppUi/asset-policy.ts'
 import { APP_UI_DEV_PREFIX, APP_UI_PREFIX } from '@/lib/AppUi/paths.ts'
 import { withRequestAbortHandling } from '@/server/request-abort.server.ts'
 import {
@@ -20,11 +21,19 @@ const fetch = withRequestAbortHandling(serverEntry.fetch)
 const fencedFetch: typeof fetch = (request, options) =>
     withRestoreMaintenanceFence(request, async () => {
         const url = new URL(request.url)
-        // The preview of a locally built app UI exists only on the dev server.
-        if (process.env.NODE_ENV !== 'production' && url.pathname.startsWith(APP_UI_DEV_PREFIX)) {
-            const { serveAppUiDevPreview } =
-                await import('@/server/AppRuntime/ui/dev-preview.server.ts')
-            return serveAppUiDevPreview(request, url)
+        if (url.pathname.startsWith(APP_UI_DEV_PREFIX)) {
+            if (
+                typeof RENTNERPROXY_APP_UI_DEV_PREVIEW !== 'undefined' &&
+                RENTNERPROXY_APP_UI_DEV_PREVIEW
+            ) {
+                const { serveAppUiDevPreview } =
+                    await import('@/server/AppRuntime/ui/dev-preview.server.ts')
+                return serveAppUiDevPreview(request, url)
+            }
+            return new Response(null, {
+                status: 404,
+                headers: { 'Cache-Control': 'private, no-store', ...appUiPrivateResourceHeaders },
+            })
         }
         if (url.pathname.startsWith(APP_UI_PREFIX)) {
             const { serveAppUiHttp } = await import('@/server/AppRuntime/ui/http.server.ts')

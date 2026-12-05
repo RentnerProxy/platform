@@ -58,13 +58,15 @@ if [[ ${1:-} == --privileged-app-ipc ]]; then
                 app_manager::ui::tests::privileged_web_socket_serves_generation_scoped_ui
         '
     "${runner[@]}" \
-        --add-host github.com:127.0.0.1 --cap-add NET_BIND_SERVICE \
+        --add-host github.com:93.184.216.34 --cap-add NET_BIND_SERVICE --cap-add NET_ADMIN --cap-add SETPCAP \
         --tmpfs /var/lib/rentnerproxy:rw,exec,mode=0755,size=128m \
         --tmpfs /tmp:rw,mode=01777,size=128m \
         --mount "type=bind,source=$profiles/fixture-app,target=/fixture-app,readonly" \
+        --mount "type=bind,source=$profiles/ipc-tests,target=/app-tests,readonly" \
+        --mount "type=bind,source=$PWD/.github/scripts/ci/fixtures/app-distribution-network.sh,target=/fixture/network.sh,readonly" \
         --env RENTNERPROXY_TEST_APP=/fixture-app \
         "$native_fixture_image" \
-        /ipc-tests --ignored --exact app_manager::tests::privileged_signed_lifecycle
+        /bin/bash /fixture/network.sh /ipc-tests --ignored --exact app_manager::tests::privileged_signed_lifecycle
     "${runner[@]}" \
         --tmpfs /var/lib/rentnerproxy:rw,mode=0755,size=64m \
         --tmpfs /tmp:rw,mode=01777,size=64m \
