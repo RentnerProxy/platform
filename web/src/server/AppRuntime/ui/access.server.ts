@@ -1,16 +1,22 @@
 import '@tanstack/react-start/server-only'
 
+import {
+    APP_DOCKER_CONNECTION_ID,
+    APP_DOCKER_INVENTORY_CAPABILITY,
+} from '@/config/docker-discovery.config.ts'
+import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { appUiExtensions } from '@/lib/AppUi/extensions.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import {
+    isAppRuntimeAuthorized,
     qualifyAppRuntimePermission,
     readAppUiActorInTransaction,
     readAppUiPrincipalInTransaction,
 } from '../authority.server.ts'
 import { appRuntimeTransaction, withAppRuntimeErrors } from '../services.server.ts'
 import { AppRuntimeAuthorityError, type AppRuntimeIdentity } from '../Types/authority.types.ts'
-import { resolveNativePresentation } from './native-presentation.server.ts'
+import { resolveNativePresentation, resolvePlatformAppPages } from './native-presentation.server.ts'
 import {
     appUiEnabled,
     nativeAppUi,
@@ -28,7 +34,13 @@ async function summarize(
     actor: AppUiActor,
 ): Promise<AppUiSummary | null> {
     try {
-        const principal = await readAppUiPrincipalInTransaction(transaction, app, actor)
+        const platformPages = resolvePlatformAppPages(app)
+        const principal = await readAppUiPrincipalInTransaction(
+            transaction,
+            app,
+            actor,
+            platformPages.length > 0,
+        )
         const { appId, installationId, generation, name, slots, routes, dialogs, events } = app
         // The UI bridge context requires unique keys in ascending ASCII order.
         const permissionKeys = [...new Set(app.permissionKeys)]
@@ -36,6 +48,22 @@ async function summarize(
                 principal.appPermissions.includes(qualifyAppRuntimePermission(appId, key)),
             )
             .toSorted()
+        const extensions = appUiExtensions(app, permissionKeys)
+        const canOpenPlatformViews =
+            extensions.extensionCatalog !== undefined &&
+            platformPages.length > 0 &&
+            isAppRuntimeAuthorized(
+                principal,
+                APP_DOCKER_INVENTORY_CAPABILITY,
+                APP_DOCKER_CONNECTION_ID,
+                [PERMISSIONS.PROXY_HOSTS_VIEW],
+            )
+        const pages = canOpenPlatformViews
+            ? extensions.pages.map((page) => {
+                  const surface = platformPages.find(({ route }) => route === page.route)
+                  return surface ? { ...page, platformView: surface.view } : page
+              })
+            : extensions.pages
         return {
             appId,
             installationId,
@@ -50,7 +78,8 @@ async function summarize(
             events,
             ...(resolveNativePresentation(app) && { native: true as const }),
             permissionKeys,
-            ...appUiExtensions(app, permissionKeys),
+            ...extensions,
+            pages,
         }
     } catch (error) {
         if (error instanceof AppRuntimeAuthorityError) return null

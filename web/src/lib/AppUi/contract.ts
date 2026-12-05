@@ -4,7 +4,7 @@ import type {
     APP_HOST_CELL_UNITS,
 } from '@/config/app-extensions.config.ts'
 import type { NavigationGroupId } from '@/config/Types/navigation-config.types.ts'
-import type { NativeAppText } from './native-presentation.ts'
+import type { AppUiPlatformView, NativeAppText } from './native-presentation.ts'
 
 export type AppUiSlot = 'navigation' | 'proxyHostTab' | 'dashboardWidget' | 'search'
 
@@ -17,6 +17,8 @@ export type AppUiPage = {
     title: NativeAppText
     group: NavigationGroupId
     icon: AppUiIcon
+    /** A built-in view unlocked by the current operator's permissions and app grant. */
+    platformView?: AppUiPlatformView
 }
 
 /** A column an app adds to the proxy host table; `action` opens that row action from a cell. */

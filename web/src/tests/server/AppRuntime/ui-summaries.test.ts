@@ -1,4 +1,12 @@
 import { describe, expect, mock, test } from 'bun:test'
+import {
+    APP_DOCKER_CONNECTION_ID,
+    APP_DOCKER_INVENTORY_CAPABILITY,
+} from '@/config/docker-discovery.config.ts'
+import { PERMISSIONS } from '@/config/permissions.config.ts'
+import type { PermissionKey } from '@/config/Types/permissions-config.types.ts'
+import type { AppUiPage } from '@/lib/AppUi/contract.ts'
+import type { AppRuntimeGrant } from '@/server/AppRuntime/Types/authority.types.ts'
 import type { NativeAppUi } from '@/server/AppRuntime/ui/transport.server.ts'
 
 const realAuthority = await import('@/server/AppRuntime/authority.server.ts')
@@ -44,7 +52,15 @@ const apps = [
     },
 ]
 /** What the authority reads from each generation row: held keys and the bridge version. */
-const principals: Record<string, { held: string[]; uiBridgeVersion: string }> = {
+const principals: Record<
+    string,
+    {
+        held: string[]
+        uiBridgeVersion: string
+        permissions?: PermissionKey[]
+        grants?: AppRuntimeGrant[]
+    }
+> = {
     keys: { held: ['write', 'ab', 'read', 'a0', 'a-b'], uiBridgeVersion: '1.2.0' },
     // A generation stored without a bridge version speaks 1.0.0.
     legacy: { held: [], uiBridgeVersion: '1.0.0' },
@@ -54,8 +70,14 @@ const principals: Record<string, { held: string[]; uiBridgeVersion: string }> = 
 void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
     ...realAuthority,
     readAppUiActorInTransaction: () => Promise.resolve({}),
-    readAppUiPrincipalInTransaction: (_transaction: unknown, app: NativeAppUi) => {
-        const { held, uiBridgeVersion } = principals[app.installationId]!
+    readAppUiPrincipalInTransaction: (
+        _transaction: unknown,
+        app: NativeAppUi,
+        _actor: unknown,
+        includeGrants: boolean,
+    ) => {
+        const { held, uiBridgeVersion, permissions = [], grants = [] } =
+            principals[app.installationId]!
         return Promise.resolve({
             kind: 'user',
             identity: app,
@@ -63,8 +85,8 @@ void mock.module('@/server/AppRuntime/authority.server.ts', () => ({
             appPermissions: held
                 .map((key) => qualifyAppRuntimePermission(app.appId, key))
                 .toSorted(),
-            permissions: [],
-            grants: [],
+            permissions,
+            grants: includeGrants ? grants : [],
             uiBridgeVersion,
         })
     },
@@ -178,5 +200,62 @@ describe('listAuthorizedAppUis', () => {
             },
         ])
         expect(summaries[0]).not.toHaveProperty('extensionCatalog')
+    })
+
+    test('binds a declared Platform view to the current scoped grant and Platform permissions', async () => {
+        const grant: AppRuntimeGrant = {
+            capability: APP_DOCKER_INVENTORY_CAPABILITY,
+            resourceId: APP_DOCKER_CONNECTION_ID,
+            permissionKey: 'read',
+            allowService: false,
+        }
+        const source = {
+            ...nativeApp('test.hosted-page', 'hosted', ['read', 'other']),
+            nativePresentation: {
+                formatVersion: 1,
+                pages: [{ kind: 'platform', route: 'overview', view: 'docker-discovery' }],
+            },
+            extensions: { version: '1.0.0', extensions: [pageEntry('inventory', 'read')] },
+        }
+        const permissions = [PERMISSIONS.DOCKER_DISCOVERY_VIEW, PERMISSIONS.PROXY_HOSTS_VIEW]
+        const permitted = { held: ['read'], uiBridgeVersion: '1.3.0', permissions, grants: [grant] }
+
+        async function summarizeHostedPage(app = source, principal = permitted) {
+            principals.hosted = principal
+            nativeAppUis.mockResolvedValueOnce([app])
+            const [summary] = await listAuthorizedAppUis('session', AbortSignal.timeout(1_000))
+            return summary?.pages
+        }
+
+        expect(await summarizeHostedPage()).toEqual([
+            expect.objectContaining({ route: 'overview', platformView: 'docker-discovery' }),
+        ])
+        expect(await summarizeHostedPage(source, { ...permitted, held: ['other'] })).toEqual([])
+
+        const fallback: AppUiPage[] = [
+            {
+                id: 'inventory',
+                route: 'overview',
+                title: 'inventory',
+                group: 'operations',
+                icon: 'activity',
+            },
+        ]
+        expect(await summarizeHostedPage(source, { ...permitted, grants: [] })).toEqual(fallback)
+        expect(await summarizeHostedPage(source, {
+            ...permitted,
+            grants: [{ ...grant, resourceId: 'other-connection' }],
+        })).toEqual(fallback)
+        expect(await summarizeHostedPage(source, {
+            ...permitted,
+            permissions: [PERMISSIONS.DOCKER_DISCOVERY_VIEW],
+        })).toEqual(fallback)
+        expect(await summarizeHostedPage({
+            ...source,
+            nativePresentation: {
+                ...source.nativePresentation,
+                pages: [{ kind: 'platform', route: 'overview', view: 'unknown-view' }],
+            },
+        })).toEqual(fallback)
     })
 })

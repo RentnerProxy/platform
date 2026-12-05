@@ -49,11 +49,25 @@ export const nativeAppPresentationSchema = z.strictObject({
     pages: z.array(pageSchema).min(1).max(8),
 })
 
+// Platform views are rendered by the signed-in shell from an allowlist of built-in screens.
+const platformPage = z.strictObject({
+    kind: z.literal('platform'),
+    route: appRecordId,
+    view: z.literal('docker-discovery'),
+})
+export const platformAppPresentationSchema = z
+    .strictObject({
+        formatVersion: z.literal(1),
+        pages: z.array(platformPage).min(1).max(8),
+    })
+    .refine(({ pages }) => new Set(pages.map(({ route }) => route)).size === pages.length)
+
 export type NativeAppPresentation = z.infer<typeof nativeAppPresentationSchema>
 export type NativeAppPage = z.infer<typeof pageSchema>
 export type NativeAppForm = z.infer<typeof form>
 export type NativeAppTable = z.infer<typeof table>
 export type NativeAppText = z.infer<typeof translatedText>
+export type AppUiPlatformView = z.infer<typeof platformPage>['view']
 
 export function nativeText(value: NativeAppText, locale: string): string {
     if (typeof value === 'string') return value

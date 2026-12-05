@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import { PERMISSIONS } from '@/config/permissions.config.ts'
+import DockerDiscoveryPage from '@/features/Admin/DockerDiscovery/index.tsx'
+import { discoveryApi } from '@/features/Admin/DockerDiscovery/discovery-api.ts'
 import AppUiFrame from '@/features/AppUi/AppUiFrame.tsx'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import AppPage from '@/features/AppUi/Components/AppPage.tsx'
@@ -19,6 +21,7 @@ export const Route = createFileRoute('/_authenticated/apps/$installationId/{-$ro
 function ApplicationRoute() {
     const inventory = useAppUi()
     const { t } = useTranslationStore()
+    const { user } = Route.useRouteContext()
     const { installationId, routeId } = Route.useParams()
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
@@ -41,6 +44,15 @@ function ApplicationRoute() {
         }).catch(() => {})
     }
 
+    if (page.platformView === 'docker-discovery') {
+        return (
+            <DockerDiscoveryPage
+                key={JSON.stringify([app.installationId, app.generation, user.id, user.permissions])}
+                permissions={user.permissions}
+                api={discoveryApi}
+            />
+        )
+    }
     if (app.native) return <NativeAppUi app={app} route={activeRoute} onNavigate={openRoute} />
 
     return (

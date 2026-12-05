@@ -30,6 +30,24 @@ describe('app page routes', () => {
         expect(appPageRoute(extended, 'details', undefined)?.route).toBe('details')
     })
 
+    test('a Platform view only opens on its authorized navigation route', () => {
+        const app = {
+            ...extended,
+            pages: [{ ...page('checks'), platformView: 'docker-discovery' as const }],
+        }
+        expect(appPageRoute(app, undefined, undefined)).toEqual({
+            route: 'checks',
+            slot: 'navigation',
+            platformView: 'docker-discovery',
+        })
+        expect(appPageRoute(app, 'details', undefined)).toEqual({
+            route: 'details',
+            slot: 'navigation',
+        })
+        expect(appPageRoute(app, 'checks', 'search')).toBeUndefined()
+        expect(appPageRoute({ ...app, deniedRoutes: ['checks'] }, 'checks', undefined)).toBeUndefined()
+    })
+
     test('a refused host action stays closed when its route is requested as an app page', () => {
         const source = {
             name: 'Watcher',
