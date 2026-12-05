@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::app_install::grants::{Capability, Grant};
+use crate::app_install::grants::{Capability, Grant, PLATFORM_DOCKER_RESOURCE};
 
 use super::{
     super::valid_id,
@@ -117,6 +117,7 @@ pub(super) fn valid_declared_grant(
         && (policy.support || capabilities.contains(&grant.capability.id))
         && valid_id(resource)
         && (scope != "installation" || resource == installation_id)
+        && (scope != "dockerConnections" || resource == PLATFORM_DOCKER_RESOURCE)
         && (scope != ALL_PROXY_HOSTS || resource == ALL_HOSTS)
         && (scope != "providerProfiles"
             || (matches!(

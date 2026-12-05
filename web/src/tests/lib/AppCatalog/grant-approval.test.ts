@@ -23,6 +23,8 @@ const read = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' }
 const notify = { id: 'notifications.publish.v1', scope: 'installation' }
 const provider = { id: 'app.provider.register', scope: 'providerProfiles' }
 const audit = { id: 'app.audit.record', scope: 'installation' }
+const inventory = { id: 'docker.inventory.observe.v1', scope: 'dockerConnections' }
+const missingHost = () => false
 
 const requested: CatalogRequestedGrant[] = [
     { capability: read, allowService: true },
@@ -80,6 +82,25 @@ describe('catalog grant approval', () => {
         })
     })
 
+    test('submits the fixed Docker connection without a host selection', () => {
+        const resourceId = 'platform-docker'
+        const draft = grantDraft(
+            [{ capability: inventory, resourceId, allowService: true }],
+            ['view'],
+        )
+        expect(draft[0]).toMatchObject({ resourceId, selectable: false, allHostsAvailable: false })
+        expect(grantDraftComplete(draft, missingHost)).toBe(true)
+        const narrowed = updateGrantDraft(draft, 0, {
+            allowService: false,
+            permissionKey: 'view',
+            resources: HOSTS,
+            allHosts: true,
+        })
+        expect(grantApproval(narrowed, missingHost)).toEqual([
+            { capability: inventory, resourceId, allowService: false, permissionKey: 'view' },
+        ])
+    })
+
     test('preselects a previous approval where it still applies', () => {
         const previous: CatalogGrant[] = [
             { capability: read, resourceId: HOST_B, allowService: false, permissionKey: 'view' },
@@ -109,13 +130,12 @@ describe('catalog grant approval', () => {
 
     test('names capabilities and scopes, and separates support grants', () => {
         expect(grantNameKey(read)).toBe('proxyHostsRead')
-        expect(
-            grantNameKey({ id: 'docker.inventory.observe.v1', scope: 'dockerConnections' }),
-        ).toBe('unknown')
+        expect(grantNameKey(inventory)).toBe('dockerInventoryObserve')
         expect(grantNameKey({ id: 'constructor', scope: 'installation' })).toBe('unknown')
         expect(grantScopeKey(provider)).toBe('providerProfiles')
         expect(grantScopeKey({ id: read.id, scope: 'allProxyHosts' })).toBe('allProxyHosts')
-        expect(grantScopeKey({ id: read.id, scope: 'dockerConnections' })).toBe('unknown')
+        expect(grantScopeKey(inventory)).toBe('dockerConnections')
+        expect(grantScopeKey({ id: read.id, scope: 'unknownScope' })).toBe('unknown')
         expect([read, notify, provider, audit].map(isSupportGrant)).toEqual([
             false,
             false,

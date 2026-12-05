@@ -363,6 +363,7 @@
                 "proxyHostsRead": "Odczyt hostów proxy",
                 "upstreamProbe": "Sprawdzanie dostępności upstreamów",
                 "upstreamMonitoring": "Ciągłe monitorowanie upstreamów",
+                "dockerInventoryObserve": "Odczyt inwentarza Dockera",
                 "notificationsPublish": "Wysyłanie powiadomień",
                 "notificationsIncidents": "Zgłaszanie incydentów powiadomień",
                 "auditRecord": "Zapisywanie wpisów w dzienniku audytu",
@@ -372,6 +373,7 @@
                 "unknown": "Funkcja {{id}}"
             },
             "scope": {
+                "dockerConnections": "Dla połączenia z Dockerem zarządzanego przez platformę",
                 "installation": "Dla tej aplikacji",
                 "proxyHosts": "Dla wybranych hostów proxy",
                 "providerProfiles": "Profil dostawcy {{resource}}",

@@ -20,6 +20,10 @@ pub(crate) const MAX_GRANTS: usize = 128;
 const INSTALLATION: &str = "installation";
 const PROVIDER_PROFILES: &str = "providerProfiles";
 const PROXY_HOSTS: &str = "proxyHosts";
+const DOCKER_CONNECTIONS: &str = "dockerConnections";
+const DOCKER_INVENTORY: &str = "docker.inventory.observe.v1";
+/// The single Docker connection managed by the platform.
+pub(crate) const PLATFORM_DOCKER_RESOURCE: &str = "platform-docker";
 /// Every platform proxy host, including hosts created after the approval. Only the Owner chooses
 /// it, in place of selected hosts, and only for capabilities that read or probe hosts.
 const ALL_PROXY_HOSTS: &str = "allProxyHosts";
@@ -82,8 +86,8 @@ pub(crate) struct Grant {
     pub permission_key: Option<String>,
 }
 
-/// One grant a release requests. A selectable scope has no resource: the Owner picks at least
-/// one. The core fills the installation itself.
+/// One grant a release requests. The core preselects fixed resources and fills in the
+/// installation itself. For a selectable scope, the Owner picks at least one resource.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +109,23 @@ pub(crate) struct ApprovedGrant {
     pub allow_service: bool,
     #[serde(default)]
     pub permission_key: Option<String>,
+}
+
+impl ApprovedGrant {
+    fn to_grant(&self, installation_id: &str) -> Option<Grant> {
+        let resource_id = match (self.capability.scope.as_str(), self.resource_id.as_deref()) {
+            (INSTALLATION, None) => installation_id,
+            (DOCKER_CONNECTIONS, Some(PLATFORM_DOCKER_RESOURCE)) => PLATFORM_DOCKER_RESOURCE,
+            (DOCKER_CONNECTIONS, _) | (_, None) => return None,
+            (_, Some(resource_id)) => resource_id,
+        };
+        Some(Grant {
+            capability: self.capability.clone(),
+            resource_id: resource_id.to_owned(),
+            allow_service: self.allow_service,
+            permission_key: self.permission_key.clone(),
+        })
+    }
 }
 
 /// The release requests a capability that this appliance cannot grant.
@@ -180,6 +201,14 @@ fn derive(manifest: &Value) -> (Vec<RequestedGrant>, bool) {
     };
     for capability in capabilities {
         match (capability["id"].as_str(), capability["scope"].as_str()) {
+            (Some(DOCKER_INVENTORY), Some(DOCKER_CONNECTIONS))
+                if capability.get("resourceId").is_none() =>
+            {
+                add(
+                    (DOCKER_INVENTORY, DOCKER_CONNECTIONS),
+                    Some(PLATFORM_DOCKER_RESOURCE),
+                );
+            }
             (Some(id), Some(scope)) if APPROVABLE.contains(&(id, scope)) => add((id, scope), None),
             _ => approvable = false,
         }
@@ -212,19 +241,7 @@ pub(crate) fn decide(
     }
     let mut grants = approval
         .iter()
-        .map(|item| {
-            let resource_id = match (item.capability.scope.as_str(), &item.resource_id) {
-                (INSTALLATION, None) => installation_id.to_owned(),
-                (_, Some(resource_id)) => resource_id.clone(),
-                (_, None) => return Err(ApprovalRequired),
-            };
-            Ok(Grant {
-                capability: item.capability.clone(),
-                resource_id,
-                allow_service: item.allow_service,
-                permission_key: item.permission_key.clone(),
-            })
-        })
+        .map(|item| item.to_grant(installation_id).ok_or(ApprovalRequired))
         .collect::<Result<Vec<_>, _>>()?;
     let mut targets = BTreeSet::new();
     let exact = grants.iter().all(|grant| {
@@ -366,19 +383,7 @@ pub(crate) fn same_decision(
 ) -> bool {
     let Some(mut decided) = approval
         .iter()
-        .map(|item| {
-            let resource_id = match (item.capability.scope.as_str(), &item.resource_id) {
-                (INSTALLATION, None) => installation_id.to_owned(),
-                (_, Some(resource_id)) => resource_id.clone(),
-                (_, None) => return None,
-            };
-            Some(Grant {
-                capability: item.capability.clone(),
-                resource_id,
-                allow_service: item.allow_service,
-                permission_key: item.permission_key.clone(),
-            })
-        })
+        .map(|item| item.to_grant(installation_id))
         .collect::<Option<Vec<_>>>()
     else {
         return false;
@@ -489,6 +494,11 @@ fn serves(request: &RequestedGrant, grant: &Grant, installation_id: &str) -> boo
         ) {
             (INSTALLATION, _) => grant.resource_id == installation_id,
             (PROVIDER_PROFILES, _) => request.resource_id.as_ref() == Some(&grant.resource_id),
+            (DOCKER_CONNECTIONS, _) => {
+                grant.capability.id == DOCKER_INVENTORY
+                    && request.resource_id.as_deref() == Some(PLATFORM_DOCKER_RESOURCE)
+                    && grant.resource_id == PLATFORM_DOCKER_RESOURCE
+            }
             (PROXY_HOSTS, ALL_PROXY_HOSTS) => {
                 DYNAMIC_HOST_CAPABILITIES.contains(&grant.capability.id.as_str())
                     && grant.resource_id == ALL_HOSTS

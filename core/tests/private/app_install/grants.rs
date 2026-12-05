@@ -110,6 +110,130 @@ fn the_incident_capability_is_approvable_for_the_installation() {
 }
 
 #[test]
+fn docker_inventory_requires_approval_for_the_platform_connection() {
+    let inventory = manifest(
+        json!([{"id": "docker.inventory.observe.v1", "scope": "dockerConnections"}]),
+        json!([]),
+    );
+    let requested = requested(&inventory).unwrap();
+    assert_eq!(
+        requested,
+        [
+            item(
+                "docker.inventory.observe.v1",
+                "dockerConnections",
+                Some("platform-docker")
+            ),
+            item("app.events.subscribe", "installation", None),
+            item("app.audit.record", "installation", None),
+        ]
+    );
+    assert_eq!(
+        approve(&inventory, None, &[], None, ID),
+        Err(ApprovalRequired)
+    );
+
+    let mut approval = [
+        approved(
+            "docker.inventory.observe.v1",
+            "dockerConnections",
+            Some("platform-docker"),
+        ),
+        approved("app.events.subscribe", "installation", None),
+        approved("app.audit.record", "installation", None),
+    ];
+    approval[0].allow_service = false;
+    approval[0].permission_key = Some("view".into());
+    let decided = approve(&inventory, Some(&approval), &[], None, ID).unwrap();
+    assert!(decided.explicit);
+    assert!(decided.grants.contains(&Grant {
+        allow_service: false,
+        permission_key: Some("view".into()),
+        ..grant(
+            "docker.inventory.observe.v1",
+            "dockerConnections",
+            "platform-docker"
+        )
+    }));
+    assert!(same_decision(&approval, &decided.grants, ID));
+    assert!(within(&inventory, &decided.grants, ID));
+    assert_eq!(
+        carry(&decided.grants, &requested, &keys(), ID),
+        Some(decided.grants)
+    );
+    approval[0].allow_service = true;
+    assert!(
+        decide(&requested, &keys(), &approval, ID)
+            .unwrap()
+            .iter()
+            .any(|grant| {
+                grant.capability.id == "docker.inventory.observe.v1" && grant.allow_service
+            })
+    );
+    approval[0].permission_key = Some("unlisted".into());
+    assert_eq!(
+        decide(&requested, &keys(), &approval, ID),
+        Err(ApprovalRequired)
+    );
+}
+
+#[test]
+fn docker_inventory_refuses_other_scopes_and_resources() {
+    for scope in ["installation", "proxyHosts", "allProxyHosts"] {
+        let inventory = manifest(
+            json!([{"id": "docker.inventory.observe.v1", "scope": scope}]),
+            json!([]),
+        );
+        assert_eq!(requested(&inventory), Err(Unapprovable));
+    }
+    let named = manifest(
+        json!([{
+            "id": "docker.inventory.observe.v1", "scope": "dockerConnections", "resourceId": "local"
+        }]),
+        json!([]),
+    );
+    assert_eq!(requested(&named), Err(Unapprovable));
+
+    let inventory = manifest(
+        json!([{"id": "docker.inventory.observe.v1", "scope": "dockerConnections"}]),
+        json!([]),
+    );
+    let requested = requested(&inventory).unwrap();
+    let mut approval = [
+        approved("docker.inventory.observe.v1", "dockerConnections", None),
+        approved("app.events.subscribe", "installation", None),
+        approved("app.audit.record", "installation", None),
+    ];
+    for resource in [None, Some("local"), Some("*"), Some("all"), Some(HOST)] {
+        approval[0].resource_id = resource.map(Into::into);
+        assert_eq!(
+            decide(&requested, &keys(), &approval, ID),
+            Err(ApprovalRequired),
+            "{resource:?}"
+        );
+        if let Some(resource) = resource {
+            let invalid = grant("docker.inventory.observe.v1", "dockerConnections", resource);
+            assert!(!serves(&requested[0], &invalid, ID));
+            assert!(!within(&inventory, std::slice::from_ref(&invalid), ID));
+            assert!(!same_decision(
+                &approval,
+                &[
+                    invalid,
+                    grant("app.events.subscribe", "installation", ID),
+                    grant("app.audit.record", "installation", ID)
+                ],
+                ID
+            ));
+        }
+    }
+    approval[0] = approved("docker.inventory.observe.v1", "allProxyHosts", Some("all"));
+    assert_eq!(
+        decide(&requested, &keys(), &approval, ID),
+        Err(ApprovalRequired)
+    );
+}
+
+#[test]
 fn requested_grants_derive_from_capabilities_and_provider_profiles() {
     assert_eq!(
         requested(&monitoring()).unwrap(),
@@ -167,7 +291,7 @@ fn requested_grants_derive_from_capabilities_and_provider_profiles() {
 fn capabilities_without_an_approval_flow_cannot_be_approved() {
     for (id, scope) in [
         ("proxy.hosts.manage-owned.v1", "ownedProxyHosts"),
-        ("docker.inventory.observe.v1", "dockerConnections"),
+        ("docker.inventory.observe.v1", "proxyHosts"),
         ("dns.challenge.manage.v1", "dnsZones"),
         ("engine.contributions.submit.v1", "ownedEngineResources"),
         ("identity.provider.register.v1", "identityProviders"),
@@ -612,7 +736,7 @@ fn root_and_every_launch_stay_within_the_request() {
         );
     }
     assert!(!within(&manifest, &[secret.clone(), secret], ID));
-    // A declared capability without an approval flow is not grantable either.
+    // Docker inventory only permits the platform-managed connection.
     let docker = json!({
         "capabilities": [{"id": "docker.inventory.observe.v1", "scope": "dockerConnections"}],
         "providers": [],

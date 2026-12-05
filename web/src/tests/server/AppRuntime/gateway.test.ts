@@ -29,6 +29,18 @@ function fixture() {
 }
 
 describe('private app gateway', () => {
+    test('dispatches the broker-authenticated Docker inventory read', async () => {
+        const { gateway, calls } = fixture()
+        const path = 'http://app-api/platform/v1/docker-inventory'
+        expect((await gateway(new Request(path))).status).toBe(401)
+        expect((await gateway(new Request(path, { method: 'POST', headers }))).status).toBe(404)
+        expect((await gateway(new Request(path, { headers }))).status).toBe(204)
+        expect(calls).toHaveLength(1)
+        expect(calls[0]?.operation).toBe('dockerInventory')
+        expect(calls[0]?.credentials).toEqual({ identity })
+        expect(calls[0]?.resourceId).toBeUndefined()
+    })
+
     test('finishes a cancelled request while its handler still waits for admission', async () => {
         const shutdown = new AbortController()
         const client = new AbortController()

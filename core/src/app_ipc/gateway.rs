@@ -603,7 +603,7 @@ static APP_OPERATIONS: LazyLock<[HttpDescriptor; 19]> = LazyLock::new(|| {
     .map(HttpOperation::descriptor)
 });
 
-fn operation(request: &Request<Incoming>) -> Result<Operation, Problem> {
+fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
     let uri = request.uri();
     if request.version() != Version::HTTP_11
         || uri.scheme().is_some()
@@ -617,6 +617,12 @@ fn operation(request: &Request<Incoming>) -> Result<Operation, Problem> {
         Method::POST => HttpMethod::Post,
         _ => return Err(Problem::Route),
     };
+    if method == HttpMethod::Get && uri.path() == "/platform/v1/docker-inventory" {
+        return Ok(Operation {
+            json: false,
+            events: false,
+        });
+    }
     let descriptor = APP_OPERATIONS
         .iter()
         .find(|operation| operation.method == method && route_matches(operation, uri.path()))
@@ -625,6 +631,22 @@ fn operation(request: &Request<Incoming>) -> Result<Operation, Problem> {
         json: descriptor.request.is_some(),
         events: descriptor.event.is_some(),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn docker_inventory_is_a_bodyless_read() {
+    let path = "/platform/v1/docker-inventory";
+    let read = Request::get(path).body(()).unwrap();
+    assert!(matches!(
+        operation(&read),
+        Ok(Operation {
+            json: false,
+            events: false
+        })
+    ));
+    let write = Request::post(path).body(()).unwrap();
+    assert!(matches!(operation(&write), Err(Problem::Route)));
 }
 
 fn route_matches(operation: &HttpDescriptor, path: &str) -> bool {

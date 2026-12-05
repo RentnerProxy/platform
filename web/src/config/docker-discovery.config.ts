@@ -1,5 +1,11 @@
 import { PERMISSIONS } from './permissions.config.ts'
 
+export const APP_DOCKER_CONNECTION_ID = 'platform-docker'
+export const APP_DOCKER_INVENTORY_CAPABILITY = {
+    id: 'docker.inventory.observe.v1',
+    scope: 'dockerConnections',
+} as const
+
 export const DOCKER_DISCOVERY_WORKER = {
     fallbackMs: 60_000,
     coalesceMs: 500,
