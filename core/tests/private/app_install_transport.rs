@@ -182,6 +182,7 @@ fn connector_dns_policy_denials_are_distinct_from_dns_outages() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     for reject in [false, true] {
         let client = Client::builder()
+            .https_only(true)
             .no_proxy()
             .dns_resolver(Arc::new(TestDns(reject)))
             .timeout(Duration::from_secs(2))
@@ -189,7 +190,7 @@ fn connector_dns_policy_denials_are_distinct_from_dns_outages() {
             .unwrap();
         let error = unreachable(
             Source::Catalog,
-            client.get("http://catalog.example/").send().unwrap_err(),
+            client.get("https://catalog.example/").send().unwrap_err(),
         );
         if reject {
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);

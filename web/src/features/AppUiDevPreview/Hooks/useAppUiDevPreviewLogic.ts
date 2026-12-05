@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 
+import { APP_UI_ASSET_RENEWAL_MS, APP_UI_ASSET_RETRY_MS } from '@/config/app-ui.config.ts'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import type { AppUiResult, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { APP_UI_DEV_PREFIX } from '@/lib/AppUi/paths.ts'
@@ -8,6 +9,7 @@ import { readAppUiDevPreviewStatusHandler } from '../middleware.ts'
 import type {
     AppUiDevPreviewLogicResult,
     AppUiDevPreviewPageProps,
+    AppUiDevPreviewStatus,
 } from '../Types/app-ui-dev-preview.types.ts'
 import { appUiDevPreviewResult, appUiDevPreviewSearch, listEntries } from '../validation.ts'
 
@@ -53,8 +55,18 @@ export default function useAppUiDevPreviewLogic({
     }
     const statusQuery = useQuery({
         queryKey: ['app-ui-dev-preview', previewId, mount],
-        queryFn: () => readAppUiDevPreviewStatusHandler(),
-        staleTime: Number.POSITIVE_INFINITY,
+        queryFn: ({ client, queryKey }) =>
+            readAppUiDevPreviewStatusHandler({
+                data: {
+                    documentPath:
+                        client.getQueryData<AppUiDevPreviewStatus>(queryKey)?.documentPath ?? null,
+                },
+            }),
+        staleTime: APP_UI_ASSET_RENEWAL_MS,
+        refetchInterval: ({ state }) => {
+            if (ended || (dialog && !dialogOpen) || !state.data?.documentPath) return false
+            return state.status === 'error' ? APP_UI_ASSET_RETRY_MS : APP_UI_ASSET_RENEWAL_MS
+        },
         gcTime: 0,
         placeholderData: keepPreviousData,
         retry: false,
@@ -85,7 +97,7 @@ export default function useAppUiDevPreviewLogic({
         search.route && app.routes.includes(search.route)
             ? search.route
             : (app.routes[0] ?? 'overview')
-    const nonce = `dev-${mount}`
+    const nonce = `dev-${mount}-${documentPath ? documentPath.split('/').at(-2) : ''}`
     const fragment = new URLSearchParams({ nonce, slot: dialog ? 'proxyHostTab' : 'navigation' })
     if (dialog && search.host) fragment.set('hostId', search.host)
     const restart = () => {
@@ -99,7 +111,6 @@ export default function useAppUiDevPreviewLogic({
             statusError: status === undefined && statusQuery.isError,
             draft,
             app,
-            mount,
             ended,
             dialogOpen,
             frame: documentPath

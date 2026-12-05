@@ -33,7 +33,7 @@ export default function AppUiDevPreviewPage(props: AppUiDevPreviewPageProps) {
         </div>
     ) : state.frame ? (
         <AppFrameView
-            key={state.mount}
+            key={state.frame.source.nonce}
             {...state.frame}
             slot={dialog ? 'proxyHostTab' : 'navigation'}
             fill={dialog}

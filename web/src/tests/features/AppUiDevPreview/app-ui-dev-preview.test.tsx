@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { environmentManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Root } from 'react-dom/client'
+import { APP_UI_ASSET_RENEWAL_MS, APP_UI_ASSET_RETRY_MS } from '@/config/app-ui.config.ts'
 import type { AppFrameViewProps } from '@/features/AppUi/Types/app-frame-view.types.ts'
 import type { AppUiDevPreviewStatus } from '@/features/AppUiDevPreview/Types/app-ui-dev-preview.types.ts'
 import type { AppUiDevPreviewSearch } from '@/features/AppUiDevPreview/validation.ts'
@@ -18,11 +19,12 @@ const openDialog = mock((_dialog: { mount: string; dialogId: string; appName: st
 const cancelDialog = mock((_mount: string) => {})
 
 let statusFails = false
+const readStatus = mock(async (_options: { data: { documentPath: string | null } }) => {
+    if (statusFails) throw new Error('The dev server is restarting')
+    return status
+})
 await mock.module('@/features/AppUiDevPreview/middleware.ts', () => ({
-    readAppUiDevPreviewStatusHandler: async () => {
-        if (statusFails) throw new Error('The dev server is restarting')
-        return status
-    },
+    readAppUiDevPreviewStatusHandler: readStatus,
 }))
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
     useAppUi: () => ({ theme: 'dark', openDialog, cancelDialog }),
@@ -46,7 +48,7 @@ let search: AppUiDevPreviewSearch
 const changes: AppUiDevPreviewSearch[] = []
 const originalFetch = globalThis.fetch
 
-async function render(next: AppUiDevPreviewSearch = search) {
+async function render(next: AppUiDevPreviewSearch = search, fakeTimers = false) {
     search = next
     const client = new QueryClient()
     await act(async () => {
@@ -65,7 +67,8 @@ async function render(next: AppUiDevPreviewSearch = search) {
         )
     })
     await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0))
+        if (fakeTimers) jest.advanceTimersByTime(1)
+        else await new Promise((resolve) => setTimeout(resolve, 0))
     })
 }
 
@@ -100,6 +103,7 @@ async function setInputValue(input: HTMLInputElement, value: string) {
 beforeEach(() => {
     status = available
     statusFails = false
+    readStatus.mockClear()
     frames.length = 0
     changes.length = 0
     openDialog.mockClear()
@@ -147,8 +151,8 @@ describe('app UI dev preview page', () => {
         const current = frame()
         expect(current.slot).toBe('navigation')
         expect(current.source).toEqual({
-            nonce: 'dev-1',
-            url: `${documentPath}#nonce=dev-1&slot=navigation`,
+            nonce: 'dev-1-test-ticket',
+            url: `${documentPath}#nonce=dev-1-test-ticket&slot=navigation`,
         })
         expect(current.theme).toBe('dark')
         expect(current.route).toBe('overview')
@@ -167,7 +171,43 @@ describe('app UI dev preview page', () => {
         expect(changes.at(-1)?.route).toBe('details')
         await render()
         expect(frame().route).toBe('details')
-        expect(frame().source.nonce).toBe('dev-1')
+        expect(frame().source.nonce).toBe('dev-1-test-ticket')
+    })
+
+    test('renews the running frame without losing the draft, then remounts for a replacement ticket', async () => {
+        const isServer = environmentManager.isServer()
+        environmentManager.setIsServer(() => false)
+        jest.useFakeTimers()
+        try {
+            await render(search, true)
+            const original = container.querySelector('[data-frame]')
+            expect(original).not.toBeNull()
+            expect(readStatus).toHaveBeenLastCalledWith({ data: { documentPath: null } })
+            const name = container.querySelector<HTMLInputElement>('input[name="name"]')!
+            await setInputValue(name, 'Unsaved name')
+
+            statusFails = true
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+            expect(readStatus).toHaveBeenLastCalledWith({ data: { documentPath } })
+            statusFails = false
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RETRY_MS))
+            expect(readStatus).toHaveBeenCalledTimes(3)
+            expect(container.querySelector('[data-frame]')).toBe(original)
+            expect(name.value).toBe('Unsaved name')
+
+            const replacement = '/__app-ui/dev-preview/replacement/index.html'
+            status = { ...available, documentPath: replacement }
+            await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
+            await act(async () => jest.advanceTimersByTime(1))
+            const replaced = container.querySelector('[data-frame]')
+            expect(replaced).not.toBeNull()
+            expect(replaced).not.toBe(original)
+            expect(replaced?.getAttribute('data-frame')).toStartWith(`${replacement}#`)
+            expect(name.value).toBe('Unsaved name')
+        } finally {
+            jest.useRealTimers()
+            environmentManager.setIsServer(() => isServer)
+        }
     })
 
     test('asks for the build folder before drawing anything', async () => {
@@ -229,11 +269,11 @@ describe('app UI dev preview page', () => {
         expect(openDialog).toHaveBeenCalledWith({
             appName: 'App preview',
             dialogId: 'confirm',
-            mount: 'dev-1',
+            mount: 'dev-1-test-ticket',
             settle,
         })
         frame().onEnded?.()
-        expect(cancelDialog).toHaveBeenCalledWith('dev-1')
+        expect(cancelDialog).toHaveBeenCalledWith('dev-1-test-ticket')
     })
 
     test('shows why the frame ended and reloads it with a new session', async () => {
@@ -246,7 +286,7 @@ describe('app UI dev preview page', () => {
         )
         await click(reloads.at(-1))
         expect(container.querySelector('[data-frame]')).not.toBeNull()
-        expect(frame().source.nonce).toBe('dev-2')
+        expect(frame().source.nonce).toBe('dev-2-test-ticket')
     })
 
     test('applies edited settings and opens a fresh frame for them', async () => {
@@ -263,7 +303,7 @@ describe('app UI dev preview page', () => {
             keys: 'monitor-write,monitor-read,monitor-write',
         })
         await render()
-        expect(frame().source.nonce).toBe('dev-2')
+        expect(frame().source.nonce).toBe('dev-2-test-ticket')
         expect(frame().app).toMatchObject({
             name: 'Monitoring',
             permissionKeys: ['monitor-read', 'monitor-write'],
@@ -273,9 +313,9 @@ describe('app UI dev preview page', () => {
     test('follows settings from browser history: a new frame and the draft, not for the route', async () => {
         await render()
         await render({ ...search, route: 'details' })
-        expect(frame().source.nonce).toBe('dev-1')
+        expect(frame().source.nonce).toBe('dev-1-test-ticket')
         await render({ ...search, name: 'From history' })
-        expect(frame().source.nonce).toBe('dev-2')
+        expect(frame().source.nonce).toBe('dev-2-test-ticket')
         expect(frame().app.name).toBe('From history')
         expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe(
             'From history',
@@ -293,7 +333,7 @@ describe('app UI dev preview page', () => {
             await new Promise((resolve) => setTimeout(resolve, 0))
         })
         expect(document.body.textContent).not.toContain('could not be read')
-        expect(frame().source.nonce).toBe('dev-1')
+        expect(frame().source.nonce).toBe('dev-1-test-ticket')
     })
 
     test('draws a host row dialog in the platform dialog surface', async () => {
@@ -305,7 +345,7 @@ describe('app UI dev preview page', () => {
         expect(current.slot).toBe('proxyHostTab')
         expect(current.app.slots).toEqual(['proxyHostTab'])
         expect(current.source.url).toBe(
-            `${documentPath}#nonce=dev-2&slot=proxyHostTab&hostId=${host}`,
+            `${documentPath}#nonce=dev-2-test-ticket&slot=proxyHostTab&hostId=${host}`,
         )
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain(host)
         await click(button('Close'))

@@ -29,7 +29,9 @@ await mock.module('@/server/Auth/Access/sessions.service.ts', () => ({
 }))
 await mock.module('@/server/AppRuntime/authority.server.ts', () => ({
     readAppUiActorInTransaction: async (_transaction: unknown, sessionId: string) => {
-        const session = Object.values(sessions).find(({ id }) => id === sessionId)
+        const session = Object.values(sessions).find(
+            ({ id, expiresAt }) => id === sessionId && expiresAt.getTime() > Date.now(),
+        )
         if (!session) throw new AppRuntimeAuthorityError('unauthorized')
         return { actor: session.user }
     },
@@ -217,6 +219,58 @@ describe('app UI dev preview files', () => {
         const now = spyOn(Date, 'now').mockReturnValue(Date.now() + 600_001)
         try {
             expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
+        } finally {
+            now.mockRestore()
+        }
+    })
+
+    test('extends a live ticket only for its Owner session and never revives an expired ticket', async () => {
+        const documentPath = `${APP_UI_DEV_PREFIX}${framePrefix}index.html`
+        const owner = sessions['signed-in']!
+        const other = sessions['other-owner']!
+        const start = Date.now()
+        const now = spyOn(Date, 'now').mockReturnValue(start + 300_000)
+        try {
+            expect(issueAppUiDevDocumentPath(other, documentPath)).not.toBe(documentPath)
+            expect(issueAppUiDevDocumentPath(owner, documentPath)).toBe(documentPath)
+            now.mockReturnValue(start + 601_000)
+            expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(200)
+            // Loading an asset stays read-only and the old path cannot be renewed after expiry.
+            now.mockReturnValue(start + 901_000)
+            expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
+            expect(issueAppUiDevDocumentPath(owner, documentPath)).not.toBe(documentPath)
+            expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
+        } finally {
+            now.mockRestore()
+        }
+    })
+
+    test('another Owner cannot extend a ticket and renewal is capped by session expiry', async () => {
+        const documentPath = `${APP_UI_DEV_PREFIX}${framePrefix}index.html`
+        const owner = sessions['signed-in']!
+        const start = Date.now()
+        const now = spyOn(Date, 'now').mockReturnValue(start + 300_000)
+        try {
+            expect(issueAppUiDevDocumentPath(sessions['other-owner']!, documentPath)).not.toBe(
+                documentPath,
+            )
+            now.mockReturnValue(start + 601_000)
+            expect((await serveFrame('assets/app.js', { headers: script })).status).toBe(404)
+            const expiresAt = new Date(start + 650_000)
+            const shortSession = { ...owner, expiresAt }
+            const replacement = issueAppUiDevDocumentPath(shortSession, documentPath)
+            expect(replacement).not.toBeNull()
+            expect(replacement).not.toBe(documentPath)
+            expect(issueAppUiDevDocumentPath(shortSession, replacement)).toBe(replacement)
+            now.mockReturnValue(expiresAt.getTime())
+            expect(issueAppUiDevDocumentPath(shortSession, replacement)).toBeNull()
+            const replacementPrefix = replacement!.slice(
+                APP_UI_DEV_PREFIX.length,
+                -'index.html'.length,
+            )
+            expect(
+                (await serve(`${replacementPrefix}assets/app.js`, { headers: script })).status,
+            ).toBe(404)
         } finally {
             now.mockRestore()
         }

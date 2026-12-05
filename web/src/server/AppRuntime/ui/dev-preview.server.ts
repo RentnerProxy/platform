@@ -38,6 +38,7 @@ const assetPath = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
 const frameLifetimeMs = 10 * 60 * 1_000
 const maxFrames = 128
+const documentSuffix = '/index.html'
 const frames = new Map<string, { sessionId: string; origin: string; expiresAt: number }>()
 
 const payload = z.custom<AppUiPayload>(isAppUiPayload)
@@ -104,24 +105,33 @@ function answer(result: AppUiResult) {
     })
 }
 
-/** Opaque frames need a scoped capability to load their own assets without a session cookie. */
-export function issueAppUiDevDocumentPath(session: CurrentSession): string | null {
+/** Keep the same asset capability while the authenticated parent can still renew it. */
+export function issueAppUiDevDocumentPath(
+    session: CurrentSession,
+    documentPath: string | null = null,
+): string | null {
     const origin = getPublicOrigin()
-    const expiresAt = Math.min(session.expiresAt.getTime(), Date.now() + frameLifetimeMs)
-    if (
-        !origin ||
-        !appUiDevDirectory() ||
-        !hasOwnerRole(session.user.roles) ||
-        expiresAt <= Date.now()
-    )
+    const now = Date.now()
+    const expiresAt = Math.min(session.expiresAt.getTime(), now + frameLifetimeMs)
+    if (!origin || !appUiDevDirectory() || !hasOwnerRole(session.user.roles) || expiresAt <= now)
         return null
+    if (documentPath?.startsWith(APP_UI_DEV_PREFIX) && documentPath.endsWith(documentSuffix)) {
+        const ticket = documentPath.slice(APP_UI_DEV_PREFIX.length, -documentSuffix.length)
+        const frame = frames.get(ticket)
+        if (frame?.sessionId === session.id && frame.origin === origin && frame.expiresAt > now) {
+            frame.expiresAt = expiresAt
+            frames.delete(ticket)
+            frames.set(ticket, frame)
+            return documentPath
+        }
+    }
     const ticket = randomBytes(32).toString('base64url')
     if (frames.size >= maxFrames) {
         const oldest = frames.keys().next()
         if (!oldest.done) frames.delete(oldest.value)
     }
     frames.set(ticket, { sessionId: session.id, origin, expiresAt })
-    return `${APP_UI_DEV_PREFIX}${ticket}/index.html`
+    return `${APP_UI_DEV_PREFIX}${ticket}${documentSuffix}`
 }
 
 async function ownerSession(request: Request) {
@@ -261,10 +271,14 @@ export async function serveAppUiDevPreview(request: Request, url: URL): Promise<
     if (!frame || frame.origin !== origin || frame.expiresAt <= Date.now()) return missing()
     // The document also needs the same Owner cookie. The opaque subresources use the capability
     // and re-read that session, including its current permissions and OIDC proof, for every file.
-    const authorized =
-        file === 'index.html'
-            ? (await ownerSession(request))?.id === frame.sessionId
-            : await ticketOwner(frame.sessionId, request.signal)
-    if (!authorized) return missing()
+    const document = file === 'index.html'
+    const authorized = document
+        ? (await ownerSession(request))?.id === frame.sessionId
+        : await ticketOwner(frame.sessionId, request.signal)
+    if (frames.get(ticket) !== frame || frame.expiresAt <= Date.now()) return missing()
+    if (!authorized) {
+        if (!document) frames.delete(ticket)
+        return missing()
+    }
     return (await asset(request, file, ticket, origin, directory)) ?? missing()
 }

@@ -28,7 +28,6 @@ export interface AppUiDevPreviewLogicResult {
         readonly statusError: boolean
         readonly draft: AppUiDevPreviewSearch
         readonly app: AppUiSummary
-        readonly mount: number
         readonly ended: string | undefined
         readonly dialogOpen: boolean
         readonly frame: Omit<AppFrameViewProps, 'fill' | 'slot'> | undefined
