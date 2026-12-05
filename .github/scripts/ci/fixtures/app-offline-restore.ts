@@ -237,20 +237,20 @@ async function updateMonitoring(
 ) {
     const { installationId, generation, version, archiveSha256, update: target } = installation
     assert.ok(target, 'the manager offers a compatible Monitoring update')
-    const entry = entries.find(
+    const targetRelease = entries.find(
         (release) =>
             release.appId === appId &&
             release.version === target.version &&
             release.archiveSha256 === target.archiveSha256 &&
             release.availability === 'available',
     )
-    assert.ok(entry, 'the exact update is available in the signed catalog')
+    assert.ok(targetRelease, 'the exact update is available in the signed catalog')
     const request = catalogLifecycleInputSchema.parse({
         installationId,
         action: 'update',
         expected: { generation, version, archiveSha256 },
         target,
-        ...(installation.updateRequiresApproval && { approval: approveMonitoring(entry) }),
+        ...(installation.updateRequiresApproval && { approval: approveMonitoring(targetRelease) }),
     })
     const response = await postAppUi(container, '/v1/catalog/lifecycle', request)
     assert.equal(response.status, 202, JSON.stringify(response.body))
@@ -331,17 +331,17 @@ try {
         catalogState = await snapshot(container)
         return catalogState.state === 'ready'
     })
-    const entry = handoffOnly
+    const selectedRelease = handoffOnly
         ? pinnedMonitoringRelease(catalogState!.entries, platform)
         : newestRelease(catalogState!.entries)
-    const { version, archiveSha256 } = entry
+    const { version, archiveSha256 } = selectedRelease
     const release = { appId, version, archiveSha256 }
     const sourceSql = (database: string, statement: string) => psql(container, database, statement)
     const legacy = handoffOnly ? await seedLegacyMonitoring(sourceSql) : null
     // Choose the same dynamic grants the Owner can approve in the catalog.
     const request = catalogInstallInputSchema.parse({
         ...release,
-        approval: approveMonitoring(entry),
+        approval: approveMonitoring(selectedRelease),
     })
     const submitted = catalogInstallSchema.parse(await catalog(container, request))
     assert.notEqual(submitted.status, 'failed', 'the manager accepts the Monitoring installation')
@@ -362,8 +362,8 @@ try {
     const uid = Number(/^rp_app_(\d+)$/u.exec(databases)?.[1])
     assert.ok(Number.isSafeInteger(uid), 'Monitoring has exactly one app database')
     if (legacy) {
-        const catalog = await snapshot(container)
-        const installation = catalog.installations.find(
+        const liveCatalog = await snapshot(container)
+        const installation = liveCatalog.installations.find(
             (entry) => entry.installationId === installationId,
         )
         assert.ok(installation)
@@ -380,7 +380,7 @@ try {
         const { target, updatedGeneration } = await updateMonitoring(
             container,
             installation,
-            catalog.entries,
+            liveCatalog.entries,
         )
         await verifyUpdatedGeneration(updatedGeneration)
         await mkdir(output, { recursive: true })
