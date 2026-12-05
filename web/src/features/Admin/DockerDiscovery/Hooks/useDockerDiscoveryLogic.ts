@@ -1,5 +1,5 @@
 import useAsyncAction from '@/shared/Feedback/Hooks/useAsyncAction.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '@rentnerkev/toasts'
 import {
@@ -34,14 +34,12 @@ export default function useDockerDiscoveryLogic({
     const runAction = useAsyncAction()
     const { t } = useTranslationStore()
     const queryClient = useQueryClient()
-    const canView =
+    const hasViewPermission =
         permissions.includes(PERMISSIONS.DOCKER_DISCOVERY_VIEW) &&
         permissions.includes(PERMISSIONS.PROXY_HOSTS_VIEW)
-    const canManage = canView && permissions.includes(PERMISSIONS.DOCKER_DISCOVERY_MANAGE)
     const canActivate = DOCKER_DISCOVERY_RECONCILE_PERMISSIONS.every((permission) =>
         permissions.includes(permission),
     )
-    const canDetach = canManage && permissions.includes(PERMISSIONS.PROXY_HOSTS_UPDATE)
     const [connection, setConnection] = useState<DiscoveryConnectionContext | null>(null)
     const [confirmation, setConfirmation] = useState<DiscoveryConfirmation | null>(null)
     const [selection, setSelection] = useState<DiscoveryRow | null>(null)
@@ -49,13 +47,29 @@ export default function useDockerDiscoveryLogic({
     const [guideMode, setGuideMode] = useState<DiscoveryGuideMode>('native')
     const [busy, setBusy] = useState(false)
     const pending = useRef(false)
+    const scope = api.scope
+    const queryKey = useMemo(
+        () =>
+            scope === undefined
+                ? DOCKER_DISCOVERY_QUERY_KEY
+                : [...DOCKER_DISCOVERY_QUERY_KEY, scope],
+        [scope],
+    )
     const query = useQuery({
-        queryKey: DOCKER_DISCOVERY_QUERY_KEY,
+        queryKey,
         queryFn: api.status,
-        enabled: canView,
+        enabled: hasViewPermission,
         retry: false,
+        ...(scope !== undefined && { gcTime: 0 }),
     })
-    useQueryRecovery(query, canView)
+    const appAccessDenied =
+        scope !== undefined &&
+        (query.error?.message === 'errors.permission_denied' ||
+            query.error?.message === 'errors.authentication_required')
+    const canView = hasViewPermission && !appAccessDenied
+    const canManage = canView && permissions.includes(PERMISSIONS.DOCKER_DISCOVERY_MANAGE)
+    const canDetach = canManage && permissions.includes(PERMISSIONS.PROXY_HOSTS_UPDATE)
+    useQueryRecovery(query, hasViewPermission)
     useLiveInvalidation({
         topic: 'docker-discovery',
         query: {},
@@ -71,7 +85,7 @@ export default function useDockerDiscoveryLogic({
             })
         }
     }, [controllerUnavailable, t])
-    const overview = canView ? query.data : undefined
+    const overview = canView && (scope === undefined || !query.isError) ? query.data : undefined
     const snapshot = overview?.snapshot
     const endpointUnavailable = canView && snapshot?.status === 'unavailable'
     useEffect(() => {
@@ -105,11 +119,11 @@ export default function useDockerDiscoveryLogic({
         overview?.rows.find((row) => row.key === selection?.key) ??
         (selection ? { ...selection, state: 'unavailable' as const } : null)
     useEffect(() => {
-        if (!canView) {
-            runAction(() => queryClient.cancelQueries({ queryKey: DOCKER_DISCOVERY_QUERY_KEY }))
-            queryClient.removeQueries({ queryKey: DOCKER_DISCOVERY_QUERY_KEY })
+        if (!hasViewPermission) {
+            runAction(() => queryClient.cancelQueries({ queryKey }))
+            queryClient.removeQueries({ queryKey })
         }
-    }, [canView, queryClient, runAction])
+    }, [hasViewPermission, queryClient, queryKey, runAction])
     async function run(operation: () => Promise<unknown>, message: string): Promise<boolean> {
         if (pending.current || !canManage) return false
         pending.current = true
@@ -138,7 +152,7 @@ export default function useDockerDiscoveryLogic({
             setBusy(false)
         }
     }
-    const latest = () => queryClient.getQueryData<DiscoveryOverview>(DOCKER_DISCOVERY_QUERY_KEY)
+    const latest = () => queryClient.getQueryData<DiscoveryOverview>(queryKey)
     const changed = () => {
         setConfirmation(null)
         toast.info(t('admin.dockerDiscovery.messages.changed'), { title: t('toast.titles.info') })

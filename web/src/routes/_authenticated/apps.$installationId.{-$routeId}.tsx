@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import DockerDiscoveryPage from '@/features/Admin/DockerDiscovery/index.tsx'
-import { discoveryApi } from '@/features/Admin/DockerDiscovery/discovery-api.ts'
+import { createDiscoveryApi } from '@/features/Admin/DockerDiscovery/discovery-api.ts'
 import AppUiFrame from '@/features/AppUi/AppUiFrame.tsx'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import AppPage from '@/features/AppUi/Components/AppPage.tsx'
@@ -54,7 +54,10 @@ function ApplicationRoute() {
                     user.permissions,
                 ])}
                 permissions={user.permissions}
-                api={discoveryApi}
+                api={createDiscoveryApi(
+                    { installationId, generation: app.generation, route: activeRoute },
+                    inventory?.sessionId,
+                )}
             />
         )
     }

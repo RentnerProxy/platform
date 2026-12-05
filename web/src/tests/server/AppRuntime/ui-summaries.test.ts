@@ -101,13 +101,18 @@ void mock.module('@/server/AppRuntime/services.server.ts', () => ({
         Promise.resolve(run({})),
 }))
 const nativeAppUis = mock(async () => apps)
+const nativeAppUi = mock(async (): Promise<NativeAppUi> => {
+    throw realTransport.uiProblems.missing
+})
 void mock.module('@/server/AppRuntime/ui/transport.server.ts', () => ({
     ...realTransport,
     appUiEnabled: () => true,
+    nativeAppUi,
     nativeAppUis,
 }))
 
-const { listAuthorizedAppUis } = await import('@/server/AppRuntime/ui/access.server.ts')
+const { isAppPlatformViewAuthorized, listAuthorizedAppUis } =
+    await import('@/server/AppRuntime/ui/access.server.ts')
 
 describe('listAuthorizedAppUis', () => {
     test('distinguishes a failed inventory request from an empty authorized inventory', async () => {
@@ -267,5 +272,24 @@ describe('listAuthorizedAppUis', () => {
                 },
             }),
         ).toEqual(fallback)
+
+        const binding = {
+            installationId: source.installationId,
+            generation: source.generation,
+            route: 'overview',
+        }
+        const check = () =>
+            isAppPlatformViewAuthorized(
+                'session',
+                binding,
+                'docker-discovery',
+                AbortSignal.timeout(1_000),
+            )
+        principals.hosted = permitted
+        nativeAppUi.mockResolvedValueOnce(source)
+        await expect(check()).resolves.toBe(true)
+        principals.hosted = { ...permitted, grants: [] }
+        nativeAppUi.mockResolvedValueOnce(source)
+        await expect(check()).resolves.toBe(false)
     })
 })

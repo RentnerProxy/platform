@@ -91,6 +91,10 @@ export type AppUiSummary = {
     hostActions: AppUiHostAction[]
 }
 
+export type AppUiPlatformBinding = Pick<AppUiSummary, 'installationId' | 'generation'> & {
+    readonly route: string
+}
+
 type AppUiJson = null | boolean | number | string | AppUiJson[] | AppUiPayload
 
 export type AppUiPayload = { [key: string]: AppUiJson }

@@ -179,12 +179,20 @@ async function render(api: DiscoveryApi, permissions: readonly PermissionKey[] =
             ),
         ),
     )
-    if (view.every((key) => permissions.includes(key)))
-        await waitFor(
-            () =>
-                client.getQueryState(DOCKER_DISCOVERY_QUERY_KEY)?.status !== 'pending' &&
-                !document.querySelector('tbody[aria-busy="true"]'),
-        )
+    if (view.every((key) => permissions.includes(key))) {
+        const queryKey =
+            api.scope === undefined
+                ? DOCKER_DISCOVERY_QUERY_KEY
+                : [...DOCKER_DISCOVERY_QUERY_KEY, api.scope]
+        await waitFor(() => {
+            const state = client.getQueryState(queryKey)
+            return (
+                state !== undefined &&
+                state.status !== 'pending' &&
+                !document.querySelector('tbody[aria-busy="true"]')
+            )
+        })
+    }
 }
 function button(label: string, scope: ParentNode = document): HTMLButtonElement {
     const item = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -459,6 +467,30 @@ describe('Docker discovery management UI', () => {
             'Detach from discovery',
         )
     })
+    test('hides an open app view and its cached inventory when the grant is revoked', async () => {
+        const { api } = fixture()
+        let authorized = true
+        await render({
+            ...api,
+            scope: 'hosted-discovery-view',
+            status: async () => {
+                if (!authorized) throw new Error('errors.permission_denied')
+                return api.status()
+            },
+        })
+        expect(document.body.textContent).toContain('app.example.com')
+        await click(button('Connection'))
+        expect(topDialog().textContent).toContain('Configure Docker connection')
+
+        authorized = false
+        await act(async () => {
+            await client.invalidateQueries({ queryKey: DOCKER_DISCOVERY_QUERY_KEY })
+        })
+        await waitFor(() => document.querySelector('[role="dialog"]') === null)
+        expect(document.body.textContent).not.toContain('app.example.com')
+        expect(document.body.textContent).toContain(catalogs.en.errors.permission_denied)
+    })
+
     test('keeps connection status and synchronization controls inside the connection modal', async () => {
         const initial = discoveryOverview()
         const f = fixture(initial)

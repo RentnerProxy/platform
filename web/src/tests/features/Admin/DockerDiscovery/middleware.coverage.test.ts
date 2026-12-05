@@ -3,6 +3,9 @@ import { createMiddlewareHarness } from '@/tests/Helpers/middlewareCoverage.ts'
 import { DockerDiscoveryError } from '@/server/Admin/DockerDiscovery/docker-discovery.errors.ts'
 
 const boundary = await createMiddlewareHarness()
+await boundary.mockServices('@/server/AppRuntime/ui/access.server.ts', [
+    'isAppPlatformViewAuthorized',
+])
 await boundary.mockServices('@/server/Admin/DockerDiscovery/discovery-management.service.ts', [
     'getDiscoveryOverviewService',
     'connectDiscoveryService',
@@ -12,29 +15,28 @@ await boundary.mockServices('@/server/Admin/DockerDiscovery/discovery-management
 const handlers = await import('@/features/Admin/DockerDiscovery/middleware.ts')
 beforeEach(() => boundary.reset())
 
+const connectionInput = {
+    expectedRevision: 0,
+    connectorRevision: 0,
+    endpoint: 'unix:///var/run/docker.sock',
+    acknowledgeRestore: false,
+}
+const mutations = [
+    [handlers.connectDiscoveryHandler, 'connectDiscoveryService', connectionInput],
+    [
+        handlers.inspectDiscoveryHandler,
+        'inspectDiscoveryService',
+        { endpoint: connectionInput.endpoint },
+    ],
+    [
+        handlers.changeDiscoveryHandler,
+        'changeDiscoveryService',
+        { expectedRevision: 0, action: 'disable' },
+    ],
+] as const
+
 describe('Docker discovery boundary', () => {
-    test.each([
-        [
-            handlers.connectDiscoveryHandler,
-            'connectDiscoveryService',
-            {
-                expectedRevision: 0,
-                connectorRevision: 0,
-                endpoint: 'unix:///var/run/docker.sock',
-                acknowledgeRestore: false,
-            },
-        ],
-        [
-            handlers.inspectDiscoveryHandler,
-            'inspectDiscoveryService',
-            { endpoint: 'unix:///var/run/docker.sock' },
-        ],
-        [
-            handlers.changeDiscoveryHandler,
-            'changeDiscoveryService',
-            { expectedRevision: 0, action: 'disable' },
-        ],
-    ])(
+    test.each(mutations)(
         'validates and forwards %s requests with private responses',
         async (handler, service, input) => {
             boundary.values.set(service, { revision: 1 })
@@ -51,6 +53,50 @@ describe('Docker discovery boundary', () => {
             })
         },
     )
+
+    test.each(mutations)(
+        'checks the current app view grant before forwarding %s',
+        async (handler, service, input) => {
+            const appPage = { installationId: 'docker-discovery', generation: 1, route: 'overview' }
+            boundary.values.set('requireSessionService', { id: 'editor-session' })
+            boundary.values.set('isAppPlatformViewAuthorized', false)
+            const response = await boundary.invoke(handler, { ...input, appPage })
+            expect(response).toEqual(expect.objectContaining({ success: false }))
+            expect(boundary.argumentsFor(service)).toEqual([])
+            expect(boundary.argumentsFor('isAppPlatformViewAuthorized')).toEqual([
+                ['editor-session', appPage, 'docker-discovery', expect.any(AbortSignal)],
+            ])
+            expect(boundary.argumentsFor('localizedActionFailure')[0]?.[0]).toMatchObject({
+                code: 'permission_denied',
+            })
+
+            boundary.values.set('isAppPlatformViewAuthorized', true)
+            boundary.values.set(service, { revision: 1 })
+            expect(await boundary.invoke(handler, { ...input, appPage })).toEqual({
+                success: true,
+                value: { revision: 1 },
+            })
+            expect(boundary.argumentsFor(service)).toEqual([[input]])
+        },
+    )
+
+    test('checks the current app view grant before serving the overview', async () => {
+        const appPage = { installationId: 'docker-discovery', generation: 1, route: 'overview' }
+        boundary.values.set('requireSessionService', { id: 'editor-session' })
+        boundary.values.set('isAppPlatformViewAuthorized', false)
+        await expect(
+            boundary.invoke(handlers.getDiscoveryOverviewHandler, appPage),
+        ).rejects.toThrow()
+        expect(boundary.argumentsFor('getDiscoveryOverviewService')).toEqual([])
+        expect(boundary.argumentsFor('throwLocalizedQueryError')[0]?.[0]).toMatchObject({
+            code: 'permission_denied',
+        })
+        boundary.values.set('isAppPlatformViewAuthorized', true)
+        boundary.values.set('getDiscoveryOverviewService', { enabled: false })
+        expect(await boundary.invoke(handlers.getDiscoveryOverviewHandler, appPage)).toEqual({
+            enabled: false,
+        })
+    })
 
     test.each([
         ['conflict', 409],

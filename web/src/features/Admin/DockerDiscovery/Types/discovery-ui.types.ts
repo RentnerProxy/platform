@@ -13,6 +13,7 @@ import type {
 } from '@/lib/DockerDiscovery/Types/management.types.ts'
 
 export interface DiscoveryApi {
+    readonly scope?: string
     status(): Promise<DiscoveryOverview>
     inspect(input: DiscoveryInspect): Promise<{ candidates: DiscoveryCandidate[] }>
     connect(input: DiscoveryConnect): Promise<{ revision: number }>
