@@ -2,6 +2,7 @@ import '@tanstack/react-start/server-only'
 
 import {
     nativeAppPresentationSchema,
+    platformAppPresentationSchema,
     type NativeAppPresentation,
 } from '@/lib/AppUi/native-presentation.ts'
 import { qualifyAppRuntimePermission } from '../authority.server.ts'
@@ -73,6 +74,13 @@ export function resolveNativePresentation(app: NativeAppUi): NativeAppPresentati
         if (page.kind === 'form' && page.confirm && !app.dialogs.includes(page.confirm)) return
     }
     return result.data
+}
+
+export function resolvePlatformAppPages(app: NativeAppUi) {
+    const result = platformAppPresentationSchema.safeParse(app.nativePresentation)
+    return result.success && result.data.pages.every(({ route }) => app.routes.includes(route))
+        ? result.data.pages
+        : []
 }
 
 export async function authorizedNativeOperations(

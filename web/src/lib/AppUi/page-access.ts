@@ -1,5 +1,5 @@
 import { appUiDefaultRoute } from './bridge.ts'
-import type { AppUiSummary } from './contract.ts'
+import type { AppUiPage, AppUiSummary } from './contract.ts'
 
 type PageApp = Pick<
     AppUiSummary,
@@ -37,7 +37,13 @@ export function appPageRoute(
     app: PageApp,
     routeId: string | undefined,
     searchSlot: 'search' | undefined,
-): { readonly route: string; readonly slot: 'navigation' | 'search' } | undefined {
+):
+    | {
+          readonly route: string
+          readonly slot: 'navigation' | 'search'
+          readonly platformView?: AppUiPage['platformView']
+      }
+    | undefined {
     if (searchSlot === 'search') {
         if (app.extensionCatalog !== undefined || !app.slots.includes('search')) return undefined
         const route = routeId ?? appUiDefaultRoute(app)
@@ -48,5 +54,9 @@ export function appPageRoute(
     if (defaultRoute === undefined) return undefined
     const route = routeId ?? defaultRoute
     if (!isAppUiRouteAllowed(app, route)) return undefined
-    return { route, slot: 'navigation' }
+    const platformView =
+        app.extensionCatalog !== undefined
+            ? app.pages.find((page) => page.route === route)?.platformView
+            : undefined
+    return { route, slot: 'navigation', ...(platformView !== undefined && { platformView }) }
 }

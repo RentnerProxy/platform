@@ -1,6 +1,12 @@
 import { createServerFn } from '@tanstack/react-start'
-import { setResponseHeader, setResponseStatus } from '@tanstack/react-start/server'
+import { getRequest, setResponseHeader, setResponseStatus } from '@tanstack/react-start/server'
+import type { AppUiPlatformBinding } from '@/lib/AppUi/contract.ts'
+import { appRecordId } from '@/lib/AppUi/identifiers.ts'
 import { DockerDiscoveryError } from '@/server/Admin/DockerDiscovery/docker-discovery.errors.ts'
+import { isAppPlatformViewAuthorized } from '@/server/AppRuntime/ui/access.server.ts'
+import { appUiOpenInput, appUiSignal } from '@/server/AppRuntime/ui/transport.server.ts'
+import { requireSessionService } from '@/server/Auth/Access/authorization.service.ts'
+import { AuthDomainError } from '@/server/Auth/Core/errors.server.ts'
 import { localizedActionFailure, throwLocalizedQueryError } from '@/server/Auth/transport.server.ts'
 import {
     discoveryActionSchema,
@@ -14,9 +20,32 @@ import {
     changeDiscoveryService,
 } from '@/server/Admin/DockerDiscovery/discovery-management.service.ts'
 
-async function discoveryAction<T>(action: () => Promise<T>) {
+const appPageBinding = appUiOpenInput
+    .pick({ installationId: true, generation: true })
+    .extend({ route: appRecordId })
+const appPageInput = { appPage: appPageBinding.optional() }
+
+async function requireDiscoveryAppPage(binding: AppUiPlatformBinding | undefined) {
+    if (!binding) return
+    const session = await requireSessionService()
+    if (
+        !(await isAppPlatformViewAuthorized(
+            session.id,
+            binding,
+            'docker-discovery',
+            appUiSignal(getRequest()),
+        ))
+    )
+        throw new AuthDomainError('permission_denied', 'Docker Discovery app view is unavailable.')
+}
+
+async function discoveryAction<T>(
+    binding: AppUiPlatformBinding | undefined,
+    action: () => Promise<T>,
+) {
     setResponseHeader('Cache-Control', 'private, no-store')
     try {
+        await requireDiscoveryAppPage(binding)
         return { success: true as const, value: await action() }
     } catch (error) {
         if (!(error instanceof DockerDiscoveryError))
@@ -30,20 +59,29 @@ async function discoveryAction<T>(action: () => Promise<T>) {
         return { success: false as const, message: `admin.dockerDiscovery.errors.${error.code}` }
     }
 }
-export const getDiscoveryOverviewHandler = createServerFn({ method: 'GET' }).handler(async () => {
-    setResponseHeader('Cache-Control', 'private, no-store')
-    try {
-        return await getDiscoveryOverviewService()
-    } catch (error) {
-        throwLocalizedQueryError(error, 'admin.dockerDiscovery.errors.controller_unavailable')
-    }
-})
+export const getDiscoveryOverviewHandler = createServerFn({ method: 'GET' })
+    .validator(appPageBinding.optional())
+    .handler(async ({ data }) => {
+        setResponseHeader('Cache-Control', 'private, no-store')
+        try {
+            await requireDiscoveryAppPage(data)
+            return await getDiscoveryOverviewService()
+        } catch (error) {
+            throwLocalizedQueryError(error, 'admin.dockerDiscovery.errors.controller_unavailable')
+        }
+    })
 export const connectDiscoveryHandler = createServerFn({ method: 'POST' })
-    .validator(discoveryConnectSchema)
-    .handler(({ data }) => discoveryAction(() => connectDiscoveryService(data)))
+    .validator(discoveryConnectSchema.extend(appPageInput))
+    .handler(({ data: { appPage, ...data } }) =>
+        discoveryAction(appPage, () => connectDiscoveryService(data)),
+    )
 export const inspectDiscoveryHandler = createServerFn({ method: 'POST' })
-    .validator(discoveryInspectSchema)
-    .handler(({ data }) => discoveryAction(() => inspectDiscoveryService(data)))
+    .validator(discoveryInspectSchema.extend(appPageInput))
+    .handler(({ data: { appPage, ...data } }) =>
+        discoveryAction(appPage, () => inspectDiscoveryService(data)),
+    )
 export const changeDiscoveryHandler = createServerFn({ method: 'POST' })
-    .validator(discoveryActionSchema)
-    .handler(({ data }) => discoveryAction(() => changeDiscoveryService(data)))
+    .validator(discoveryActionSchema.safeExtend(appPageInput))
+    .handler(({ data: { appPage, ...data } }) =>
+        discoveryAction(appPage, () => changeDiscoveryService(data)),
+    )
