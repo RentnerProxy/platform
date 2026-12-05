@@ -239,6 +239,7 @@ export function executeAppRuntimeCall(
                                     APP_DOCKER_INVENTORY_CAPABILITY,
                                     APP_DOCKER_CONNECTION_ID,
                                 )
+                                return principal.expiresAt
                             }),
                         signal,
                     ),

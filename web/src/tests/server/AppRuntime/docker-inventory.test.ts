@@ -4,6 +4,7 @@ import { readGrantedAppDockerInventory } from '@/server/AppRuntime/docker-invent
 import { AppRuntimeAuthorityError } from '@/server/AppRuntime/Types/authority.types.ts'
 
 const signal = new AbortController().signal
+const activeLease = () => Promise.resolve(new Date(Date.now() + 60_000))
 const observedHost = {
     containerId: 'a'.repeat(64),
     sourceId: 'label:fixture',
@@ -38,7 +39,7 @@ describe('app Docker inventory projection', () => {
         const result = await readGrantedAppDockerInventory(
             () => {
                 calls.push('authorize')
-                return Promise.resolve()
+                return activeLease()
             },
             signal,
             (receivedSignal) => {
@@ -81,7 +82,7 @@ describe('app Docker inventory projection', () => {
         let revoked = false
         await expect(
             readGrantedAppDockerInventory(
-                () => (revoked ? Promise.reject(denied) : Promise.resolve()),
+                () => (revoked ? Promise.reject(denied) : activeLease()),
                 signal,
                 () => {
                     revoked = true
@@ -91,12 +92,25 @@ describe('app Docker inventory projection', () => {
         ).rejects.toBe(denied)
     })
 
-    test('returns a safe error when the controller is unavailable', async () => {
+    test('withholds the snapshot if authority expires during the final check', async () => {
+        let checked = false
         await expect(
             readGrantedAppDockerInventory(
-                () => Promise.resolve(),
+                () => {
+                    if (checked) return Promise.resolve(new Date(0))
+                    checked = true
+                    return activeLease()
+                },
                 signal,
-                () => Promise.reject(new Error('private controller failure')),
+                () => Promise.resolve(snapshot),
+            ),
+        ).rejects.toMatchObject({ code: 'unauthorized' })
+    })
+
+    test('returns a safe error when the controller is unavailable', async () => {
+        await expect(
+            readGrantedAppDockerInventory(activeLease, signal, () =>
+                Promise.reject(new Error('private controller failure')),
             ),
         ).rejects.toThrow('The configured Docker inventory is unavailable.')
     })

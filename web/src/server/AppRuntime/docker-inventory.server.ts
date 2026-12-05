@@ -3,16 +3,22 @@ import '@tanstack/react-start/server-only'
 import { APP_DOCKER_CONNECTION_ID } from '@/config/docker-discovery.config.ts'
 import { dockerDiscoveryController } from '@/server/Controller/docker-discovery.server.ts'
 import { AppRuntimeProblem } from './problem.ts'
+import { AppRuntimeAuthorityError } from './Types/authority.types.ts'
 
 /** Project the controller's cached inventory under a current grant. */
 export async function readGrantedAppDockerInventory(
-    authorize: () => Promise<void>,
+    authorize: () => Promise<Date>,
     signal: AbortSignal,
     status = dockerDiscoveryController.status,
 ) {
-    signal.throwIfAborted()
-    await authorize()
-    signal.throwIfAborted()
+    async function requireFreshAuthorization() {
+        signal.throwIfAborted()
+        const expiresAt = await authorize()
+        signal.throwIfAborted()
+        if (expiresAt.getTime() <= Date.now()) throw new AppRuntimeAuthorityError('unauthorized')
+    }
+
+    await requireFreshAuthorization()
     let snapshot: Awaited<ReturnType<typeof status>>
     try {
         snapshot = await status(signal)
@@ -24,11 +30,7 @@ export async function readGrantedAppDockerInventory(
             'The configured Docker inventory is unavailable.',
         )
     }
-    signal.throwIfAborted()
-    await authorize()
-    signal.throwIfAborted()
-
-    return {
+    const inventory = {
         connectionId: APP_DOCKER_CONNECTION_ID,
         configurationRevision: snapshot.configuration.revision,
         configured: snapshot.configuration.settings.endpoint !== null,
@@ -46,4 +48,6 @@ export async function readGrantedAppDockerInventory(
             }),
         ),
     }
+    await requireFreshAuthorization()
+    return inventory
 }
