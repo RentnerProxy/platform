@@ -5,8 +5,8 @@
 //! Either host can become unavailable: it then records each request and closes the
 //! connection without an HTTP response. A third address stands in for Marketplace and
 //! GitHub API endpoints. It never answers and counts every connection attempt. The fixture
-//! container has no other network and maps these names to loopback addresses with
-//! `--add-host`.
+//! container has no other network. The distribution names resolve to public-unicast
+//! fixture addresses assigned to loopback, and the counters use an address in 127/8.
 
 use std::{
     collections::BTreeMap,
@@ -24,6 +24,7 @@ use std::{
 
 use serde::Serialize;
 
+use super::super::fixture_network::{METADATA_ADDRESS, RELEASE_ADDRESS, require_isolated};
 use crate::app_install::tests::published_greeting::PublishedSnapshot;
 
 pub(super) type Files = BTreeMap<String, Vec<u8>>;
@@ -35,13 +36,12 @@ pub(super) const REPOSITORY_URL: &str =
     "https://raw.githubusercontent.com/RentnerProxy/app-catalog/main/";
 const REPOSITORY_PATH: &str = "/RentnerProxy/app-catalog/main/";
 pub(super) const MARKETPLACE_HOSTS: [&str; 2] = ["market.rentner.dev", "api.github.com"];
-const METADATA_ADDRESS: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
-const RELEASE_ADDRESS: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const MARKETPLACE_ADDRESS: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 3);
 const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "proxy-authorization", "cookie"];
 
 /// Fail fast when the container does not map the public names to the loopback stand-ins.
 pub(super) fn require_loopback_hosts() {
+    require_isolated();
     let expected = [
         (METADATA_HOST, METADATA_ADDRESS),
         (RELEASE_HOST, RELEASE_ADDRESS),
