@@ -1,22 +1,6 @@
 export const HOST_MONITORING_LIMITS = {
     maxPolicies: 1_000,
-    maxActiveClaims: 64,
-    workerConcurrency: 64,
-    claimBatchSize: 16,
-    persistenceBatchSize: 16,
-    persistenceDelayMs: 25,
-    pollIntervalMs: 250,
-    idlePollMaximumMs: 30_000,
-    leaseMs: 45_000,
     transactionTimeoutMs: 2_000,
-    // A global ceiling, not a minimum history promise: 1,000 policies receive at most 100 samples each after fair pruning.
-    maxObservations: 100_000,
-    maxIncidents: 10_000,
-    historyLimit: 100,
-    inputLimitBytes: 4_096,
-    retentionSweepMs: 60_000,
-    retentionDeleteLimit: 4_096,
-    retentionPolicyPageSize: 8,
     advisoryLockId: 7_421_916,
 } as const
 
@@ -83,19 +67,6 @@ export const HOST_MONITORING_HANDOFF = {
     },
 } as const
 
-export const HOST_MONITORING_DEFAULTS = {
-    enabled: false,
-    intervalSeconds: 60,
-    timeoutMs: 3_000,
-    expectedStatus: 200,
-    failureThreshold: 3,
-    recoveryThreshold: 2,
-    // Time/count settings are upper bounds; the global fair-share budget may retain fewer samples.
-    retentionDays: 7,
-    sampleLimit: 1_440,
-    incidentLimit: 100,
-} as const
-
 /**
  * How the proxy host table reads host availability from the monitoring app once the app owns the
  * monitoring domain. Every call is bounded in count, size and time, and shared and cached briefly.
@@ -111,20 +82,11 @@ export const HOST_MONITORING_APP = {
     failureTtlMs: 5_000,
     maxCachedInstallations: 8,
     resultLimitBytes: 1_048_576,
-    // The built-in freshness rule at its defaults: two intervals, one timeout and a 15 s allowance.
-    staleAfterMs:
-        HOST_MONITORING_DEFAULTS.intervalSeconds * 2_000 +
-        HOST_MONITORING_DEFAULTS.timeoutMs +
-        15_000,
+    // Two default probe intervals, one timeout and a 15-second allowance.
+    staleAfterMs: 2 * 60_000 + 3_000 + 15_000,
     // Clock differences between the app and the platform below this are not "in the future".
     futureSkewMs: 5_000,
     pollIntervalMs: 20_000,
-} as const
-
-export const HOST_MONITORING_WRITE_RATE_LIMIT = {
-    limit: 20,
-    windowMs: 60_000,
-    scope: 'host-monitoring-policy',
 } as const
 
 export const HOST_MONITORING_OUTCOME_CODES = [

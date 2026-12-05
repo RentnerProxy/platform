@@ -34,7 +34,7 @@ function harness(
             },
         },
         {
-            id: 'host_monitoring',
+            id: 'docker_discovery',
             pollMs: 1_000,
             readOwner: async () => {
                 reads += 1
@@ -75,7 +75,7 @@ function harness(
 }
 
 const state = () =>
-    workerObservability.snapshot().workers.find(({ id }) => id === 'host_monitoring')?.state
+    workerObservability.snapshot().workers.find(({ id }) => id === 'docker_discovery')?.state
 
 test('the gate runs the worker while platform owns the domain and follows a handoff without a restart', async () => {
     const run = harness('platform')

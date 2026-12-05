@@ -512,7 +512,7 @@ describe('worker lifecycle', () => {
                 },
                 stop: async () => undefined,
             }),
-            'host_monitoring',
+            'docker_discovery',
             {
                 admit: async () => {
                     admissions++
@@ -522,7 +522,7 @@ describe('worker lifecycle', () => {
         )
         const snapshot = workerObservability
             .snapshot()
-            .workers.find((entry) => entry.id === 'host_monitoring')
+            .workers.find((entry) => entry.id === 'docker_discovery')
         expect({ admissions, starts, state: snapshot?.state }).toEqual({
             admissions: 1,
             starts: 0,

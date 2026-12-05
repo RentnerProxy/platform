@@ -4,13 +4,20 @@ import { sql } from 'drizzle-orm'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { DomainDiagnosticsInput } from '@/lib/RuntimeDiagnostics/Types/domain-diagnostics.types.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
+import type { HostMonitoringContext } from '@/lib/HostMonitoring/Types/host-monitoring.types.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
 import { requirePermissionInTransaction } from '@/server/Auth/Access/rbac.service.ts'
 import { readProxyHostSummariesInTransaction } from '@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts'
 import { readRedirectHostSummariesInTransaction } from '@/server/Admin/RedirectHostManagement/redirect-hosts.service.ts'
-import { readProxyRuntimeSnapshot } from '@/server/ProxyRuntime/proxy-runtime-data.ts'
-import type { ProxyRuntimeSnapshot } from '@/server/ProxyRuntime/Types/proxy-runtime.types.ts'
+import {
+    readProxyRuntimeSnapshot,
+    readTrustedCasByIds,
+} from '@/server/ProxyRuntime/proxy-runtime-data.ts'
+import type {
+    ProxyRuntimeSnapshot,
+    ProxyRuntimeTrustedCa,
+} from '@/server/ProxyRuntime/Types/proxy-runtime.types.ts'
 import type { HostMonitoringProbeContext } from '@/server/HostMonitoring/Types/host-monitoring-probe.types.ts'
 import type { DomainDiagnosticsContext } from './Types/domain-diagnostics.types.ts'
 import { DomainDiagnosticsError } from './domain-diagnostics.errors.ts'
@@ -84,11 +91,39 @@ export async function readHostMonitoringContextsInTransaction(
     return contexts
 }
 
+/** Read the continuity proofs without validating unrelated routes in the full runtime snapshot. */
+export async function readHostAvailabilityContextsInTransaction(
+    transaction: AuthTransaction,
+    hostIds: readonly string[],
+): Promise<ReadonlyMap<string, HostMonitoringContext>> {
+    if (hostIds.length === 0) return new Map()
+    const hosts = await readProxyHostSummariesInTransaction(transaction, hostIds)
+    const caIds = hosts.flatMap((host) =>
+        host.forwardScheme === 'https' && host.verifyUpstreamTls && host.trustedCaId
+            ? [host.trustedCaId]
+            : [],
+    )
+    const cas = await readTrustedCasByIds(transaction, [...new Set(caIds)])
+    return new Map(hosts.map((host) => [host.id, createHostAvailabilityContext(host, cas)]))
+}
+
 /** Separates the full within-probe revision fence from upstream-only continuity across successive checks. */
 function createHostMonitoringContext(
     host: ProxyHostSummary,
     snapshot: ProxyRuntimeSnapshot,
 ): HostMonitoringProbeContext {
+    return {
+        enabled: host.enabled,
+        proof: contextHash(host),
+        revision: snapshot.revision,
+        availability: createHostAvailabilityContext(host, snapshot.trustedCas),
+    }
+}
+
+function createHostAvailabilityContext(
+    host: ProxyHostSummary,
+    trustedCas: readonly ProxyRuntimeTrustedCa[],
+): HostMonitoringContext {
     // Only inputs observed by the upstream check define continuity across checks.
     // Inbound certificates, discovery/jobs, access policy and other hosts remain
     // within-probe fences, but cannot reset a host's availability history.
@@ -110,24 +145,19 @@ function createHostMonitoringContext(
     }
     const ca =
         upstreamTls?.verify && upstreamTls.trustedCaId
-            ? snapshot.trustedCas.find((candidate) => candidate.id === upstreamTls.trustedCaId)
+            ? trustedCas.find((candidate) => candidate.id === upstreamTls.trustedCaId)
             : undefined
     return {
-        enabled: host.enabled,
-        proof: contextHash(host),
-        revision: snapshot.revision,
-        availability: {
-            proof: contextHash(projection),
-            revision: contextHash({
-                host: projection,
-                trustedCa: ca
-                    ? {
-                          fingerprintSha256: ca.fingerprintSha256,
-                          pemHash: contextHash(ca.pem),
-                      }
-                    : null,
-            }),
-        },
+        proof: contextHash(projection),
+        revision: contextHash({
+            host: projection,
+            trustedCa: ca
+                ? {
+                      fingerprintSha256: ca.fingerprintSha256,
+                      pemHash: contextHash(ca.pem),
+                  }
+                : null,
+        }),
     }
 }
 

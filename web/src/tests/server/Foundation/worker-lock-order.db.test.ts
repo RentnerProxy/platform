@@ -2,14 +2,15 @@
 import { afterEach, beforeAll, expect } from 'bun:test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import {
-    HOST_MONITORING_DEFAULTS,
-    HOST_MONITORING_LIMITS,
-} from '@/config/host-monitoring.config.ts'
-import { NOTIFICATION_SETTINGS_KEY, NOTIFICATION_STATE_KEY } from '@/config/notifications.config.ts'
+    NOTIFICATION_SETTINGS_KEY,
+    NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
+} from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
     auditEvents,
     hostCheckIncidents,
+    hostCheckObservations,
     hostCheckPolicies,
     hostDomains,
     proxyHosts,
@@ -30,16 +31,7 @@ import {
     readDiscoveryRegistry,
     writeDiscoveryRegistry,
 } from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
-import {
-    claimDueHostMonitoringPolicy,
-    completeHostMonitoringClaim,
-    saveHostMonitoringPolicy,
-} from '@/server/HostMonitoring/host-monitoring.repository.ts'
 import { persistNotificationConfigurationInTransaction } from '@/server/Notifications/notification-configuration-persistence.server.ts'
-import {
-    acknowledgeNotificationDelivery,
-    claimNextNotificationDelivery,
-} from '@/server/Notifications/notification-repository.ts'
 import {
     lockNotificationConfiguration,
     lockNotificationRuntime,
@@ -54,6 +46,7 @@ import {
     PROXY_RUNTIME_SETTINGS_KEY,
 } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import { readHostMonitoringContextInTransaction } from '@/server/RuntimeDiagnostics/domain-diagnostics-data.ts'
+import { seedHistoricalHostOutage } from '@/tests/Helpers/historicalHostOutage.ts'
 import {
     discoveryCandidate,
     discoveryRegistry,
@@ -74,6 +67,7 @@ const settingsKeys = [
     discoveryKey,
     NOTIFICATION_SETTINGS_KEY,
     NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
 ]
 const savedSettings: (typeof systemSettings.$inferSelect)[] = []
 const hostIds: string[] = []
@@ -164,50 +158,83 @@ async function monitoringFixture() {
     })
     await database.insert(hostDomains).values({ proxyHostId: hostId, domain })
     const configuration = notificationConfiguration()
-    await database.transaction(async (transaction) => {
-        await lockNotificationConfiguration(transaction)
-        await writeNotificationConfiguration(transaction, configuration)
-        await writeNotificationRuntime(transaction, await lockNotificationRuntime(transaction))
-    })
-    const policy = await database.transaction(async (transaction) => {
+    const historicalPolicy = await database.transaction(async (transaction) => {
         await lockProxyRuntimeSettings(transaction)
-        return saveHostMonitoringPolicy(transaction, {
-            proxyHostId: hostId,
-            configuredBy: actor,
-            existing: null,
-            settings: {
-                ...HOST_MONITORING_DEFAULTS,
-                domain,
-                enabled: true,
-                failureThreshold: 1,
-                recoveryThreshold: 1,
-            },
-        })
-    })
-    const context = await database.transaction((transaction) =>
-        readHostMonitoringContextInTransaction(transaction, {
+        const { availability } = await readHostMonitoringContextInTransaction(transaction, {
             hostType: 'proxy',
             hostId,
             domain,
-        }),
-    )
-    const claimed = await claimDueHostMonitoringPolicy()
-    expect(claimed?.policy.id).toBe(policy.id)
-    if (!claimed) throw new Error('Owned monitoring claim unavailable')
-    expect(
-        await completeHostMonitoringClaim(
-            claimed,
-            { status: 'unhealthy', code: 'upstream_timeout', durationMs: 1, httpStatus: null },
-            async () => true,
-            context.availability,
-        ),
-    ).toBe(true)
-    expect(
-        (await database.transaction(readNotificationRuntime)).engine.incidents.some(
-            (incident) => incident.resourceId === hostId,
-        ),
-    ).toBe(true)
-    return { actor, hostId, domain, configuration, policy, context }
+        })
+        const checkedAt = new Date(Date.now() - 1_000)
+        const [policy] = await transaction
+            .insert(hostCheckPolicies)
+            .values({
+                proxyHostId: hostId,
+                domain,
+                configuredBy: actor,
+                enabled: true,
+                failureThreshold: 1,
+                recoveryThreshold: 1,
+                state: 'unhealthy',
+                failureCount: 1,
+                failureStartedAt: checkedAt,
+                lastCheckedAt: checkedAt,
+                lastOutcome: 'unhealthy',
+                lastCode: 'upstream_timeout',
+                contextProof: availability.proof,
+                contextRevision: availability.revision,
+            })
+            .returning()
+        if (!policy) throw new Error('Missing historical host policy')
+        await transaction.insert(hostCheckObservations).values({
+            policyId: policy.id,
+            policyVersion: policy.version,
+            checkedAt,
+            status: 'unhealthy',
+            code: 'upstream_timeout',
+        })
+        const incidentId = crypto.randomUUID()
+        await transaction.insert(hostCheckIncidents).values({
+            id: incidentId,
+            policyId: policy.id,
+            startedAt: checkedAt,
+            detectedAt: checkedAt,
+            failureCode: 'upstream_timeout',
+        })
+        await lockNotificationConfiguration(transaction)
+        await writeNotificationConfiguration(transaction, configuration)
+        const runtime = await lockNotificationRuntime(transaction)
+        const engine = seedHistoricalHostOutage(
+            runtime.engine,
+            configuration,
+            {
+                incidentId,
+                proxyHostId: hostId,
+                startedAt: checkedAt.getTime(),
+                occurredAt: checkedAt.getTime(),
+                failures: 1,
+                host: {
+                    policyId: policy.id,
+                    policyVersion: policy.version,
+                    contextProof: availability.proof,
+                    contextRevision: availability.revision,
+                    domain,
+                    failureCode: 'upstream_timeout',
+                    detectedAt: checkedAt.toISOString(),
+                    recoveryStartedAt: null,
+                    managementPath: '/proxy-hosts',
+                },
+            },
+            checkedAt.getTime(),
+            () => crypto.randomUUID(),
+        )
+        expect(
+            engine.deliveries.filter((delivery) => delivery.payload.incidentId === incidentId),
+        ).toMatchObject([{ status: 'pending', channelId: configuration.channels[0]!.id }])
+        await writeNotificationRuntime(transaction, { ...runtime, engine })
+        return policy
+    })
+    return { actor, hostId, domain, configuration, policy: historicalPolicy }
 }
 
 integrationTest(
@@ -308,7 +335,7 @@ integrationTest(
                         writeRuntime: writeNotificationRuntime,
                         audit: appendAuditEventInTransactionService,
                         now: Date.now,
-                        makeId: crypto.randomUUID,
+                        makeId: () => crypto.randomUUID(),
                     },
                     transaction,
                     {
@@ -386,106 +413,6 @@ integrationTest(
         } finally {
             releaseHost.resolve()
             await Promise.allSettled([blocker, discovery, notifications])
-        }
-    },
-)
-
-async function waitForBlockedTransaction(blocker: number): Promise<number> {
-    const deadline = performance.now() + 1500
-    while (performance.now() < deadline) {
-        const [row] = await database.execute<{ pid: number }>(sql`
-            select pid from pg_stat_activity
-            where datname = current_database() and pid <> pg_backend_pid()
-                and ${blocker} = any(pg_blocking_pids(pid))
-            limit 1
-        `)
-        if (row) return row.pid
-        await Bun.sleep(5)
-    }
-    throw new Error('Expected production transaction did not enter the competing lock wait')
-}
-
-integrationTest.each(['claim', 'acknowledge'] as const)(
-    'monitoring recovery and notification %s commit while holding their competing lock chains',
-    async (operation) => {
-        const { hostId, policy, context } = await monitoringFixture()
-        const delivery = operation === 'acknowledge' ? await claimNextNotificationDelivery() : null
-        if (operation === 'acknowledge' && !delivery)
-            throw new Error('Owned notification claim unavailable')
-        await database
-            .update(hostCheckPolicies)
-            .set({ nextCheckAt: new Date(0) })
-            .where(eq(hostCheckPolicies.id, policy.id))
-        const claim = await claimDueHostMonitoringPolicy()
-        expect(claim?.policy.id).toBe(policy.id)
-        if (!claim) throw new Error('Owned recovery claim unavailable')
-        const releaseRuntime = Promise.withResolvers<void>()
-        const runtimeLocked = Promise.withResolvers<number>()
-        const blocker = database.transaction(async (transaction) => {
-            const pid = await prepare(transaction)
-            await lockNotificationRuntime(transaction)
-            runtimeLocked.resolve(pid)
-            await releaseRuntime.promise
-        })
-        let notification:
-            | ReturnType<typeof claimNextNotificationDelivery>
-            | ReturnType<typeof acknowledgeNotificationDelivery>
-            | undefined
-        let completion: Promise<boolean> | undefined
-        try {
-            const blockerPid = await runtimeLocked.promise
-            notification =
-                operation === 'claim'
-                    ? claimNextNotificationDelivery()
-                    : acknowledgeNotificationDelivery(delivery!.leaseToken, { success: true })
-            const notificationPid = await waitForBlockedTransaction(blockerPid)
-            completion = completeHostMonitoringClaim(
-                claim,
-                { status: 'healthy', code: 'expected_status', durationMs: 1, httpStatus: 200 },
-                async (transaction) => {
-                    const current = await readHostMonitoringContextInTransaction(transaction, {
-                        hostType: 'proxy',
-                        hostId,
-                        domain: policy.domain,
-                    })
-                    return current.proof === context.proof && current.revision === context.revision
-                },
-                context.availability,
-            )
-            const completionPid = await waitForBlockedTransaction(notificationPid)
-            const [monitoring] = await database.execute<{ held: boolean }>(sql`
-                select exists (select 1 from pg_locks where pid = ${completionPid}
-                    and locktype = 'advisory' and objid = ${HOST_MONITORING_LIMITS.advisoryLockId}::oid and granted) held
-            `)
-            expect(monitoring?.held).toBe(true)
-            releaseRuntime.resolve()
-            const [result, completed] = await Promise.all([notification, completion])
-            expect(completed).toBe(true)
-            if (operation === 'claim') expect(result).not.toBeNull()
-            const runtime = await database.transaction(readNotificationRuntime)
-            const outage = runtime.engine.deliveries.find(
-                (item) => item.payload.resourceId === hostId && item.payload.type === 'incident',
-            )
-            expect(outage?.status).toBe(operation === 'claim' ? 'inflight' : 'succeeded')
-            if (operation === 'acknowledge') expect(outage?.leaseToken).toBeNull()
-            expect(
-                runtime.engine.incidents.find((item) => item.resourceId === hostId)?.recoveredAt ??
-                    0,
-            ).toBeGreaterThan(0)
-            const [source] = await database
-                .select()
-                .from(hostCheckIncidents)
-                .where(eq(hostCheckIncidents.policyId, policy.id))
-            expect(source?.closedReason).toBe('recovered')
-            const [finished] = await database
-                .select()
-                .from(hostCheckPolicies)
-                .where(eq(hostCheckPolicies.id, policy.id))
-            expect(finished?.leaseToken).toBeNull()
-            expect(finished?.state).toBe('healthy')
-        } finally {
-            releaseRuntime.resolve()
-            await Promise.allSettled([blocker, notification, completion])
         }
     },
 )

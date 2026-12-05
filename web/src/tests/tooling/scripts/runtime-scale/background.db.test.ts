@@ -1,15 +1,8 @@
 import { expect, test } from 'bun:test'
-import { inArray } from 'drizzle-orm'
 import { getAuthDatabase } from '../../../../server/Auth/Core/database.server.ts'
 import { getDatabaseUrl } from '../../../../server/env.server.ts'
-import { hostCheckPolicies, hostDomains, proxyHosts } from '../../../../db/schema.ts'
 import { commandSchema } from '../../../../../../scripts/runtime-reliability/fixture.validation.ts'
 import { runBackgroundNotifications } from '../../../../../../scripts/runtime-scale/background-notifications.ts'
-import { backgroundFences } from '../../../../../../scripts/runtime-scale/background-fixture.ts'
-import {
-    backgroundPolicies,
-    parseBackgroundOptions,
-} from '../../../../../../scripts/runtime-scale/background.ts'
 
 const url = getDatabaseUrl()
 const enabled =
@@ -20,7 +13,7 @@ const enabled =
 const integrationTest = enabled ? test : test.skip
 const command = commandSchema.parse({
     runId: 'background397',
-    phase: 'background-fences',
+    phase: 'background-notifications',
     upstreamPort: 9000,
     secondaryPort: 9001,
     seed: 397,
@@ -74,55 +67,4 @@ integrationTest(
         }
     },
     60000,
-)
-
-integrationTest(
-    'monitoring faults reject stale results and leave actual durable observations and leases fenced',
-    async () => {
-        const database = getAuthDatabase()
-        const inventory = backgroundPolicies(parseBackgroundOptions(['--seed', '397']))
-        expect(
-            await database.select({ id: hostCheckPolicies.id }).from(hostCheckPolicies).limit(1),
-        ).toHaveLength(0)
-        const ids = inventory.map((item) => item.id)
-        try {
-            await database.insert(proxyHosts).values(
-                inventory.map((item) => ({
-                    id: item.id,
-                    forwardScheme: 'http' as const,
-                    forwardHost: 'fixture-upstream',
-                    forwardPort: 9000,
-                })),
-            )
-            await database.insert(hostDomains).values(
-                inventory.map((item) => ({
-                    proxyHostId: item.id,
-                    domain: `bg-${item.index}-${item.latency}-fixture.test`,
-                })),
-            )
-            await database.insert(hostCheckPolicies).values(
-                inventory.map((item) => ({
-                    id: item.id,
-                    proxyHostId: item.id,
-                    domain: `bg-${item.index}-${item.latency}-fixture.test`,
-                    enabled: false,
-                    failureThreshold: 1,
-                })),
-            )
-            const result = await backgroundFences({ database, command })
-            expect(result.cases).toHaveLength(9)
-            expect(
-                result.cases.every(
-                    (item) =>
-                        item.passed &&
-                        item.staleWrites === 0 &&
-                        item.strandedLeases === 0 &&
-                        item.activeIncidents <= 1,
-                ),
-            ).toBe(true)
-        } finally {
-            await database.delete(proxyHosts).where(inArray(proxyHosts.id, ids))
-        }
-    },
-    15000,
 )

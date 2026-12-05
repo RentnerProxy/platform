@@ -101,16 +101,6 @@ interface HostAvailabilityNotificationContext extends HostAvailabilityNotificati
         | undefined
 }
 
-export interface HostAvailabilityNotificationTransition {
-    readonly kind: 'outage' | 'recovery'
-    readonly incidentId: string
-    readonly proxyHostId: string
-    readonly startedAt: number
-    readonly occurredAt: number
-    readonly failures: number
-    readonly host: HostAvailabilityNotificationContext
-}
-
 export interface NotificationQueuedDelivery {
     id: string
     channelId: string

@@ -1,10 +1,6 @@
 import { expect, test } from 'bun:test'
 import { createFixtureDnsAddressUpdater } from '../../../../../../scripts/runtime-reliability/harness.ts'
 import { dnsFixtureResponse } from '../../../../../../scripts/smoke/certificates/dns-fixture.ts'
-import {
-    backgroundPolicies,
-    parseBackgroundOptions,
-} from '../../../../../../scripts/runtime-scale/background.ts'
 
 const domain = 'reliability-012345abcdef.example.com'
 const alias = (index: number, latency = 'healthy') => `bg-${index}-${latency}-${domain}`
@@ -21,13 +17,10 @@ function query(name: string) {
 }
 
 test('all boundary host SANs resolve to the owned appliance and remain registered across later restore/IP refreshes', () => {
-    for (const profile of ['healthy', 'slow', 'timeout', 'mixed'] as const) {
+    for (const latency of ['healthy', 'slow', 'timeout', 'failure'] as const) {
         const addresses = new Map([['unrelated.invalid', '172.18.0.99']])
         const update = createFixtureDnsAddressUpdater(domain, addresses)
-        const inventory = backgroundPolicies(
-            parseBackgroundOptions(['--policies', '1000', '--profile', profile, '--seed', '397']),
-        )
-        const aliases = inventory.slice(-2).map((item) => alias(item.index, item.latency))
+        const aliases = [alias(998, latency), alias(999, latency)]
         update('172.18.0.2', aliases)
         update('172.18.0.3')
         update('172.18.0.4', aliases)

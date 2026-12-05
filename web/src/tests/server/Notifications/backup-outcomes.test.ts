@@ -3,10 +3,7 @@ import { NOTIFICATION_LIMITS } from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import { getAllowedNotificationCategories } from '@/lib/Notifications/notification-access.ts'
 import { getNotificationDeliveryState } from '@/lib/Notifications/delivery-state.ts'
-import {
-    cancelHostAvailabilityIncidents,
-    observeHostAvailabilityTransition,
-} from '@/server/Notifications/host-availability.ts'
+import { cancelHostAvailabilityIncidents } from '@/server/Notifications/host-availability.ts'
 import { enqueueBackupOutcomeNotifications } from '@/server/Notifications/backup-outcomes.ts'
 import {
     admitNotificationIncidents,
@@ -16,6 +13,7 @@ import {
 } from '@/server/Notifications/incident-engine.ts'
 import { filterNotificationConfigurationByOwnerAccess } from '@/server/Notifications/notification-access.ts'
 import { claimNotificationTestDelivery } from '@/server/Notifications/notification-test.ts'
+import { seedHistoricalHostOutage } from '@/tests/Helpers/historicalHostOutage.ts'
 import { notificationStateSchema } from '@/server/Notifications/notification-state.validation.ts'
 import type { ManagedBackupAuditEvent } from '@/lib/Backups/Types/backups.types.ts'
 import type { NotificationEngineConfiguration } from '@/server/Notifications/Types/notification-state.types.ts'
@@ -510,11 +508,10 @@ test('host availability incidents and standalone backup outcomes coexist through
     }
     const hostId = id()
     const hostIncidentId = id()
-    const state = observeHostAvailabilityTransition(
+    const state = seedHistoricalHostOutage(
         createNotificationState(),
         mixed,
         {
-            kind: 'outage',
             incidentId: hostIncidentId,
             proxyHostId: hostId,
             startedAt: 1000,

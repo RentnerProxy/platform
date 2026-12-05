@@ -21,9 +21,6 @@ function fixture(platform: 'linux/amd64' | 'linux/arm64' = 'linux/amd64') {
     const scenario = {
         runId: 'fixture-' + platform,
         seed: 70,
-        policyCount: 100,
-        pattern: 'simultaneous',
-        profile: 'mixed',
         durationSeconds: 120,
         contention: false,
         extendedRecovery: true,
@@ -35,7 +32,6 @@ function fixture(platform: 'linux/amd64' | 'linux/arm64' = 'linux/amd64') {
             'reliability-fixture.js',
             'background-contention-receiver.js',
             'background-contention-web.js',
-            'background-capture-read.js',
         ].map((name) => ({ name, sha256: 'c'.repeat(64) })),
         installedArtifactsVerified: true,
     }
@@ -45,9 +41,6 @@ function fixture(platform: 'linux/amd64' | 'linux/arm64' = 'linux/amd64') {
         imageIdentity,
         imagePlatform: platform,
         seed: 70,
-        policyCount: 100,
-        duePattern: 'simultaneous',
-        latencyProfile: 'mixed',
         extendedRecoverySelected: true,
         provenance: {
             runId: scenario.runId,
@@ -66,21 +59,6 @@ function fixture(platform: 'linux/amd64' | 'linux/arm64' = 'linux/amd64') {
                 unchanged: true,
                 status: 'matched',
                 sha256: manifest.sha256,
-            },
-        },
-        monitoring: {
-            status: 'met',
-            attempted: 100,
-            schedulerAdmitted: 100,
-            committed: 100,
-            networkAccepted: 100,
-            schedulerCapture: {
-                status: 'complete',
-                expectedAttempts: 100,
-                capturedAdmissions: 100,
-                matchedStartedAttempts: 100,
-                identity: { runId: scenario.runId, sourceSha: targetSha },
-                flags: { overflowed: false, expired: false, clockRegressed: false },
             },
         },
         notifications: {
@@ -116,8 +94,6 @@ function fixture(platform: 'linux/amd64' | 'linux/arm64' = 'linux/amd64') {
             activeRestore: {
                 jobId: '00000000-0000-4000-8000-000000000001',
                 finalStage: 'applied',
-                strandedMonitoringLeases: 0,
-                noLateMonitoringWrites: true,
             },
             audit: {
                 status: 'met',
@@ -125,7 +101,6 @@ function fixture(platform: 'linux/amd64' | 'linux/arm64' = 'linux/amd64') {
                 receiptIds: ['event-10'],
                 auditedEventCount: 1,
                 duplicateAuditEffects: 0,
-                monitoringLeases: 0,
             },
         },
         summary: { passed: true, capacity: 'insufficient' },
@@ -141,7 +116,7 @@ function reseal(report: ReturnType<typeof fixture>) {
     report.reportSha256 = backgroundReportBinding(payload)
 }
 
-test('native recovery evidence requires completed selected faults and keeps delivery and capacity claims separate', () => {
+test('native recovery evidence requires completed recovery and keeps delivery and capacity claims separate', () => {
     const amd64 = backgroundRecoveryEvidence(fixture(), expected)
     const arm64 = backgroundRecoveryEvidence(fixture('linux/arm64'), {
         ...expected,
@@ -153,179 +128,89 @@ test('native recovery evidence requires completed selected faults and keeps deli
         'linux/amd64',
         'linux/arm64',
     ])
-    expect(matrix.application[0]?.faults).toHaveLength(18)
+    expect(matrix.application[0]?.faults).toHaveLength(8)
     expect(matrix.capacity).toBe('insufficient')
     expect(matrix.packaging).toContain('separate')
-    expect(backgroundFaultSelection(false)).toHaveLength(14)
+    expect(backgroundFaultSelection(false)).toHaveLength(5)
 })
 
 const invalid: {
     name: string
     mutate: (report: ReturnType<typeof fixture>) => void
 }[] = [
-    {
-        name: 'foreign source',
-        mutate: (report) => {
-            report.targetSha = '2'.repeat(40)
-        },
-    },
-    {
-        name: 'wrong native platform',
-        mutate: (report) => {
-            report.imagePlatform = 'linux/arm64'
-        },
-    },
+    { name: 'foreign source', mutate: (report) => (report.targetSha = '2'.repeat(40)) },
+    { name: 'wrong native platform', mutate: (report) => (report.imagePlatform = 'linux/arm64') },
     {
         name: 'long workload',
-        mutate: (report) => {
-            report.provenance.scenario.durationSeconds = 1800
-        },
+        mutate: (report) => (report.provenance.scenario.durationSeconds = 1800),
     },
+    { name: 'unselected recovery', mutate: (report) => (report.extendedRecoverySelected = false) },
     {
-        name: 'unselected recovery',
-        mutate: (report) => {
-            report.extendedRecoverySelected = false
-        },
-    },
-    {
-        name: 'declared faults without extended completion',
-        mutate: (report) => {
-            report.extendedRecovery.status = 'insufficient'
-        },
+        name: 'incomplete extended recovery',
+        mutate: (report) => (report.extendedRecovery.audit.auditedEventCount = 0),
     },
     {
         name: 'omitted extended fault selection',
-        mutate: (report) => {
-            report.provenance.scenario.faults = backgroundFaultSelection(false)
-        },
+        mutate: (report) => (report.provenance.scenario.faults = backgroundFaultSelection(false)),
     },
     {
         name: 'different owner run',
-        mutate: (report) => {
-            report.provenance.scenario.runId = 'foreign'
-        },
+        mutate: (report) => (report.provenance.scenario.runId = 'foreign'),
     },
-    {
-        name: 'different seed',
-        mutate: (report) => {
-            report.seed = 71
-        },
-    },
-    {
-        name: 'expired scheduler capture',
-        mutate: (report) => {
-            report.monitoring.schedulerCapture.flags.expired = true
-        },
-    },
-    {
-        name: 'foreign capture owner',
-        mutate: (report) => {
-            report.monitoring.schedulerCapture.identity.runId = 'foreign'
-        },
-    },
-    {
-        name: 'lost scheduler start',
-        mutate: (report) => {
-            report.monitoring.schedulerCapture.matchedStartedAttempts = 99
-        },
-    },
+    { name: 'different seed', mutate: (report) => (report.seed = 71) },
     {
         name: 'missing deferred identities',
-        mutate: (report) => {
-            report.notifications.initiallyDeferredIdentities = []
-        },
+        mutate: (report) => (report.notifications.initiallyDeferredIdentities = []),
     },
     {
         name: 'unmatched deferred delivery',
-        mutate: (report) => {
-            report.notifications.deferredAdmissions[0]!.deliveryId = 'foreign'
-        },
+        mutate: (report) => (report.notifications.deferredAdmissions[0]!.deliveryId = 'foreign'),
     },
     {
         name: 'unmatched incident identity',
-        mutate: (report) => {
-            report.notifications.deferredAdmissions[0]!.incidentId = 'foreign'
-        },
+        mutate: (report) => (report.notifications.deferredAdmissions[0]!.incidentId = 'foreign'),
     },
     {
         name: 'stale source recheck',
-        mutate: (report) => {
-            report.provenance.automationSourcesUnchanged = false
-        },
+        mutate: (report) => (report.provenance.automationSourcesUnchanged = false),
     },
     {
         name: 'incomplete installed bundle verification',
-        mutate: (report) => {
-            report.provenance.fixture.installedArtifactsVerified = false
-        },
+        mutate: (report) => (report.provenance.fixture.installedArtifactsVerified = false),
     },
     {
         name: 'changed source manifest',
-        mutate: (report) => {
-            report.provenance.fixture.sourceManifest.files[0]!.sha256 = 'd'.repeat(64)
-        },
+        mutate: (report) =>
+            (report.provenance.fixture.sourceManifest.files[0]!.sha256 = 'd'.repeat(64)),
     },
     {
         name: 'missing audit effects',
-        mutate: (report) => {
-            report.extendedRecovery.audit.auditedEventCount = 0
-        },
+        mutate: (report) => (report.extendedRecovery.audit.auditedEventCount = 0),
     },
     {
         name: 'duplicate replay effects',
-        mutate: (report) => {
-            report.extendedRecovery.audit.duplicateAuditEffects = 1
-        },
+        mutate: (report) => (report.extendedRecovery.audit.duplicateAuditEffects = 1),
     },
-    {
-        name: 'stranded monitoring lease',
-        mutate: (report) => {
-            report.extendedRecovery.activeRestore.strandedMonitoringLeases = 1
-        },
-    },
-    {
-        name: 'late post-restore write',
-        mutate: (report) => {
-            report.extendedRecovery.activeRestore.noLateMonitoringWrites = false
-        },
-    },
-    {
-        name: 'missing component recovery',
-        mutate: (report) => {
-            report.recovery.pop()
-        },
-    },
-    {
-        name: 'failed component recovery',
-        mutate: (report) => {
-            report.recovery[0]!.passed = false
-        },
-    },
+    { name: 'missing component recovery', mutate: (report) => report.recovery.pop() },
+    { name: 'failed component recovery', mutate: (report) => (report.recovery[0]!.passed = false) },
     {
         name: 'duplicate component recovery',
-        mutate: (report) => {
-            report.recovery[1]!.component = 'web'
-        },
+        mutate: (report) => (report.recovery[1]!.component = 'web'),
     },
     {
         name: 'unknown component recovery',
-        mutate: (report) => {
-            report.recovery[1]!.component = 'unknown'
-        },
+        mutate: (report) => (report.recovery[1]!.component = 'unknown'),
     },
     {
         name: 'negative recovery duration',
-        mutate: (report) => {
-            report.recovery[0]!.elapsedMs = -1
-        },
+        mutate: (report) => (report.recovery[0]!.elapsedMs = -1),
     },
     {
         name: 'capacity claim from bounded evidence',
-        mutate: (report) => {
-            report.summary.capacity = 'met'
-        },
+        mutate: (report) => (report.summary.capacity = 'met'),
     },
 ]
+
 test.each(invalid)('rejects $name even when the report digest is recomputed', ({ mutate }) => {
     const report = fixture()
     mutate(report)

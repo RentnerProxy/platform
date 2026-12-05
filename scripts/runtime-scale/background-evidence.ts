@@ -27,9 +27,6 @@ const schema = z.object({
     imageIdentity: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
     imagePlatform: z.enum(['linux/amd64', 'linux/arm64']),
     seed: z.number().int().nonnegative().max(0xffffffff),
-    policyCount: z.literal(100),
-    duePattern: z.literal('simultaneous'),
-    latencyProfile: z.literal('mixed'),
     extendedRecoverySelected: z.literal(true),
     provenance: z.object({
         runId: z.string().min(1),
@@ -37,9 +34,6 @@ const schema = z.object({
             .object({
                 runId: z.string().min(1),
                 seed: z.number().int().nonnegative(),
-                policyCount: z.literal(100),
-                pattern: z.literal('simultaneous'),
-                profile: z.literal('mixed'),
                 durationSeconds: z.literal(120),
                 contention: z.literal(false),
                 extendedRecovery: z.literal(true),
@@ -50,7 +44,7 @@ const schema = z.object({
         fixture: z
             .object({
                 sourceManifest: manifest,
-                artifacts: z.array(z.object({ name: z.string(), sha256: digest })).length(4),
+                artifacts: z.array(z.object({ name: z.string(), sha256: digest })).length(3),
                 installedArtifactsVerified: z.literal(true),
             })
             .passthrough(),
@@ -60,25 +54,6 @@ const schema = z.object({
             unchanged: z.literal(true),
             status: z.literal('matched'),
             sha256: digest,
-        }),
-    }),
-    monitoring: z.object({
-        status: z.literal('met'),
-        attempted: z.literal(100),
-        schedulerAdmitted: z.literal(100),
-        committed: z.literal(100),
-        networkAccepted: z.literal(100),
-        schedulerCapture: z.object({
-            status: z.literal('complete'),
-            expectedAttempts: z.literal(100),
-            capturedAdmissions: z.literal(100),
-            matchedStartedAttempts: z.literal(100),
-            identity: z.object({ runId: z.string().min(1), sourceSha: z.string() }),
-            flags: z.object({
-                overflowed: z.literal(false),
-                expired: z.literal(false),
-                clockRegressed: z.literal(false),
-            }),
         }),
     }),
     notifications: z.object({
@@ -125,8 +100,6 @@ export function backgroundRecoveryEvidence(
     requireEvidence(!/^0+$/u.test(report.targetSha) && !/^sha256:0+$/u.test(report.imageIdentity))
     requireEvidence(provenance.runId === provenance.scenario.runId)
     requireEvidence(report.seed === provenance.scenario.seed)
-    requireEvidence(report.monitoring.schedulerCapture.identity.runId === provenance.runId)
-    requireEvidence(report.monitoring.schedulerCapture.identity.sourceSha === expected.targetSha)
     requireEvidence(provenance.automationSources.sha256 === expected.automationSha256)
     requireEvidence(provenance.automationSourceRecheck.sha256 === expected.automationSha256)
     requireEvidence(
@@ -140,7 +113,6 @@ export function backgroundRecoveryEvidence(
     requireEvidence(
         JSON.stringify(artifactNames) ===
             JSON.stringify([
-                'background-capture-read.js',
                 'background-contention-receiver.js',
                 'background-contention-web.js',
                 'reliability-fixture.js',
@@ -191,7 +163,7 @@ export function backgroundRecoveryEvidence(
         runId: provenance.runId,
         reportSha256: report.reportSha256,
         elapsedMs: report.extendedRecovery.elapsedMs,
-        schedulerAdmissions: report.monitoring.schedulerAdmitted,
+        deferredDeliveries: notifications.deferredAdmissions.length,
         deferredIdentities: notifications.initiallyDeferred,
         faults: provenance.scenario.faults,
         capacity: report.summary.capacity,

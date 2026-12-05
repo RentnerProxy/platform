@@ -45,7 +45,6 @@ export const contentionStateSchema = z.strictObject({
         active: count,
         lockWaiters: count,
         idleTransactions: count,
-        monitoringLeases: count,
     }),
 })
 export const contentionReceiverSchema = z.strictObject({
@@ -79,8 +78,6 @@ export type ContentionSample = {
     processMemory?: ReturnType<typeof readMemoryObservation>
     elapsedMs: number
     criticalObservedMs: number
-    captureSpanMs: number
-    leasedPolicies: number
     managementMs: number
     proxyMs: number
     state: z.output<typeof contentionStateSchema>
@@ -131,7 +128,6 @@ export function buildContentionReport(
     const management = backgroundDistribution(samples.map((item) => item.managementMs))
     const proxy = backgroundDistribution(samples.map((item) => item.proxyMs))
     const isMixedOverlap = (item: ContentionSample) =>
-        item.leasedPolicies > 0 &&
         item.state.notification.inflight > 0 &&
         item.receiver.notifications.activeWebhooks + item.receiver.notifications.smtpConnections > 0
     const overlap = samples.filter(isMixedOverlap)
@@ -223,7 +219,6 @@ export function buildContentionReport(
                 item.revisionUnchanged &&
                 item.state.notification.inflight <= 8 &&
                 item.state.notification.pending + item.state.notification.inflight <= 256 &&
-                item.leasedPolicies <= 64 &&
                 item.state.postgres.connections <= 100,
         ) &&
         management.p95! <= contentionContract.targets.managementP95Ms &&
@@ -242,7 +237,7 @@ export function buildContentionReport(
             processMemoryComplete,
             memoryMeasurementSemantics,
         },
-        model: 'Actual appliance notification, monitoring and discovery workers; controlled private slow receivers and Docker events; no manual delivery driver',
+        model: 'Actual appliance notification and discovery workers; controlled private slow receivers and Docker events; no manual delivery driver',
         contract: contentionContract,
         samples,
         simultaneousSamples: overlap.length,
@@ -252,7 +247,6 @@ export function buildContentionReport(
         },
         proxy: { ...proxy, errors: proxyErrors },
         progress: {
-            monitoringLeasesObserved: maximum((item) => item.leasedPolicies),
             emailAccepted: email,
             webhookAccepted: webhook,
             durableNotificationSuccesses: durable,

@@ -48,7 +48,13 @@ function dependencies(
         update: mock(async () =>
             update({ status: 'verified', environment, features: BUILT_IN_FEATURE_TRANSITIONS }),
         ),
-        inspectFeatures: mock(async () => []),
+        inspectFeatures: mock(async () => [
+            {
+                domain: 'monitoring' as const,
+                ownership: { owner: 'platform' as const },
+                inspection: { configured: false, references: 0 },
+            },
+        ]),
         checkTarget: mock(async () => []),
         ...overrides,
     }

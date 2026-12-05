@@ -15,10 +15,8 @@ import type { TableColumnFilterConfigs } from '@/shared/Table/Types/table.types.
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import type { ProxyHostsTableProps } from '../../../Types/proxy-host-table.types.ts'
 import useProxyHostsTableColumns from './useProxyHostsTableColumns.ts'
-import useHostMonitoringSummaries from '../../../Hooks/useHostMonitoringSummaries.ts'
 import useHostMonitoringAppSummaries from '../../../Hooks/useHostMonitoringAppSummaries.ts'
 import useAppHostTable from '@/features/AppUi/Hooks/useAppHostTable.ts'
-import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import type { AppHostTableColumn } from '@/features/AppUi/Types/app-host-table.types.ts'
 
 const getProxyHostRowId = (host: ProxyHostSummary) => host.id
@@ -43,7 +41,6 @@ export default function useProxyHostsTableLogic(
     const { locale, t } = useTranslationStore()
     const [showColumnFilters, setShowColumnFilters] = useState(false)
     const data = useMemo(() => [...props.proxyHosts], [props.proxyHosts])
-    const monitoring = useHostMonitoringSummaries(props.proxyHosts, Boolean(props.onMonitoring))
     const selection = useHostBulkSelection<ProxyHostSummary>({
         kind: 'proxy',
         permissions: props.bulkPermissions ?? [],
@@ -53,28 +50,19 @@ export default function useProxyHostsTableLogic(
         ]),
         disabled: props.isPending || props.loading,
     })
-    // Once an app owns monitoring, the built-in column and action are retired, and the column
-    // shows the app's state instead, loaded apart from the host list.
-    const { onMonitoring: _retired, ...withoutMonitoring } = props
+    const appHostTable = useAppHostTable(props.proxyHosts)
     const appMonitoring = useHostMonitoringAppSummaries(
         props.proxyHosts,
-        monitoring.handedOff && Boolean(props.onMonitoring),
+        Boolean(props.onAppMonitoring),
     )
-    // An owning app that declares extensions shows its own column instead of the handoff column.
-    const appUi = useAppUi()
-    const ownerExtended =
-        appMonitoring.installationId !== null &&
-        (appUi?.apps ?? []).some(
-            (app) =>
-                app.installationId === appMonitoring.installationId &&
-                app.extensionCatalog !== undefined,
-        )
-    const showAppMonitoring = monitoring.handedOff && Boolean(props.onMonitoring) && !ownerExtended
+    const ownerHasColumn = appHostTable.columns.some(
+        (column) => column.installationId === appMonitoring.installationId,
+    )
+    const showAppMonitoring = appMonitoring.installationId !== null && !ownerHasColumn
     const appColumn = useMemo(
         () => (showAppMonitoring ? { onOpen: props.onAppMonitoring } : undefined),
         [props.onAppMonitoring, showAppMonitoring],
     )
-    const appHostTable = useAppHostTable(props.proxyHosts)
     // Columns are rebuilt only when the declared app columns change, not on every refresh.
     const appColumnsKey = JSON.stringify(appHostTable.columns)
     const hasAppActions = appHostTable.actions.length > 0 && Boolean(props.onAppAction)
@@ -85,11 +73,7 @@ export default function useProxyHostsTableLogic(
         }),
         [appColumnsKey, hasAppActions],
     )
-    const hostColumns = useProxyHostsTableColumns(
-        monitoring.handedOff ? withoutMonitoring : props,
-        appColumn,
-        appExtensions,
-    )
+    const hostColumns = useProxyHostsTableColumns(props, appColumn, appExtensions)
     const columns = useMemo(
         () => (selection.state.enabled ? [selection.column, ...hostColumns] : hostColumns),
         [hostColumns, selection.column, selection.state.enabled],
@@ -168,10 +152,9 @@ export default function useProxyHostsTableLogic(
     return {
         table: tableLogic.table,
         state: {
-            monitoringRows: monitoring.rows,
             appMonitoring,
             appHostTable: { view: appHostTable, onAction: props.onAppAction },
-            showMonitoring: Boolean(props.onMonitoring),
+            hasAppColumns: showAppMonitoring || appExtensions.columns.length > 0,
             bulkIds: selection.state.ids,
             bulkOpen: selection.state.open,
             bulkEnabled: selection.state.enabled,

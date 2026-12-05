@@ -7,6 +7,7 @@ import {
     recheckBackgroundAutomationManifest,
     backgroundSourceManifest,
     backgroundFixtureSourceManifest,
+    backgroundReportBinding,
 } from '../../../../../../scripts/runtime-scale/background-provenance.ts'
 import { BACKGROUND_FIXTURE_SOURCE_PATHS } from '../../../../../../scripts/runtime-scale/background-source.config.ts'
 import { RELIABILITY_FIXTURE_SOURCE_PATHS } from '../../../../../../scripts/runtime-reliability/fixture-source.config.ts'
@@ -134,6 +135,31 @@ test('local executable imports cannot cause environment or out-of-root reads', a
         await expect(backgroundAutomationManifest(root)).rejects.toThrow(
             'outside the source boundary',
         )
+    } finally {
+        await rm(root, { recursive: true, force: true })
+    }
+})
+
+test('source and report bindings change for actual bytes, image identity, and selected faults', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'background-source-'))
+    try {
+        await writeFile(join(root, 'fixture.ts'), 'export const value = 1')
+        const first = await backgroundSourceManifest(root)
+        await writeFile(join(root, 'fixture.ts'), 'export const value = 2')
+        expect((await backgroundSourceManifest(root)).sha256).not.toBe(first.sha256)
+        expect(first.files[0]!.path).toBe('fixture.ts')
+        const input = {
+            image: 'sha256:' + 'a'.repeat(64),
+            faults: ['web-stop'],
+            source: first.sha256,
+        }
+        const hash = backgroundReportBinding(input)
+        for (const change of [
+            { image: 'different' },
+            { faults: ['controller-stop'] },
+            { source: 'different' },
+        ])
+            expect(backgroundReportBinding({ ...input, ...change })).not.toBe(hash)
     } finally {
         await rm(root, { recursive: true, force: true })
     }

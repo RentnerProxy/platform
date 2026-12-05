@@ -66,10 +66,7 @@ export async function runContentionWindow(
 ) {
     const context = harness.context
     const extra = {
-        policyCount: options.policies,
         seed: options.seed,
-        duePattern: options.pattern,
-        backgroundProfile: options.profile,
         contention: true,
     }
     console.log(JSON.stringify({ predeclaredContentionContract: contentionContract }))
@@ -162,7 +159,7 @@ export async function runContentionWindow(
         checkBackgroundCancellation(signal)
         started()
         const began = performance.now()
-        const begin = await context.fixture('background-start', extra)
+        const begin = await context.fixture('background-read', extra)
         checkBackgroundCancellation(signal)
         snapshot = backgroundSnapshotSchema.parse(begin.background)
         await context.waitFor(
@@ -170,9 +167,15 @@ export async function runContentionWindow(
                 checkBackgroundCancellation(signal)
                 const value = await context.fixture('background-contention-read', extra)
                 checkBackgroundCancellation(signal)
-                return contentionStateSchema.parse(value.contention).postgres.monitoringLeases > 0
+                const state = contentionStateSchema.parse(value.contention)
+                const receiver = await control()
+                return (
+                    state.notification.inflight > 0 &&
+                    receiver.notifications.activeWebhooks + receiver.notifications.smtpConnections >
+                        0
+                )
             },
-            'Actual monitoring leases are active before arming the mixed event burst',
+            'Actual notification sends are active before arming the mixed event burst',
             10000,
         )
         checkBackgroundCancellation(signal)
@@ -185,7 +188,6 @@ export async function runContentionWindow(
         const baselineNative = await native()
         while (performance.now() - began < options.durationSeconds * 1000) {
             checkBackgroundCancellation(signal)
-            const captureStarted = performance.now()
             const envelope = await context.fixture('background-read', extra)
             checkBackgroundCancellation(signal)
             snapshot = backgroundSnapshotSchema.parse(envelope.background)
@@ -233,8 +235,6 @@ export async function runContentionWindow(
             samples.push({
                 elapsedMs: performance.now() - began,
                 criticalObservedMs: critical.value.observedAt - baselineNative.observedAt,
-                captureSpanMs: performance.now() - captureStarted,
-                leasedPolicies: state.postgres.monitoringLeases,
                 managementMs: read.value,
                 proxyMs: proxy.value,
                 state,
@@ -244,11 +244,6 @@ export async function runContentionWindow(
                 web: web.value,
                 processMemory: readMemoryObservation(resource.value),
             })
-            if (
-                snapshot.observations.length >= options.policies &&
-                performance.now() - began >= 35000
-            )
-                break
             await Bun.sleep(100)
         }
         checkBackgroundCancellation(signal)

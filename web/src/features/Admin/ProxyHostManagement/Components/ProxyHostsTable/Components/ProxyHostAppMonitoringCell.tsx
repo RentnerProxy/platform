@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import { TriangleExclamationPoint } from 'lucide-react'
 import { useAppUiSlot } from '@/features/AppUi/AppUiProvider.tsx'
-import HostAvailabilityBadge from '@/features/Admin/HostMonitoring/Components/HostAvailabilityBadge.tsx'
+import HostAvailabilityBadge from './HostAvailabilityBadge.tsx'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import type {
     HostMonitoringAppRows,
@@ -23,7 +23,7 @@ export default function ProxyHostAppMonitoringCell({
     const { t } = useTranslationStore()
     const monitoring = useContext(ProxyHostAppMonitoringContext)
     const view = monitoring?.rows.get(host.id)
-    const state = view?.state ?? 'loading'
+    const state = view?.state ?? 'unavailable'
     const installationId = monitoring?.installationId ?? null
     // The cell opens the app's host tab, so it offers navigation only when that tab exists.
     const hasHostTab = useAppUiSlot('proxyHostTab').some(
@@ -54,13 +54,7 @@ export default function ProxyHostAppMonitoringCell({
             ) : null}
         </>
     )
-    if (
-        !onOpenApp ||
-        installationId === null ||
-        !hasHostTab ||
-        state === 'unavailable' ||
-        state === 'loading'
-    )
+    if (!onOpenApp || installationId === null || !hasHostTab || state === 'unavailable')
         return <div className="grid gap-1.5">{content}</div>
     return (
         <button

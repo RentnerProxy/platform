@@ -26,7 +26,7 @@ export const BUNDLED_INSTALLER_CONFIG = 'docker/production/apps/catalog/installe
  * over; older platforms then require such an app and a completed handoff before updating.
  */
 export const BUILT_IN_FEATURE_TRANSITIONS: readonly BuiltInFeatureTransition[] = [
-    { domain: 'monitoring', status: 'built-in', apps: [] },
+    { domain: 'monitoring', status: 'retired', apps: ['rentnerproxy.monitoring'] },
     { domain: 'docker-discovery', status: 'built-in', apps: [] },
     { domain: 'load-balancer', status: 'built-in', apps: [] },
     { domain: 'dns', status: 'built-in', apps: [] },

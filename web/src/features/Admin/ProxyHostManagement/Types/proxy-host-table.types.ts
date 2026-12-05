@@ -19,8 +19,7 @@ export interface ProxyHostsTableProps {
     readonly canRequestCertificate?: boolean
     readonly isPending: boolean
     readonly onDomainCheck?: (host: ProxyHostSummary) => void
-    readonly onMonitoring?: (host: ProxyHostSummary) => void
-    /** Open the host tab of the monitoring app, once an app owns monitoring. */
+    /** Open the host tab of the monitoring app. */
     readonly onAppMonitoring?: (host: ProxyHostSummary, installationId: string) => void
     /** Open a row action an installed app adds to the host table. */
     readonly onAppAction?: (host: ProxyHostSummary, action: AppHostTableAction) => void
@@ -43,7 +42,6 @@ export type ProxyHostTableActionProps = Pick<
     | 'canRequestCertificate'
     | 'isPending'
     | 'onDomainCheck'
-    | 'onMonitoring'
     | 'onEdit'
     | 'onDuplicate'
     | 'onConfig'

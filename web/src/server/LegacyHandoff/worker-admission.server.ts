@@ -29,14 +29,6 @@ export async function isLegacyFeaturePlatformOwned(domain: LegacyFeatureDomain):
     return (await readLegacyFeatureOwner(domain)) === 'platform'
 }
 
-/**
- * Whether an app committed the domain. Only a committed handoff ends a built-in worker for good: a
- * gated worker started during an open handoff stays held and resumes if the handoff is aborted.
- */
-export async function isLegacyFeatureAppOwned(domain: LegacyFeatureDomain): Promise<boolean> {
-    return (await readLegacyFeatureOwner(domain)) === 'app'
-}
-
 function scheduleTimer(callback: () => void, delayMs: number): () => void {
     const timer = setTimeout(callback, delayMs)
     timer.unref()

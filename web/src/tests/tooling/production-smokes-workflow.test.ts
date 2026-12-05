@@ -16,10 +16,26 @@ async function workflow(): Promise<string> {
     return readFile(workflowPath, 'utf8')
 }
 
-test('bounded background regressions reuse exact AMD64 and ARM64 images without enabling capacity or release profiles', async () => {
-    for (const [path, job] of [
-        ['.github/workflows/production-smokes.yml', 'runtime-reliability'],
-        ['.github/workflows/arm64-appliance.yml', 'native-arm64'],
+test('bounded background regressions and recovery bind exact images without enabling capacity claims', async () => {
+    for (const { path, job, image, extendedRecovery } of [
+        {
+            path: '.github/workflows/production-smokes.yml',
+            job: 'runtime-reliability',
+            image: '--image "rentnerproxy-smoke-${RENTNERPROXY_SMOKE_RUN}:appliance"',
+            extendedRecovery: false,
+        },
+        {
+            path: '.github/workflows/arm64-appliance.yml',
+            job: 'native-arm64',
+            image: '--image "rentnerproxy-smoke-${RENTNERPROXY_SMOKE_RUN}:appliance"',
+            extendedRecovery: false,
+        },
+        {
+            path: '.github/workflows/runtime-reliability.yml',
+            job: 'runtime-reliability',
+            image: '--image "rentnerproxy-reliability-${RENTNERPROXY_SMOKE_RUN}:current"',
+            extendedRecovery: true,
+        },
     ] as const) {
         // oxlint-disable-next-line no-await-in-loop -- Each provider job is checked against its own image handoff.
         const document = Bun.YAML.parse(await repositoryFile(path)) as {
@@ -33,21 +49,21 @@ test('bounded background regressions reuse exact AMD64 and ARM64 images without 
             step.run?.includes('background-run.ts') ? [step.run] : [],
         )
         expect(commands).toHaveLength(1)
-        expect(commands[0]).toContain('--policies 100 --duration-seconds 120')
-        expect(commands[0]).toContain(
-            '--image "rentnerproxy-smoke-${RENTNERPROXY_SMOKE_RUN}:appliance"',
-        )
-        expect(commands[0]).not.toContain('--extended-recovery')
+        expect(commands[0]).toContain('--duration-seconds 120')
+        expect(commands[0]).not.toContain('--policies')
+        expect(commands[0]).toContain(image)
+        expect(commands[0]?.includes('--extended-recovery true')).toBe(extendedRecovery)
         expect(commands[0]).not.toContain('--profile long')
-        expect(steps.some((step) => step.run?.includes('"capacity":"insufficient"'))).toBe(true)
+        if (!extendedRecovery)
+            expect(steps.some((step) => step.run?.includes('"capacity":"insufficient"'))).toBe(true)
+        const uploads = steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'))
         expect(
-            steps
-                .filter((step) => step.uses?.startsWith('actions/upload-artifact@'))
-                .some(
-                    (step) =>
-                        String(step.with?.path).includes('background') &&
-                        step.with?.['if-no-files-found'] === 'error',
-                ),
+            uploads.some(
+                (step) =>
+                    String(step.with?.path).includes(
+                        extendedRecovery ? 'runtime-reliability-report/report.json' : 'background',
+                    ) && step.with?.['if-no-files-found'] === 'error',
+            ),
         ).toBe(true)
     }
 })

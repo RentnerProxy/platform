@@ -13,9 +13,6 @@ const backups = Object.fromEntries(
         endpoint(`backup:${name}`),
     ]),
 )
-const monitoring = Object.fromEntries(
-    ['history', 'policy', 'summary'].map((name) => [name, endpoint(`monitoring:${name}`)]),
-)
 const monitoringApp = endpoint('monitoring:app-summary')
 const oidc = { start: endpoint('oidc:start'), callback: endpoint('oidc:callback') }
 const download = endpoint('backup:download')
@@ -43,9 +40,6 @@ await mock.module('@/server/Admin/Backups/backups-download-response.server.ts', 
 }))
 await mock.module('@/server/RuntimeDiagnostics/domain-diagnostics-response.server.ts', () => ({
     handleDomainDiagnosticsPost: diagnose,
-}))
-await mock.module('@/server/HostMonitoring/host-monitoring-response.server.ts', () => ({
-    hostMonitoringHttpHandlers: monitoring,
 }))
 await mock.module('@/server/HostMonitoring/host-monitoring-app-response.server.ts', () => ({
     hostMonitoringAppHttpHandler: monitoringApp,
@@ -132,12 +126,6 @@ const matrix: {
         methods: ['POST'],
         handler: diagnose,
     },
-    ...Object.entries(monitoring).map(([path, handler]) => ({
-        path: `/api/admin/monitoring/${path}`,
-        source: `api/admin/monitoring/${path}.ts`,
-        methods: path === 'policy' ? ['GET', 'POST'] : ['GET'],
-        handler,
-    })),
     {
         path: '/api/admin/monitoring/app-summary',
         source: 'api/admin/monitoring/app-summary.ts',

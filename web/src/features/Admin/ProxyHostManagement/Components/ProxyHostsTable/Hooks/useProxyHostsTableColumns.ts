@@ -14,12 +14,11 @@ import {
     ProxyHostForwardCell,
 } from '../Components/ProxyHostTableCells.tsx'
 import type { ProxyHostTableActionProps } from '../../../Types/proxy-host-table.types.ts'
-import ProxyHostMonitoringCell from '../Components/ProxyHostMonitoringCell.tsx'
 import ProxyHostAppMonitoringCell from '../Components/ProxyHostAppMonitoringCell.tsx'
 import ProxyHostAppExtensionCell from '../Components/ProxyHostAppExtensionCell.tsx'
 import type { AppHostTableColumn } from '@/features/AppUi/Types/app-host-table.types.ts'
 
-/** The monitoring app's column, shown instead of the built-in one once an app owns monitoring. */
+/** The compatibility column for monitoring apps that publish host availability via a provider. */
 export interface AppMonitoringColumn {
     readonly onOpen?: ((host: ProxyHostSummary, installationId: string) => void) | undefined
 }
@@ -46,7 +45,6 @@ export default function useProxyHostsTableColumns(
         onDelete,
         onDisable,
         onDomainCheck,
-        onMonitoring,
         onEdit,
         onDuplicate,
         onEnable,
@@ -139,21 +137,6 @@ export default function useProxyHostsTableColumns(
             },
         ]
 
-        if (onMonitoring) {
-            columns.splice(4, 0, {
-                id: 'availability',
-                header: t('admin.hostMonitoring.column'),
-                enableSorting: false,
-                enableColumnFilter: false,
-                enableGlobalFilter: false,
-                cell: ({ row }) =>
-                    createElement(ProxyHostMonitoringCell, {
-                        host: row.original,
-                        onMonitoring,
-                    }),
-            })
-        }
-
         if (appMonitoring) {
             columns.splice(4, 0, {
                 id: 'availability',
@@ -195,7 +178,6 @@ export default function useProxyHostsTableColumns(
             canRequestCertificate ||
             onConfig ||
             onDomainCheck ||
-            onMonitoring ||
             appExtensions?.hasActions
         ) {
             columns.push({
@@ -218,7 +200,6 @@ export default function useProxyHostsTableColumns(
                         onDelete,
                         onDisable,
                         ...(onDomainCheck ? { onDomainCheck } : {}),
-                        ...(onMonitoring ? { onMonitoring } : {}),
                         onEdit,
                         onEnable,
                         ...(onRequestCertificate ? { onRequestCertificate } : {}),
@@ -239,7 +220,6 @@ export default function useProxyHostsTableColumns(
         onDelete,
         onDisable,
         onDomainCheck,
-        onMonitoring,
         appMonitoring,
         appExtensions,
         onEdit,

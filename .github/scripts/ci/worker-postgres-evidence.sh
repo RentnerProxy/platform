@@ -48,5 +48,5 @@ if [ "$mode" = profile ]; then
     bun --no-env-file test --max-concurrency=1 --isolate ./web/src/tests/server/Foundation/worker-postgres-profile.db.test.ts 2>&1 | tee "$reports/profile.log"
 else
     export RENTNERPROXY_POSTGRES_PROFILE=0
-    bun --no-env-file test --max-concurrency=1 --isolate ./web/src/tests/server/Foundation/background-database.db.test.ts ./web/src/tests/server/Foundation/worker-lock-order.db.test.ts ./web/src/tests/server/HostMonitoring/host-monitoring.repository.db.test.ts ./web/src/tests/server/Notifications/notification-repository.db.test.ts 2>&1 | tee "$reports/regressions.log"
+    bun --no-env-file test --max-concurrency=1 --isolate ./web/src/tests/server/Foundation/background-database.db.test.ts ./web/src/tests/server/Foundation/worker-lock-order.db.test.ts ./web/src/tests/server/HostMonitoring/host-monitoring-fence.db.test.ts ./web/src/tests/server/HostMonitoring/host-monitoring-handoff.db.test.ts ./web/src/tests/server/Notifications/notification-repository.db.test.ts 2>&1 | tee "$reports/regressions.log"
 fi

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { classifyHostMonitoringOutcome } from '@/lib/HostMonitoring/state.ts'
 import { domainDiagnosticsResultSchema } from '@/lib/RuntimeDiagnostics/domainDiagnostics.ts'
 import { upstreamProbeOutcome } from '@/server/AppRuntime/upstream-probe-outcome.ts'
 import type { AppUpstreamProbeOutcome } from '@/server/AppRuntime/Types/upstream-probes.types.ts'
@@ -30,7 +29,7 @@ function diagnosticsResult(stages: Stages) {
 
 const unknown = (code: string) => ({ status: 'unknown', code, durationMs: null, httpStatus: null })
 
-/** An app classifies a probe result as the contract describes built-in monitoring. */
+/** An app classifies a probe result against the shared contract fixtures. */
 function appClassification(result: AppUpstreamProbeOutcome, expectedStatus: number): unknown {
     if (result.outcome === 'busy') return unknown('busy')
     if (result.outcome === 'unavailable') return unknown('runtime_unavailable')
@@ -79,13 +78,7 @@ describe('monitoring-class upstream probe results', () => {
                 diagnostics.stages,
             )
             expect(result).toEqual(fixture.result as AppUpstreamProbeOutcome)
-            // Built-in monitoring and an app that reads only the probe result agree exactly.
-            const monitoring: unknown = classifyHostMonitoringOutcome(
-                diagnostics,
-                fixture.expectedStatus,
-            )
-            expect(monitoring).toEqual(fixture.monitoring)
-            expect(appClassification(result, fixture.expectedStatus)).toEqual(monitoring)
+            expect(appClassification(result, fixture.expectedStatus)).toEqual(fixture.monitoring)
         })
     }
 
