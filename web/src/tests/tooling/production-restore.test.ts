@@ -3,7 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { postgresCommand } from '../../../../scripts/production-restore.ts'
 import { controllerRestoreCommand } from '../../../../scripts/backup/volume-commands.ts'
 import { PORTABLE_APP_BACKUP_VERSION } from '@/config/compatibility.config.ts'
-import { NOTIFICATION_SETTINGS_KEY, NOTIFICATION_STATE_KEY } from '@/config/notifications.config.ts'
+import {
+    NOTIFICATION_SETTINGS_KEY,
+    NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
+} from '@/config/notifications.config.ts'
 
 describe('notification restore pause command contract', () => {
     test('pauses configuration and removes queued state in the actual restore transaction', () => {
@@ -18,7 +22,9 @@ describe('notification restore pause command contract', () => {
         expect(command).toContain("'{pausedAfterRestore}', 'true'::jsonb")
         expect(command).toContain("least((normalized.value->>'revision')::bigint + 1, 4294967295)")
         expect(command).toContain("WHERE key = '" + NOTIFICATION_SETTINGS_KEY + "'")
-        expect(command).toContain("WHERE key = '" + NOTIFICATION_STATE_KEY + "';")
+        expect(command).toContain(
+            `WHERE key IN ('${NOTIFICATION_STATE_KEY}', '${NOTIFICATION_STATE_METADATA_KEY}');`,
+        )
         expect(command).toContain('--single-transaction --set=ON_ERROR_STOP=1')
         expect(command).toContain('--username=rentnerproxy --dbname=rentnerproxy')
         expect(command).not.toContain('SET channels')
@@ -45,6 +51,7 @@ describe('notification restore pause command contract', () => {
         const command = postgresCommand(true)
         expect(command).not.toContain(NOTIFICATION_SETTINGS_KEY)
         expect(command).not.toContain(NOTIFICATION_STATE_KEY)
+        expect(command).not.toContain(NOTIFICATION_STATE_METADATA_KEY)
         expect(command).not.toContain('managed_backup_audit_cursor_v1')
         expect(command).not.toContain('RESTORE_NOTIFICATION_SQL')
         expect(command).toContain('data_directory=/tmp/backup-postgres')

@@ -9,6 +9,7 @@ import {
     NOTIFICATION_LIMITS,
     NOTIFICATION_SETTINGS_KEY,
     NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
 } from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
@@ -76,7 +77,11 @@ const scaleTest = enabled && process.env.RENTNERPROXY_HANDOFF_SCALE === '1' ? te
 const token = 'monitoring-handoff-bridge'
 const appId = 'test.monitoring'
 const marker = 'monitoring-handoff.invalid'
-const notificationKeys = [NOTIFICATION_SETTINGS_KEY, NOTIFICATION_STATE_KEY]
+const notificationKeys = [
+    NOTIFICATION_SETTINGS_KEY,
+    NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
+]
 const incidentGrant = { id: 'notifications.incidents.manage.v1', scope: 'installation' }
 const readHosts = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' }
 const categories = [
@@ -1227,6 +1232,37 @@ describe('monitoring legacy handoff', () => {
                 },
                 30_000,
             )
+
+    integrationTest('a new episode under a recovered handoff key still coalesces', async () => {
+        const [host] = await seedHosts(1, { failureThreshold: 1, recoveryThreshold: 1 })
+        await configureNotifications([fixtureChannel(bothChannel)])
+        await recordOutages()
+        const [outage] = await deliver()
+        expect(outage?.category).toBe('host_availability')
+        const incidentId = outage!.incidentId
+        const app = await install()
+        await handOver(app)
+        expect((await app.incident(incidentId, outageBody(host!.id), 'continue')).status).toBe(204)
+        expect(await deliverTo()).toEqual([])
+
+        const recovery = { status: 'resolved' }
+        expect((await app.incident(incidentId, recovery, 'inherited-recovery')).status).toBe(204)
+        expect(await deliverTo()).toEqual([[bothChannel.id, 'app_incident', 'recovery']])
+        expect((await app.incident(incidentId, recovery, 'inherited-recovery')).status).toBe(204)
+        expect(await deliverTo()).toEqual([])
+
+        expect((await app.incident(incidentId, outageBody(host!.id), 'new-episode')).status).toBe(
+            204,
+        )
+        expect(await deliverTo()).toEqual([[bothChannel.id, 'app_incident', 'incident']])
+        expect((await app.incident(incidentId, recovery, 'new-recovery')).status).toBe(204)
+        expect(await deliverTo()).toEqual([])
+        const current = (await notificationEngine()).incidents.find(
+            (incident) => incident.app?.key === incidentId && incident.recoveredAt === null,
+        )
+        expect(current?.continuation).toBeUndefined()
+        expect(current?.pendingAppChange).toMatchObject({ kind: 'resolve' })
+    })
 
     integrationTest(
         'more exported open outages than the ordinary incident limit can all be continued',

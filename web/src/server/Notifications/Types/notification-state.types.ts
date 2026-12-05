@@ -53,6 +53,17 @@ export interface NotificationIncident {
     channels: NotificationIncidentChannel[]
     host?: HostAvailabilityNotificationContext | undefined
     app?: AppIncidentContext | undefined
+    /** One outstanding app assertion, persisted with the open episode across worker restarts. */
+    pendingAppChange?:
+        | { kind: 'resolve'; dueAt: number }
+        | {
+              kind: 'open'
+              dueAt: number
+              severity: NotificationSeverity
+              app: AppIncidentContext
+              continues?: string | undefined
+          }
+        | undefined
     /**
      * A built-in host outage the monitoring handoff commit froze: it admits no new outage notice,
      * while the notices it admitted before and their recoveries stay deliverable.
@@ -122,6 +133,8 @@ export interface NotificationState {
     proxyApplyPending: { desiredRevision: string; since: number; observedAt: number } | null
     incidents: NotificationIncident[]
     deliveries: NotificationQueuedDelivery[]
+    /** Slots held for the next unacknowledged backup outcome's complete fanout. */
+    backupDeliveryReservation?: { count: number; expiresAt: number } | undefined
     deferredCount: number
     saturationCount: number
     dispatches?: NotificationDispatch[] | undefined

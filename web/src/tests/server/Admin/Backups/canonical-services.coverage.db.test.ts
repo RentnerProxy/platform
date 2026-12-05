@@ -2,6 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn } from 
 import { eq, inArray } from 'drizzle-orm'
 import { systemSettings, auditEvents, userRoles } from '@/db/schema.ts'
 import { BACKUPS_LOCAL_DEMO_KEY } from '@/config/backups.config.ts'
+import {
+    NOTIFICATION_SETTINGS_KEY,
+    NOTIFICATION_STATE_KEY,
+    NOTIFICATION_STATE_METADATA_KEY,
+} from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import { createDemoBackupStatus } from '@/lib/Backups/demoStatus.ts'
 import type { ManagedBackupStatus } from '@/lib/Backups/Types/backups.types.ts'
@@ -14,6 +19,7 @@ import {
     deleteLocalBackupDemoService,
 } from '@/server/Admin/Backups/backups-demo.server.ts'
 import { backupOutcomesWorker } from '@/server/Admin/Backups/backup-outcomes.server.ts'
+import { DEFAULT_NOTIFICATION_CONFIGURATION } from '@/server/Notifications/notification-settings.ts'
 import {
     asBackendActor,
     backendCoverageEnabled,
@@ -25,7 +31,13 @@ import {
 } from '@/tests/Helpers/backendCoverageFixture.ts'
 
 const cursorKey = 'managed_backup_audit_cursor_v1'
-const keys = [cursorKey, BACKUPS_LOCAL_DEMO_KEY]
+const notificationRuntimeKeys = [NOTIFICATION_STATE_KEY, NOTIFICATION_STATE_METADATA_KEY]
+const keys = [
+    cursorKey,
+    BACKUPS_LOCAL_DEMO_KEY,
+    NOTIFICATION_SETTINGS_KEY,
+    ...notificationRuntimeKeys,
+]
 const originalEnvironment = { NODE_ENV: process.env.NODE_ENV, APP_URL: process.env.APP_URL }
 let saved: (typeof systemSettings.$inferSelect)[] = []
 async function backupAudits(actor: string) {
@@ -54,8 +66,7 @@ beforeAll(async () => {
 beforeEach(async () => {
     if (!backendCoverageEnabled) return
     saved = await database.select().from(systemSettings)
-    await database.delete(systemSettings).where(eq(systemSettings.key, cursorKey))
-    await database.delete(systemSettings).where(eq(systemSettings.key, BACKUPS_LOCAL_DEMO_KEY))
+    await database.delete(systemSettings).where(inArray(systemSettings.key, keys))
     spyOn(limiter, 'consumeRateLimit').mockResolvedValue({
         count: 1,
         limit: 10,
@@ -270,6 +281,38 @@ integrationTest(
         await backupOutcomesWorker.runOnce()
         expect(acknowledge).toHaveBeenCalledTimes(2)
         expect(await backupAudits(actor)).toHaveLength(1)
+    },
+)
+
+integrationTest(
+    'restored backups advance the audit cursor while the notification queue stays absent',
+    async () => {
+        const actor = await createBackendActor()
+        const snapshot = status()
+        const jobId = crypto.randomUUID()
+        snapshot.auditEvents = [
+            { sequence: 1, kind: 'succeeded', actorId: actor, jobId, at: Date.now() },
+        ]
+        await database.insert(systemSettings).values({
+            key: NOTIFICATION_SETTINGS_KEY,
+            value: { ...DEFAULT_NOTIFICATION_CONFIGURATION, pausedAfterRestore: true },
+        })
+        spyOn(backupsController, 'status').mockResolvedValue(snapshot)
+        const acknowledge = spyOn(backupsController, 'acknowledgeAudit').mockResolvedValue(snapshot)
+
+        await backupOutcomesWorker.runOnce()
+
+        expect(acknowledge).toHaveBeenCalledWith(
+            { storeId: snapshot.storeId, sequence: 1 },
+            expect.any(AbortSignal),
+        )
+        expect(await backupAudits(actor)).toHaveLength(1)
+        expect(
+            await database
+                .select()
+                .from(systemSettings)
+                .where(inArray(systemSettings.key, notificationRuntimeKeys)),
+        ).toEqual([])
     },
 )
 

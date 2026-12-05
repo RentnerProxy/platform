@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { NOTIFICATION_LIMITS as limits } from '@/config/notifications.config.ts'
+import { observeAppIncident } from '@/server/Notifications/app-incidents.ts'
 import {
     claimNotificationDelivery,
     createNotificationState,
@@ -263,6 +264,62 @@ test('a saturated storm defers admission fairly and delivers every failure and r
         ),
     ).toBe(true)
     expect(notificationStateSchema.safeParse(state).success).toBe(true)
+})
+
+test('a full application queue still admits and delivers a platform alert', () => {
+    const base = configuration()
+    const config: NotificationEngineConfiguration = {
+        ...base,
+        channels: base.channels.map((channel) =>
+            Object.assign({}, channel, {
+                events: ['app_incident', 'ddns'] as const,
+                appCategories: ['fixture.monitor/disk'],
+            }),
+        ),
+    }
+    let state = createNotificationState()
+    for (let index = 0; index < 17; index++) {
+        state = observeAppIncident(
+            state,
+            config,
+            {
+                kind: 'open',
+                severity: 'error',
+                app: {
+                    installationId: 'fixture-monitor',
+                    appId: 'fixture.monitor',
+                    key: `disk-${index}`,
+                    categoryId: 'disk',
+                    categoryName: 'Disk space',
+                    title: 'Volume filling',
+                    message: 'A fixture volume is nearly full.',
+                    resource: null,
+                },
+            },
+            1_000 + index,
+            id,
+        ).state
+    }
+    expect(state.deliveries).toHaveLength(limits.deliveries - limits.platformDeliveryReserve)
+    expect(state.deliveries.every((delivery) => delivery.payload.category === 'app_incident')).toBe(
+        true,
+    )
+    state = observeNotificationSignals(state, config, observations(1, 2_000), 2_000, id)
+    expect(state.deliveries).toHaveLength(limits.deliveries)
+    const claimed = claimNotificationDelivery(state, config, 2_000, id)
+    expect(claimed.delivery?.payload.category).toBe('ddns')
+    expect(claimed.delivery).not.toBeNull()
+    if (!claimed.delivery) throw new Error('Platform alert was not claimed')
+    const finished = finishNotificationDelivery(
+        claimed.state,
+        config,
+        claimed.delivery.leaseToken,
+        { success: true },
+        2_001,
+    )
+    expect(
+        finished.deliveries.find((delivery) => delivery.id === claimed.delivery?.id)?.status,
+    ).toBe('succeeded')
 })
 
 test('retry jitter is stable, bounded, honors Retry-After and terminates exhausted deliveries', () => {

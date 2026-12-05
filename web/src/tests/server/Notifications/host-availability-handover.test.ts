@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { observeAppIncident, resolveAppIncidents } from '@/server/Notifications/app-incidents.ts'
+import {
+    matureAppIncidents,
+    observeAppIncident,
+    resolveAppIncidents,
+} from '@/server/Notifications/app-incidents.ts'
 import { HOST_MONITORING_LIMITS } from '@/config/host-monitoring.config.ts'
 import { APP_INCIDENT_LIMITS } from '@/config/notifications.config.ts'
 import {
@@ -123,7 +127,7 @@ function sendAll(
     configuration: NotificationEngineConfiguration,
     at: number,
 ) {
-    let next = state
+    let next = matureAppIncidents(state, configuration, at, randomUUID)
     const sent: string[][] = []
     for (let index = 0; ; index += 1) {
         const claimed = claimNotificationDelivery(next, configuration, at + index, randomUUID)
@@ -248,7 +252,7 @@ describe('a built-in host outage handed over to the monitoring app', () => {
                 10_000,
                 randomUUID,
             )
-            const ends = sendAll(resolved.state, run.configuration, 10_100).sent.filter(
+            const ends = sendAll(resolved.state, run.configuration, 40_100).sent.filter(
                 ([id]) => id === run.sending,
             )
             expect(ends).toEqual([[run.sending, 'app_incident', 'recovery']])
@@ -279,7 +283,7 @@ describe('a built-in host outage handed over to the monitoring app', () => {
             10_000,
             randomUUID,
         )
-        const ends = sendAll(restart(resolved.state), configuration, 10_100)
+        const ends = sendAll(restart(resolved.state), configuration, 40_100)
         expect(ends.sent.toSorted()).toEqual(
             [
                 [hostOnly, 'host_availability', 'recovery'],
@@ -287,7 +291,7 @@ describe('a built-in host outage handed over to the monitoring app', () => {
                 [appOnly, 'app_incident', 'recovery'],
             ].toSorted(),
         )
-        expect(sendAll(ends.state, configuration, 10_200).sent).toEqual([])
+        expect(sendAll(ends.state, configuration, 40_200).sent).toEqual([])
     })
 
     test('needs the exported incident on the same host and is offered only once', () => {
@@ -387,7 +391,7 @@ describe('a built-in host outage handed over to the monitoring app', () => {
             10_000,
             randomUUID,
         )
-        expect(sendAll(resolved.state, changed, 10_100).sent.toSorted()).toEqual(
+        expect(sendAll(resolved.state, changed, 40_100).sent.toSorted()).toEqual(
             [
                 [both[0]!, 'app_incident', 'recovery'],
                 [both[1]!, 'app_incident', 'recovery'],
@@ -426,7 +430,7 @@ describe('a built-in host outage handed over to the monitoring app', () => {
             randomUUID,
         )
         expect(
-            sendAll(resolved.state, run.configuration, 10_100).sent.filter(
+            sendAll(resolved.state, run.configuration, 40_100).sent.filter(
                 ([id]) => id === run.sending,
             ),
         ).toEqual([[run.sending, 'app_incident', 'recovery']])

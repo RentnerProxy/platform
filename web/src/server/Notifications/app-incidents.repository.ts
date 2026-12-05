@@ -2,8 +2,8 @@
 import '@tanstack/react-start/server-only'
 
 import { randomUUID } from 'node:crypto'
-import { and, inArray, sql } from 'drizzle-orm'
-import { APP_INCIDENT_CAPABILITY } from '@/config/notifications.config.ts'
+import { and, eq, gt, inArray, sql } from 'drizzle-orm'
+import { APP_INCIDENT_CAPABILITY, NOTIFICATION_LIMITS } from '@/config/notifications.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { PermissionKey } from '@/config/Types/permissions-config.types.ts'
 import {
@@ -11,7 +11,9 @@ import {
     appRuntimeGrants,
     appRuntimeOwnedProxyHosts,
     hostDomains,
+    legacyFeatureHandoffs,
     proxyHosts,
+    type AppRuntimeStoredIncidentCategory,
 } from '@/db/schema.ts'
 import type { AppIncidentResolution } from '@/lib/Notifications/Types/notifications.types.ts'
 import { ALL_PROXY_HOSTS_RESOURCE } from '@/server/AppRuntime/contract.ts'
@@ -34,6 +36,20 @@ type OpenAppIncident = NotificationIncident & {
     app: NonNullable<NotificationIncident['app']>
 }
 
+type AppIncidentSnapshot = AppIncidentFacts & {
+    readonly categories: ReadonlyMap<string, readonly AppRuntimeStoredIncidentCategory[]>
+    readonly monitoringOwner: string | null
+}
+
+type AppIncidentSnapshotRow = {
+    active: string[]
+    categories: Record<string, readonly AppRuntimeStoredIncidentCategory[]>
+    grants: AppIncidentFacts['grants']
+    owned: { installationId: string; proxyHostId: string; hostId: string }[]
+    hostnames: Record<string, string | null>
+    monitoring_owner: string | null
+}
+
 function isOpenAppIncident(incident: NotificationIncident): incident is OpenAppIncident {
     return incident.app !== undefined && incident.recoveredAt === null
 }
@@ -45,7 +61,11 @@ function isOpenAppIncident(incident: NotificationIncident): incident is OpenAppI
 async function readAppIncidentFacts(
     transaction: AuthTransaction,
     incidents: readonly NotificationIncident[],
-): Promise<AppIncidentFacts> {
+    includePending = false,
+): Promise<AppIncidentSnapshot> {
+    const pending = incidents.flatMap(({ pendingAppChange }) =>
+        includePending && pendingAppChange?.kind === 'open' ? [pendingAppChange] : [],
+    )
     const installationIds = [
         ...new Set(
             incidents.flatMap((incident) => (incident.app ? [incident.app.installationId] : [])),
@@ -53,86 +73,77 @@ async function readAppIncidentFacts(
     ]
     const hostIds = [
         ...new Set(
-            incidents.flatMap((incident) =>
-                incident.app?.resource ? [incident.app.resource.proxyHostId] : [],
-            ),
+            incidents.flatMap((incident) => [
+                ...(incident.app?.resource ? [incident.app.resource.proxyHostId] : []),
+                ...(incident.pendingAppChange?.kind === 'open' &&
+                incident.pendingAppChange.app.resource
+                    ? [incident.pendingAppChange.app.resource.proxyHostId]
+                    : []),
+            ]),
         ),
     ]
-    if (installationIds.length === 0)
-        return { active: new Set(), grants: [], owned: new Map(), hostnames: new Map() }
-    // Sampled before the reads: a generation registered after them lands within a lease that
-    // still runs at this time, so its installation stays live.
-    const now = Date.now()
-    const [generations, grants, owned, hosts] = await Promise.all([
-        transaction
-            .select({
-                installationId: appRuntimeGenerations.installationId,
-                leaseExpiresAt: appRuntimeGenerations.leaseExpiresAt,
-            })
-            .from(appRuntimeGenerations)
-            .where(inArray(appRuntimeGenerations.installationId, installationIds)),
-        transaction
-            .select({
-                installationId: appRuntimeGrants.installationId,
-                capabilityId: appRuntimeGrants.capabilityId,
-                scope: appRuntimeGrants.scope,
-                resourceId: appRuntimeGrants.resourceId,
-            })
-            .from(appRuntimeGrants)
-            .where(
-                and(
-                    inArray(appRuntimeGrants.installationId, installationIds),
-                    inArray(appRuntimeGrants.capabilityId, [
-                        APP_INCIDENT_CAPABILITY,
-                        ...HOST_EVENT_CAPABILITIES,
-                    ]),
-                ),
-            ),
-        hostIds.length === 0
-            ? []
-            : transaction
-                  .select({
-                      installationId: appRuntimeOwnedProxyHosts.installationId,
-                      hostId: appRuntimeOwnedProxyHosts.hostId,
-                      proxyHostId: appRuntimeOwnedProxyHosts.proxyHostId,
-                  })
-                  .from(appRuntimeOwnedProxyHosts)
-                  .where(
-                      and(
-                          inArray(appRuntimeOwnedProxyHosts.installationId, installationIds),
-                          inArray(appRuntimeOwnedProxyHosts.proxyHostId, hostIds),
-                      ),
-                  ),
-        hostIds.length === 0
-            ? []
-            : transaction
-                  .select({
-                      id: proxyHosts.id,
-                      // Hosts are named by their first domain, as everywhere an Owner picks one.
-                      hostname: sql<
-                          string | null
-                      >`(select d.domain from ${hostDomains} d where d.proxy_host_id = "proxy_hosts"."id" order by d.domain limit 1)`,
-                  })
-                  .from(proxyHosts)
-                  .where(inArray(proxyHosts.id, hostIds)),
-    ])
+    const generations = appRuntimeGenerations
+    const grants = appRuntimeGrants
+    const owned = appRuntimeOwnedProxyHosts
+    const handoffs = legacyFeatureHandoffs
+    const liveLease = gt(generations.leaseExpiresAt, new Date())
     // Liveness follows the lease alone, as the platform authority does. A start or update retires
     // the running generation before it registers the next one within that lease, and a crashed
     // app that renews nothing stops counting once its lease ends, whatever state its row keeps.
+    const active = sql`select distinct ${generations.installationId} from ${generations}
+        where ${and(inArray(generations.installationId, installationIds), liveLease)}`
+    const categories =
+        pending.length === 0
+            ? sql`'{}'::jsonb`
+            : sql`(select coalesce(jsonb_object_agg(${generations.installationId}, ${generations.incidentCategories}), '{}'::jsonb)
+                from ${generations}
+                where ${and(
+                    inArray(generations.installationId, [
+                        ...new Set(pending.map(({ app }) => app.installationId)),
+                    ]),
+                    eq(generations.state, 'active'),
+                    liveLease,
+                )})`
+    const monitoringOwner = pending.some(({ continues }) => continues !== undefined)
+        ? sql`(select ${handoffs.installationId} from ${handoffs}
+             where ${and(eq(handoffs.domain, 'monitoring'), eq(handoffs.state, 'committed'))})`
+        : sql`null`
+    // At READ COMMITTED, a successor's categories and replacement grants must be read in one
+    // statement. That gives every subquery the same snapshot without locking the app tables.
+    const [row] = (await transaction.execute(sql`select
+        (select coalesce(jsonb_agg(installation_id), '[]'::jsonb) from (${active}) live) as active,
+        ${categories} as categories,
+        (select coalesce(jsonb_agg(jsonb_build_object(
+            'installationId', ${grants.installationId}, 'capabilityId', ${grants.capabilityId},
+            'scope', ${grants.scope}, 'resourceId', ${grants.resourceId}
+        )), '[]'::jsonb) from ${grants} where ${and(
+            inArray(grants.installationId, installationIds),
+            inArray(grants.capabilityId, [APP_INCIDENT_CAPABILITY, ...HOST_EVENT_CAPABILITIES]),
+        )}) as grants,
+        (select coalesce(jsonb_agg(jsonb_build_object(
+            'installationId', ${owned.installationId}, 'proxyHostId', ${owned.proxyHostId}, 'hostId', ${owned.hostId}
+        )), '[]'::jsonb) from ${owned} where ${and(
+            inArray(owned.installationId, installationIds),
+            inArray(owned.proxyHostId, hostIds),
+        )}) as owned,
+        (select coalesce(jsonb_object_agg(${proxyHosts.id}, (
+            select ${hostDomains.domain} from ${hostDomains}
+            where ${hostDomains.proxyHostId} = ${proxyHosts.id} order by ${hostDomains.domain} limit 1
+        )), '{}'::jsonb) from ${proxyHosts} where ${inArray(proxyHosts.id, hostIds)}) as hostnames,
+        ${monitoringOwner} as monitoring_owner`)) as AppIncidentSnapshotRow[]
+    if (!row) throw new Error('Missing app incident authority snapshot')
     return {
-        active: new Set(
-            generations
-                .filter(({ leaseExpiresAt }) => leaseExpiresAt.getTime() > now)
-                .map(({ installationId }) => installationId),
-        ),
-        grants,
+        active: new Set(row.active),
+        categories: new Map(Object.entries(row.categories)),
+        grants: row.grants,
         owned: new Map(
-            owned.map(({ installationId, proxyHostId, hostId }) => [
+            row.owned.map(({ installationId, proxyHostId, hostId }) => [
                 `${installationId}:${proxyHostId}`,
                 hostId,
             ]),
         ),
-        hostnames: new Map(hosts.map(({ id, hostname }) => [id, hostname])),
+        hostnames: new Map(Object.entries(row.hostnames)),
+        monitoringOwner: row.monitoring_owner,
     }
 }
 
@@ -161,10 +172,9 @@ function coversHost(facts: AppIncidentFacts, installationId: string, proxyHostId
 
 /** Why the platform can no longer keep an open incident, or undefined while the app may. */
 function unkeepableReason(
-    incident: OpenAppIncident,
+    { installationId, resource }: OpenAppIncident['app'],
     facts: AppIncidentFacts,
 ): AppIncidentResolution | undefined {
-    const { installationId, resource } = incident.app
     if (!facts.active.has(installationId)) return 'appStopped'
     if (!holdsIncidentGrant(facts, installationId)) return 'grantRevoked'
     if (
@@ -189,7 +199,7 @@ export async function reconcileAppIncidentsInTransaction(
 ): Promise<NotificationState> {
     const open = state.incidents.filter(isOpenAppIncident)
     if (open.length === 0) return state
-    const read = await readAppIncidentFacts(transaction, open)
+    const read = await readAppIncidentFacts(transaction, open, true)
     // A removed installation is stopped, whatever lease its last generation still holds.
     const facts =
         removedInstallationId === undefined
@@ -200,10 +210,46 @@ export async function reconcileAppIncidentsInTransaction(
               }
     const resolutions = new Map<string, AppIncidentResolution>()
     for (const incident of open) {
-        const reason = unkeepableReason(incident, facts)
+        const reason = unkeepableReason(incident.app, facts)
         if (reason !== undefined) resolutions.set(incident.id, reason)
     }
-    return resolveAppIncidents(state, resolutions, now)
+    const resolved = resolveAppIncidents(state, resolutions, now)
+    if (!resolved.incidents.some(({ pendingAppChange }) => pendingAppChange?.kind === 'open'))
+        return resolved
+    // A replacement may name a different category or host. Its original assertion passed
+    // admission, but that target may have disappeared while the current episode remained valid.
+    let updated = false
+    const incidents = resolved.incidents.map((incident) => {
+        const change = incident.pendingAppChange
+        if (change?.kind !== 'open') return incident
+        const { app, continues } = change
+        const declared = facts.categories.get(app.installationId)
+        if (
+            unkeepableReason(app, facts) !== undefined ||
+            (declared !== undefined &&
+                !declared.some(
+                    (category) =>
+                        category.id === app.categoryId &&
+                        category.resource === (app.resource ? 'proxyHost' : 'none'),
+                )) ||
+            (continues !== undefined && facts.monitoringOwner !== app.installationId)
+        ) {
+            updated = true
+            const { pendingAppChange: _removed, ...kept } = incident
+            return kept
+        }
+        // A restart can leave the installation leased without an active generation.
+        // Keep its accepted assertion and recheck when a generation can confirm the category.
+        if (declared === undefined && change.dueAt <= now) {
+            updated = true
+            return {
+                ...incident,
+                pendingAppChange: { ...change, dueAt: now + NOTIFICATION_LIMITS.pollIntervalMs },
+            }
+        }
+        return incident
+    })
+    return updated ? { ...resolved, incidents } : resolved
 }
 
 /**
@@ -271,7 +317,7 @@ export async function authorizeAppIncidentDeliveryInTransaction(
     const facts = await readAppIncidentFacts(transaction, [incident])
     if (
         !recovery &&
-        (!isOpenAppIncident(incident) || unkeepableReason(incident, facts) !== undefined)
+        (!isOpenAppIncident(incident) || unkeepableReason(incident.app, facts) !== undefined)
     )
         return null
     if (!payload.app) return null

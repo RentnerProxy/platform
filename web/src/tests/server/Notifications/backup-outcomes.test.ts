@@ -9,11 +9,13 @@ import {
 } from '@/server/Notifications/host-availability.ts'
 import { enqueueBackupOutcomeNotifications } from '@/server/Notifications/backup-outcomes.ts'
 import {
+    admitNotificationIncidents,
     createNotificationState,
     claimNotificationDelivery,
     finishNotificationDelivery,
 } from '@/server/Notifications/incident-engine.ts'
 import { filterNotificationConfigurationByOwnerAccess } from '@/server/Notifications/notification-access.ts'
+import { claimNotificationTestDelivery } from '@/server/Notifications/notification-test.ts'
 import { notificationStateSchema } from '@/server/Notifications/notification-state.validation.ts'
 import type { ManagedBackupAuditEvent } from '@/lib/Backups/Types/backups.types.ts'
 import type { NotificationEngineConfiguration } from '@/server/Notifications/Types/notification-state.types.ts'
@@ -228,7 +230,7 @@ test('queue overflow stops at the accepted event prefix and never drops remainin
     ).toBe(false)
 })
 
-test('partial fanout rejection leaves state and ID source untouched', () => {
+test('partial fanout rejection only persists a bounded hold and consumes no IDs', () => {
     const initial = enqueue(
         Array.from({ length: 255 }, (_, index) => event('succeeded', index + 1)),
     ).state
@@ -246,10 +248,175 @@ test('partial fanout rejection leaves state and ID source untouched', () => {
     )
     expect(result.accepted).toBe(0)
     expect(result.queued).toBe(0)
-    expect(result.state).toEqual(before)
+    const { backupDeliveryReservation, ...retained } = result.state
+    expect(backupDeliveryReservation).toEqual({
+        count: NOTIFICATION_LIMITS.platformDeliveryReserve,
+        expiresAt: 2000 + NOTIFICATION_LIMITS.backupDeliveryReservationMs,
+    })
+    expect(retained).toEqual(before)
     expect(initial).toEqual(before)
     expect(ids).toBe(0)
 })
+
+test.each([
+    2,
+    NOTIFICATION_LIMITS.platformDeliveryReserve,
+    NOTIFICATION_LIMITS.platformDeliveryReserve + 1,
+])(
+    'a %i-channel backup holds slots against app refill and admits the complete outcome on retry',
+    checkBackupFanout,
+)
+
+function checkBackupFanout(fanout: number) {
+    const now = 2_000
+    const appSlots = NOTIFICATION_LIMITS.deliveries - NOTIFICATION_LIMITS.platformDeliveryReserve
+    const appChannel = {
+        ...channel,
+        id: id(),
+        events: ['app_incident'] as const,
+        appCategories: ['example.monitor/disk'],
+    }
+    const backupChannels = Array.from({ length: fanout }, () => ({
+        ...channel,
+        id: id(),
+        thresholdSeconds: 120,
+    }))
+    const mixed = { ...configuration, channels: [appChannel, ...backupChannels] }
+    // Keep platform work pending so one more application delivery must drain for this fanout.
+    const queuedPlatform = Math.max(0, NOTIFICATION_LIMITS.platformDeliveryReserve + 1 - fanout)
+    const initial = enqueue(
+        Array.from({ length: queuedPlatform }, () => event('failed')),
+        {
+            ...configuration,
+            channels: [backupChannels[0]!],
+        },
+    ).state
+    initial.incidents = Array.from({ length: appSlots + 1 }, (_, index) => ({
+        id: id(),
+        category: 'app_incident',
+        resourceId: `installation:disk-${index}`,
+        severity: 'error',
+        startedAt: now,
+        observedAt: now,
+        evidence: 'disk pressure',
+        failures: 1,
+        recoveredAt: null,
+        recoveryEvidence: null,
+        channels: [],
+        app: {
+            installationId: 'installation',
+            appId: 'example.monitor',
+            categoryId: 'disk',
+            categoryName: 'Disk',
+            key: `disk-${index}`,
+            title: 'Low disk space',
+            message: 'A new disk is almost full.',
+            resource: null,
+        },
+    }))
+    admitNotificationIncidents(initial, mixed, now, id)
+    expect(initial.deliveries).toHaveLength(appSlots + queuedPlatform)
+    expect(initial.backupDeliveryReservation).toBeUndefined()
+    const outcome = event('succeeded', 2)
+    const ids: string[] = []
+    const makeId = () => {
+        const nextId = id()
+        ids.push(nextId)
+        return nextId
+    }
+    const blocked = enqueueBackupOutcomeNotifications(
+        initial,
+        mixed,
+        [event('started'), outcome],
+        now,
+        makeId,
+    )
+    expect(blocked).toMatchObject({ accepted: 1, queued: 0, changed: true })
+    expect(blocked.state.deliveries).toEqual(initial.deliveries)
+    expect(ids).toHaveLength(0)
+    const firstExpiry = now + NOTIFICATION_LIMITS.backupDeliveryReservationMs
+    expect(blocked.state.backupDeliveryReservation).toEqual({
+        count: Math.max(fanout, NOTIFICATION_LIMITS.platformDeliveryReserve),
+        expiresAt: firstExpiry,
+    })
+
+    const retryAt = now + 15_000
+    const renewed = enqueueBackupOutcomeNotifications(
+        notificationStateSchema.parse(JSON.parse(JSON.stringify(blocked.state))),
+        mixed,
+        [outcome],
+        retryAt,
+        makeId,
+    )
+    expect(renewed).toMatchObject({ accepted: 0, queued: 0, changed: true })
+    expect(ids).toHaveLength(0)
+    expect(renewed.state.backupDeliveryReservation?.expiresAt).toBe(
+        retryAt + NOTIFICATION_LIMITS.backupDeliveryReservationMs,
+    )
+    const claimed = claimNotificationDelivery(renewed.state, mixed, retryAt, id)
+    expect(claimed.delivery?.payload.category).toBe('app_incident')
+    const drained = finishNotificationDelivery(
+        claimed.state,
+        mixed,
+        claimed.delivery!.leaseToken,
+        { success: true },
+        retryAt + 1,
+    )
+    admitNotificationIncidents(drained, mixed, firstExpiry, id)
+    expect(drained.incidents.at(-1)?.channels).toEqual([])
+    expect(() =>
+        claimNotificationTestDelivery(drained, mixed, appChannel.id, firstExpiry, makeId),
+    ).toThrow('configuration_unavailable')
+    expect(ids).toHaveLength(0)
+
+    const expired = structuredClone(drained)
+    admitNotificationIncidents(
+        expired,
+        mixed,
+        renewed.state.backupDeliveryReservation!.expiresAt,
+        id,
+    )
+    expect(expired.incidents.at(-1)?.channels).toHaveLength(1)
+
+    const consumed = enqueueBackupOutcomeNotifications(
+        drained,
+        { ...mixed, enabled: false },
+        [outcome],
+        firstExpiry,
+        makeId,
+    )
+    expect(consumed).toMatchObject({ accepted: 1, queued: 0, changed: true })
+    expect(consumed.state.backupDeliveryReservation).toBeUndefined()
+    expect(ids).toHaveLength(0)
+
+    const accepted = enqueueBackupOutcomeNotifications(
+        drained,
+        mixed,
+        [outcome],
+        firstExpiry,
+        makeId,
+    )
+    expect(accepted).toMatchObject({ accepted: 1, queued: fanout, changed: true })
+    expect(accepted.state.backupDeliveryReservation).toBeUndefined()
+    const receipts = accepted.state.deliveries.filter(
+        (delivery) => delivery.payload.resourceId === outcome.jobId,
+    )
+    expect(ids).toHaveLength(fanout + 1)
+    expect(receipts.map((delivery) => delivery.channelId)).toEqual(backupChannels.map((c) => c.id))
+    expect(receipts.map((delivery) => delivery.id)).toEqual(ids.slice(1))
+    expect(receipts.every((delivery) => delivery.payload.incidentId === ids[0])).toBe(true)
+
+    const next = claimNotificationDelivery(accepted.state, mixed, firstExpiry + 1, id)
+    const released = finishNotificationDelivery(
+        next.state,
+        mixed,
+        next.delivery!.leaseToken,
+        { success: true },
+        firstExpiry + 2,
+    )
+    admitNotificationIncidents(released, mixed, firstExpiry + 3, id)
+    expect(released.incidents.at(-1)?.channels).toHaveLength(1)
+}
 
 test('nonterminal history is consumed and payloads contain only allowlisted outcome fields', () => {
     const outcome = event('failed')

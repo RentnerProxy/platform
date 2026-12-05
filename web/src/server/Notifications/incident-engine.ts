@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { NOTIFICATION_LIMITS } from '@/config/notifications.config.ts'
-import { selectNotificationDelivery } from './notification-scheduling.ts'
+import { isPlatformDelivery, selectNotificationDelivery } from './notification-scheduling.ts'
 import {
     channelAcceptsIncident,
     deferredHostFailure,
@@ -189,6 +189,8 @@ function reconcile(
     nowMs: number,
 ) {
     state.deferredCount = 0
+    if (state.backupDeliveryReservation && state.backupDeliveryReservation.expiresAt <= nowMs)
+        delete state.backupDeliveryReservation
     for (const delivery of state.deliveries) {
         if (!isActive(delivery)) continue
         const allowed =
@@ -264,7 +266,22 @@ function retryDelay(attempts: number, key: string) {
     )
 }
 
-export function reserveNotificationDeliverySlot(state: NotificationState) {
+export function reserveNotificationDeliverySlot(
+    state: NotificationState,
+    nowMs: number,
+    admission: 'platform' | 'application' = 'platform',
+) {
+    if (admission === 'application') {
+        const reservation = state.backupDeliveryReservation
+        const holdForBackup = reservation && reservation.expiresAt > nowMs
+        const active = state.deliveries.filter(
+            (delivery) => isActive(delivery) && (holdForBackup || !isPlatformDelivery(delivery)),
+        ).length
+        const reserved = holdForBackup
+            ? reservation.count
+            : NOTIFICATION_LIMITS.platformDeliveryReserve
+        if (active >= NOTIFICATION_LIMITS.deliveries - reserved) return false
+    }
     if (state.deliveries.length < NOTIFICATION_LIMITS.deliveries) return true
     const oldestTerminal = state.deliveries.findIndex((delivery) => !isActive(delivery))
     if (oldestTerminal < 0) return false
@@ -277,13 +294,22 @@ function defer(state: NotificationState) {
     state.saturationCount = Math.min(Number.MAX_SAFE_INTEGER, state.saturationCount + 1)
 }
 
-function withinStateLimit(state: NotificationState) {
+export function withinStateLimit(
+    state: NotificationState,
+    admission: 'platform' | 'application' = 'platform',
+) {
+    const platformReserve =
+        admission === 'application'
+            ? NOTIFICATION_LIMITS.platformDeliveryReserve *
+              (NOTIFICATION_LIMITS.payloadBytes + 1_024)
+            : 0
     // Reserve room for persisted leases, terminal errors, and counters after admission.
     return (
         new TextEncoder().encode(JSON.stringify(state)).byteLength <=
         NOTIFICATION_LIMITS.stateBytes -
             NOTIFICATION_LIMITS.deliveries * 512 -
-            NOTIFICATION_LIMITS.globalRate * 256
+            NOTIFICATION_LIMITS.globalRate * 256 -
+            platformReserve
     )
 }
 
@@ -297,13 +323,20 @@ export function appendNotificationIncident(
     configuration: NotificationEngineConfiguration,
     incident: NotificationIncident,
 ): boolean {
+    const admission = incident.category === 'app_incident' ? 'application' : 'platform'
+    const shared = state.incidents.filter(sharesIncidentLimit)
+    const applicationLimit =
+        admission === 'application' &&
+        shared.filter((current) => current.category === 'app_incident').length >=
+            NOTIFICATION_LIMITS.incidents - NOTIFICATION_LIMITS.platformIncidentReserve
     if (
         sharesIncidentLimit(incident) &&
-        state.incidents.filter(sharesIncidentLimit).length >= NOTIFICATION_LIMITS.incidents
+        (applicationLimit || shared.length >= NOTIFICATION_LIMITS.incidents)
     ) {
         const resolved = state.incidents.findIndex(
             (candidate) =>
                 sharesIncidentLimit(candidate) &&
+                (admission === 'platform' || candidate.category === 'app_incident') &&
                 candidate.recoveredAt !== null &&
                 !recoveryOwed(candidate, configuration) &&
                 !state.deliveries.some(
@@ -318,7 +351,7 @@ export function appendNotificationIncident(
         state.incidents.splice(resolved, 1)
     }
     state.incidents.push(incident)
-    if (!withinStateLimit(state)) {
+    if (!withinStateLimit(state, admission)) {
         state.incidents.pop()
         defer(state)
         return false
@@ -384,7 +417,8 @@ export function admitNotificationIncidents(
             (item) => item.channelId === channel.id && item.channelRevision === channel.revision,
         )
         const recovery = admission === 'recovery'
-        if (!reserveNotificationDeliverySlot(state)) {
+        const source = incident.category === 'app_incident' ? 'application' : 'platform'
+        if (!reserveNotificationDeliverySlot(state, nowMs, source)) {
             defer(state)
             continue
         }
@@ -458,7 +492,9 @@ export function admitNotificationIncidents(
             leaseExpiresAt: null,
             error: null,
         })
-        if (!withinStateLimit(state)) {
+        // A channel that received a failure is already owed this recovery. It can use the
+        // same byte budget as the resolve, but its queue slot still comes from its source.
+        if (!withinStateLimit(state, recovery ? 'platform' : source)) {
             state.deliveries.pop()
             if (existingMarker && previous) {
                 existingMarker.failure = previous.failure
