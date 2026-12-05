@@ -149,16 +149,14 @@ export async function setAppRuntimeIncidentInTransaction(
     const actor = principal.user?.id ?? 'service'
     const payload = { incidentKey, ...change }
     const fingerprint = createHash('sha256').update(JSON.stringify(payload)).digest('hex')
-    const scope = and(
-        eq(appRuntimeMessages.installationId, installationId),
-        eq(appRuntimeMessages.kind, 'incident'),
-    )
+    const scope = eq(appRuntimeMessages.installationId, installationId)
+    const incidentQuota = and(scope, eq(appRuntimeMessages.kind, 'incident'))
     const [existing] = await transaction
         .select({ fingerprint: appRuntimeMessages.fingerprint })
         .from(appRuntimeMessages)
         .where(
             and(
-                scope,
+                incidentQuota,
                 eq(appRuntimeMessages.actor, actor),
                 eq(appRuntimeMessages.key, idempotencyKey),
             ),
@@ -213,7 +211,7 @@ export async function setAppRuntimeIncidentInTransaction(
         const [usage] = await transaction
             .select({ total: count() })
             .from(appRuntimeMessages)
-            .where(scope)
+            .where(incidentQuota)
         if (!usage || usage.total >= APP_MESSAGE_LIMIT)
             throw new AppRuntimeProblem(429, 'messageLimit', 'App message storage limit reached.')
         await transaction.insert(appRuntimeMessages).values({

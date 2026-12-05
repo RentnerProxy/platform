@@ -66,7 +66,7 @@ export async function recordAppRuntimeMessageInTransaction(
         .delete(appRuntimeMessages)
         .where(
             and(
-                auditQuota,
+                scope,
                 lte(appRuntimeMessages.createdAt, new Date(Date.now() - APP_MESSAGE_RETENTION_MS)),
             ),
         )

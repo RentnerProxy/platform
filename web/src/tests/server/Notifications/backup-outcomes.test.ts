@@ -230,7 +230,7 @@ test('queue overflow stops at the accepted event prefix and never drops remainin
     ).toBe(false)
 })
 
-test('partial fanout rejection leaves state and ID source untouched', () => {
+test('partial fanout rejection only persists a bounded hold and consumes no IDs', () => {
     const initial = enqueue(
         Array.from({ length: 255 }, (_, index) => event('succeeded', index + 1)),
     ).state
@@ -248,14 +248,27 @@ test('partial fanout rejection leaves state and ID source untouched', () => {
     )
     expect(result.accepted).toBe(0)
     expect(result.queued).toBe(0)
-    expect(result.state).toEqual(before)
+    const { backupDeliveryReservation, ...retained } = result.state
+    expect(backupDeliveryReservation).toEqual({
+        count: NOTIFICATION_LIMITS.platformDeliveryReserve,
+        expiresAt: 2000 + NOTIFICATION_LIMITS.backupDeliveryReservationMs,
+    })
+    expect(retained).toEqual(before)
     expect(initial).toEqual(before)
     expect(ids).toBe(0)
 })
 
-test('a large backup fanout holds slots against app refill and admits the full outcome on retry', () => {
+test.each([
+    2,
+    NOTIFICATION_LIMITS.platformDeliveryReserve,
+    NOTIFICATION_LIMITS.platformDeliveryReserve + 1,
+])(
+    'a %i-channel backup holds slots against app refill and admits the complete outcome on retry',
+    checkBackupFanout,
+)
+
+function checkBackupFanout(fanout: number) {
     const now = 2_000
-    const fanout = NOTIFICATION_LIMITS.platformDeliveryReserve + 1
     const appSlots = NOTIFICATION_LIMITS.deliveries - NOTIFICATION_LIMITS.platformDeliveryReserve
     const appChannel = {
         ...channel,
@@ -263,9 +276,21 @@ test('a large backup fanout holds slots against app refill and admits the full o
         events: ['app_incident'] as const,
         appCategories: ['example.monitor/disk'],
     }
-    const backupChannels = Array.from({ length: fanout }, () => ({ ...channel, id: id() }))
+    const backupChannels = Array.from({ length: fanout }, () => ({
+        ...channel,
+        id: id(),
+        thresholdSeconds: 120,
+    }))
     const mixed = { ...configuration, channels: [appChannel, ...backupChannels] }
-    const initial = createNotificationState()
+    // Keep platform work pending so one more application delivery must drain for this fanout.
+    const queuedPlatform = Math.max(0, NOTIFICATION_LIMITS.platformDeliveryReserve + 1 - fanout)
+    const initial = enqueue(
+        Array.from({ length: queuedPlatform }, () => event('failed')),
+        {
+            ...configuration,
+            channels: [backupChannels[0]!],
+        },
+    ).state
     initial.incidents = Array.from({ length: appSlots + 1 }, (_, index) => ({
         id: id(),
         category: 'app_incident',
@@ -290,7 +315,7 @@ test('a large backup fanout holds slots against app refill and admits the full o
         },
     }))
     admitNotificationIncidents(initial, mixed, now, id)
-    expect(initial.deliveries).toHaveLength(appSlots)
+    expect(initial.deliveries).toHaveLength(appSlots + queuedPlatform)
     expect(initial.backupDeliveryReservation).toBeUndefined()
     const outcome = event('succeeded', 2)
     const ids: string[] = []
@@ -311,7 +336,7 @@ test('a large backup fanout holds slots against app refill and admits the full o
     expect(ids).toHaveLength(0)
     const firstExpiry = now + NOTIFICATION_LIMITS.backupDeliveryReservationMs
     expect(blocked.state.backupDeliveryReservation).toEqual({
-        count: fanout,
+        count: Math.max(fanout, NOTIFICATION_LIMITS.platformDeliveryReserve),
         expiresAt: firstExpiry,
     })
 
@@ -391,7 +416,7 @@ test('a large backup fanout holds slots against app refill and admits the full o
     )
     admitNotificationIncidents(released, mixed, firstExpiry + 3, id)
     expect(released.incidents.at(-1)?.channels).toHaveLength(1)
-})
+}
 
 test('nonterminal history is consumed and payloads contain only allowlisted outcome fields', () => {
     const outcome = event('failed')

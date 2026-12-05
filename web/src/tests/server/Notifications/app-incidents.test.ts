@@ -115,9 +115,14 @@ function send(state: NotificationState, now: number, config = configuration) {
 describe('app incidents in the notification engine', () => {
     test('a legacy state using the app reserve can record and mature a stable recovery', () => {
         const state = send(apply(createNotificationState(), open(), 1_000).state, 1_001).state
-        const markers = Array.from({ length: 64 }, () => ({
-            channelId: randomUUID(),
-            channelRevision: 1,
+        const ddnsChannels = Array.from({ length: 64 }, () => ({
+            ...channel,
+            id: randomUUID(),
+            events: ['ddns'] as const,
+        }))
+        const markers = ddnsChannels.map(({ id, revision }) => ({
+            channelId: id,
+            channelRevision: revision,
             failure: 'succeeded' as const,
             recovery: null,
         }))
@@ -155,7 +160,35 @@ describe('app incidents in the notification engine', () => {
         const restored = restart(recovery.state)
         expect(nextAppIncidentTransitionAt(restored)).toBe(32_000)
         expect(matureAppIncidents(restored, configuration, 31_999, randomUUID)).toBe(restored)
-        const matured = matureAppIncidents(restored, configuration, 32_000, randomUUID)
+        const historicalChannels = {
+            ...configuration,
+            channels: [channel, ...ddnsChannels],
+        }
+        const reserved = matureAppIncidents(
+            {
+                ...restored,
+                backupDeliveryReservation: {
+                    count: NOTIFICATION_LIMITS.deliveries,
+                    expiresAt: 33_000,
+                },
+            },
+            historicalChannels,
+            32_000,
+            randomUUID,
+        )
+        expect(reserved.incidents[0]?.recoveredAt).toBe(32_000)
+        expect(reserved.deliveries.some(({ payload }) => payload.type === 'recovery')).toBeFalse()
+        const matured = observeNotificationSignals(
+            reserved,
+            historicalChannels,
+            [],
+            33_000,
+            randomUUID,
+        )
+        expect(withinStateLimit(matured, 'application')).toBeFalse()
+        expect(
+            matured.deliveries.filter(({ payload }) => payload.type === 'recovery'),
+        ).toHaveLength(1)
         expect(matured.incidents[0]?.recoveredAt).toBe(32_000)
         expect(nextAppIncidentTransitionAt(matured)).toBeNull()
     })

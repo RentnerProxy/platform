@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { eq, inArray, sql, type SQL } from 'drizzle-orm'
 import {
     NOTIFICATION_LIMITS,
     NOTIFICATION_SETTINGS_KEY,
@@ -23,7 +23,7 @@ import {
 } from '@/db/schema.ts'
 import { createAppRuntimeGateway } from '@/server/AppRuntime/gateway.server.ts'
 import { manageAppRuntime } from '@/server/AppRuntime/management.server.ts'
-import { APP_MESSAGE_LIMIT } from '@/server/AppRuntime/messages.server.ts'
+import { APP_MESSAGE_LIMIT, APP_MESSAGE_RETENTION_MS } from '@/server/AppRuntime/messages.server.ts'
 import { executeAppRuntimeCall } from '@/server/AppRuntime/services.server.ts'
 import { ensureAuthorizationRegistryInTransaction } from '@/server/Auth/Access/registry.service.ts'
 import { getDatabaseUrl } from '@/server/env.server.ts'
@@ -45,6 +45,7 @@ import type {
     StoredNotificationConfiguration,
 } from '@/server/Notifications/Types/notification-internal.types.ts'
 import { readSubscribableAppIncidentCategoriesInTransaction } from '@/server/Notifications/app-incident-categories.repository.ts'
+import { reconcileAppIncidentsInTransaction } from '@/server/Notifications/app-incidents.repository.ts'
 import { storedNotificationStateSchema } from '@/server/Notifications/notification-state.validation.ts'
 import { removeEventApps } from '@/tests/Helpers/appHostEvents.ts'
 
@@ -370,6 +371,48 @@ describe('app incidents through the App API', () => {
         expect((await auditFull.incident('disk', open(), 'incident-quota')).status).toBe(204)
         expect((await auditFull.incident('disk', open(), 'incident-quota')).status).toBe(204)
     })
+
+    integrationTest(
+        'either kind of write prunes all expired receipts for its installation',
+        async () => {
+            const { db } = await import('@/db/index.ts')
+            const options = { grants: (id: string) => [grant(audit, id), grant(incidents, id)] }
+            const incidentWriter = await install(options)
+            const auditWriter = await install(options)
+            const expiredAt = new Date(Date.now() - APP_MESSAGE_RETENTION_MS - 60_000)
+            const kinds = ['audit', 'incident', 'notification'] as const
+            await db.insert(appRuntimeMessages).values(
+                [incidentWriter, auditWriter].flatMap(({ identity }) =>
+                    kinds.map((kind) => ({
+                        installationId: identity.installationId,
+                        generation: identity.generation,
+                        actor: 'service',
+                        kind,
+                        key: 'expired',
+                        fingerprint: 'a'.repeat(64),
+                        payload: sql`'{}'::jsonb`,
+                        createdAt: expiredAt,
+                    })),
+                ),
+            )
+            const receiptKinds = async (app: Installed) =>
+                (
+                    await db
+                        .select({ kind: appRuntimeMessages.kind })
+                        .from(appRuntimeMessages)
+                        .where(eq(appRuntimeMessages.installationId, app.identity.installationId))
+                )
+                    .map(({ kind }) => kind)
+                    .toSorted()
+
+            expect((await incidentWriter.incident('disk', open(), 'new-incident')).status).toBe(204)
+            expect(await receiptKinds(incidentWriter)).toEqual(['incident'])
+            expect(await receiptKinds(auditWriter)).toEqual([...kinds])
+            expect((await sendAudit(auditWriter)).status).toBe(204)
+            expect(await receiptKinds(auditWriter)).toEqual(['audit'])
+            expect(await receiptKinds(incidentWriter)).toEqual(['incident'])
+        },
+    )
 
     integrationTest('an app that does not declare the category gets a conflict', async () => {
         const app = await install()
@@ -803,6 +846,74 @@ describe('app incidents through the App API', () => {
             expect(matured?.pendingAppChange).toBeUndefined()
             expect((await next.incident('disk-full', escalation, 'restart-2')).status).toBe(204)
             expect((await runtime()).incidents[0]).toEqual(matured)
+        },
+    )
+
+    integrationTest(
+        'a deferred rebind keeps grants and categories from the same generation snapshot',
+        async () => {
+            const host = await createHost()
+            const app = await install({
+                grants: (installationId) => [
+                    grant(incidents, installationId),
+                    grant(readHosts, host.id),
+                ],
+            })
+            expect((await app.incident('outage', open(), 'snapshot-original')).status).toBe(204)
+            await drain()
+            const rebind = open({ category: 'upstream', resourceId: host.id })
+            expect((await app.incident('outage', rebind, 'snapshot-rebind')).status).toBe(204)
+            expect((await app.control('retire')).status).toBe(204)
+            const dueAt = await makeAppIncidentTransitionDue()
+            const { db } = await import('@/db/index.ts')
+            await db.transaction(async (transaction) => {
+                await lockNotificationConfiguration(transaction)
+                const stored = await lockNotificationRuntime(transaction)
+                let reads = 0
+                // Commit activation after the authority statement has read its snapshot, but
+                // before reconciliation can use it. The successor declares upstream but cannot
+                // assert it for this host. The old snapshot has grants but no active categories.
+                const concurrentActivation = new Proxy(transaction, {
+                    get(target, property, receiver): unknown {
+                        if (property !== 'execute') return Reflect.get(target, property, receiver)
+                        return async (query: SQL) => {
+                            const rows = await target.execute(query)
+                            expect(++reads).toBe(1)
+                            await install({
+                                installationId: app.identity.installationId,
+                                generation: 2,
+                                uid: app.identity.uid,
+                            })
+                            return rows
+                        }
+                    },
+                })
+                const waiting = await reconcileAppIncidentsInTransaction(
+                    concurrentActivation,
+                    stored.engine,
+                    dueAt,
+                )
+                expect(reads).toBe(1)
+                expect(waiting.incidents).toHaveLength(1)
+                expect(waiting.incidents[0]).toMatchObject({
+                    recoveredAt: null,
+                    app: { categoryId: 'disk', resource: null },
+                    pendingAppChange: {
+                        kind: 'open',
+                        dueAt: dueAt + NOTIFICATION_LIMITS.pollIntervalMs,
+                    },
+                })
+                await writeNotificationRuntime(transaction, { ...stored, engine: waiting })
+            })
+            await makeAppIncidentTransitionDue()
+            expect(await claimNextNotificationDelivery()).toBeNull()
+            const state = await runtime()
+            expect(state.incidents).toHaveLength(1)
+            expect(state.incidents[0]).toMatchObject({
+                recoveredAt: null,
+                app: { categoryId: 'disk', resource: null },
+            })
+            expect(state.incidents[0]?.pendingAppChange).toBeUndefined()
         },
     )
 

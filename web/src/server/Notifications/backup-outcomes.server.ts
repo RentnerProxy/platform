@@ -6,6 +6,7 @@ import { resolveEffectiveNotificationConfigurationInTransaction } from './notifi
 import {
     lockNotificationConfiguration,
     lockNotificationRuntime,
+    readNotificationRuntime,
     writeNotificationRuntime,
 } from './notification-storage.ts'
 import { enqueueBackupOutcomeNotifications } from './backup-outcomes.ts'
@@ -28,6 +29,15 @@ export async function enqueueBackupOutcomesInTransaction(
         transaction,
         await lockNotificationConfiguration(transaction),
     )
+    if (!configuration.enabled || configuration.pausedAfterRestore)
+        return { accepted: events.length, changed: false }
+    if (
+        !configuration.channels.some(
+            (channel) => channel.enabled && channel.events.includes('backup'),
+        ) &&
+        !(await readNotificationRuntime(transaction)).engine.backupDeliveryReservation
+    )
+        return { accepted: events.length, changed: false }
     const runtime = await lockNotificationRuntime(transaction)
     const result = enqueueBackupOutcomeNotifications(
         runtime.engine,

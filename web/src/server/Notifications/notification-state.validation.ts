@@ -80,7 +80,7 @@ export const backupDeliveryReservationSchema = z.strictObject({
     count: z
         .number()
         .int()
-        .min(NOTIFICATION_LIMITS.platformDeliveryReserve + 1)
+        .min(NOTIFICATION_LIMITS.platformDeliveryReserve)
         .max(NOTIFICATION_LIMITS.deliveries),
     expiresAt: time,
 })

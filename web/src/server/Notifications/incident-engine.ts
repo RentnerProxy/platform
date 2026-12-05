@@ -492,7 +492,9 @@ export function admitNotificationIncidents(
             leaseExpiresAt: null,
             error: null,
         })
-        if (!withinStateLimit(state, source)) {
+        // A channel that received a failure is already owed this recovery. It can use the
+        // same byte budget as the resolve, but its queue slot still comes from its source.
+        if (!withinStateLimit(state, recovery ? 'platform' : source)) {
             state.deliveries.pop()
             if (existingMarker && previous) {
                 existingMarker.failure = previous.failure

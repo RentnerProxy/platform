@@ -62,12 +62,14 @@ export function enqueueBackupOutcomeNotifications(
         const incidentId = placeholder()
         for (const channel of channels) {
             if (!reserveNotificationDeliverySlot(candidate, now)) {
-                if (
-                    channels.length > NOTIFICATION_LIMITS.platformDeliveryReserve &&
-                    channels.length <= NOTIFICATION_LIMITS.deliveries
-                )
+                // A smaller fanout can also be blocked by platform work already in the queue.
+                // Hold free slots against application refill until the entire outcome fits.
+                if (channels.length <= NOTIFICATION_LIMITS.deliveries)
                     next.backupDeliveryReservation = {
-                        count: channels.length,
+                        count: Math.max(
+                            channels.length,
+                            NOTIFICATION_LIMITS.platformDeliveryReserve,
+                        ),
                         expiresAt: now + NOTIFICATION_LIMITS.backupDeliveryReservationMs,
                     }
                 return result(index)
