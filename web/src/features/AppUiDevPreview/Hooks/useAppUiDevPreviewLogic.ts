@@ -67,6 +67,7 @@ export default function useAppUiDevPreviewLogic({
             if (ended || (dialog && !dialogOpen) || !state.data?.documentPath) return false
             return state.status === 'error' ? APP_UI_ASSET_RETRY_MS : APP_UI_ASSET_RENEWAL_MS
         },
+        refetchIntervalInBackground: true,
         gcTime: 0,
         placeholderData: keepPreviousData,
         retry: false,

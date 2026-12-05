@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import { environmentManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+    environmentManager,
+    focusManager,
+    QueryClient,
+    QueryClientProvider,
+} from '@tanstack/react-query'
 import type { Root } from 'react-dom/client'
 import { APP_UI_ASSET_RENEWAL_MS, APP_UI_ASSET_RETRY_MS } from '@/config/app-ui.config.ts'
 import type { AppFrameViewProps } from '@/features/AppUi/Types/app-frame-view.types.ts'
@@ -186,6 +191,7 @@ describe('app UI dev preview page', () => {
             const name = container.querySelector<HTMLInputElement>('input[name="name"]')!
             await setInputValue(name, 'Unsaved name')
 
+            focusManager.setFocused(false)
             statusFails = true
             await act(async () => jest.advanceTimersByTime(APP_UI_ASSET_RENEWAL_MS))
             expect(readStatus).toHaveBeenLastCalledWith({ data: { documentPath } })
@@ -207,6 +213,7 @@ describe('app UI dev preview page', () => {
         } finally {
             jest.useRealTimers()
             environmentManager.setIsServer(() => isServer)
+            await act(async () => focusManager.setFocused(undefined))
         }
     })
 
