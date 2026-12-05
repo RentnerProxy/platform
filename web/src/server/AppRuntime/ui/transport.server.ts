@@ -121,6 +121,7 @@ export const appUiOpenInput = appUiBinding.extend({
     native: z.literal(true).optional(),
 })
 export const appHostTableInput = appUiSession.extend({
+    includeOwners: z.literal(true).optional(),
     proxyHostIds: z
         .array(z.uuid().refine((id) => id === id.toLowerCase()))
         .min(1)

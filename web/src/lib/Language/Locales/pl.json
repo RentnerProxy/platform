@@ -1956,6 +1956,8 @@
             }
         },
         "proxyHosts": {
+            "appManaged": "Zarządzany przez aplikację",
+            "managedByApp": "Zarządzany przez {{name}}",
             "page": {
                 "eyebrow": "Zarządzanie proxy",
                 "title": "Hosty proxy",
