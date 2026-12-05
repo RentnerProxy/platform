@@ -169,6 +169,13 @@ jobs:
                   APPLIANCE_IMAGE_ID: ${{ steps.appliance.outputs.imageid }}
               run: bun --no-env-file --no-orphans .github/scripts/ci/fixtures/app-offline-restore.ts "$APPLIANCE_IMAGE_ID" "$RUNNER_TEMP/app-runtime-reference"
 
+            - name: Verify a configured Monitoring handoff to the signed app
+              if: env.RUN_CHECK == 'true'
+              shell: bash
+              env:
+                  APPLIANCE_IMAGE_ID: ${{ steps.appliance.outputs.imageid }}
+              run: bun --no-env-file --no-orphans .github/scripts/ci/fixtures/app-offline-restore.ts "$APPLIANCE_IMAGE_ID" "$RUNNER_TEMP/app-runtime-reference" --handoff-only
+
             - name: Check out the comparison baseline
               if: env.RUN_CHECK == 'true' && github.event_name == 'pull_request'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -220,6 +227,7 @@ jobs:
                       ${{ runner.temp }}/app-runtime-reference/greeting-grants.json
                       ${{ runner.temp }}/app-runtime-reference/greeting-recovery.json
                       ${{ runner.temp }}/app-runtime-reference/monitoring-offline-restore.json
+                      ${{ runner.temp }}/app-runtime-reference/monitoring-handoff.json
 
     remote-ui:
         name: Remote UI browser fixture
