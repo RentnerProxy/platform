@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useId, useMemo, useState } from 'react'
 
+import { APP_UI_ASSET_RENEWAL_MS, APP_UI_ASSET_RETRY_MS } from '@/config/app-ui.config.ts'
 import { useAppUi } from '@/features/AppUi/AppUiProvider.tsx'
 import type { AppUiResult, AppUiSummary } from '@/lib/AppUi/contract.ts'
 import { APP_UI_DEV_PREFIX } from '@/lib/AppUi/paths.ts'
@@ -8,6 +9,7 @@ import { readAppUiDevPreviewStatusHandler } from '../middleware.ts'
 import type {
     AppUiDevPreviewLogicResult,
     AppUiDevPreviewPageProps,
+    AppUiDevPreviewStatus,
 } from '../Types/app-ui-dev-preview.types.ts'
 import { appUiDevPreviewResult, appUiDevPreviewSearch, listEntries } from '../validation.ts'
 
@@ -33,13 +35,7 @@ export default function useAppUiDevPreviewLogic({
     onSearchChange,
 }: AppUiDevPreviewPageProps): AppUiDevPreviewLogicResult {
     const ui = useAppUi()
-    const statusQuery = useQuery({
-        queryKey: ['app-ui-dev-preview'],
-        queryFn: () => readAppUiDevPreviewStatusHandler(),
-        staleTime: Number.POSITIVE_INFINITY,
-        retry: false,
-    })
-    const status = statusQuery.data
+    const previewId = useId()
     const [draft, setDraft] = useState(search)
     const [mount, setMount] = useState(1)
     const [ended, setEnded] = useState<string>()
@@ -57,6 +53,27 @@ export default function useAppUiDevPreviewLogic({
         setEnded(undefined)
         setMount((current) => current + 1)
     }
+    const statusQuery = useQuery({
+        queryKey: ['app-ui-dev-preview', previewId, mount],
+        queryFn: ({ client, queryKey }) =>
+            readAppUiDevPreviewStatusHandler({
+                data: {
+                    documentPath:
+                        client.getQueryData<AppUiDevPreviewStatus>(queryKey)?.documentPath ?? null,
+                },
+            }),
+        staleTime: APP_UI_ASSET_RENEWAL_MS,
+        refetchInterval: ({ state }) => {
+            if (ended || (dialog && !dialogOpen) || !state.data?.documentPath) return false
+            return state.status === 'error' ? APP_UI_ASSET_RETRY_MS : APP_UI_ASSET_RENEWAL_MS
+        },
+        refetchIntervalInBackground: true,
+        gcTime: 0,
+        placeholderData: keepPreviousData,
+        retry: false,
+    })
+    const status = statusQuery.data
+    const documentPath = !statusQuery.isPlaceholderData && status?.documentPath
 
     const app = useMemo<AppUiSummary>(
         () => ({
@@ -81,7 +98,7 @@ export default function useAppUiDevPreviewLogic({
         search.route && app.routes.includes(search.route)
             ? search.route
             : (app.routes[0] ?? 'overview')
-    const nonce = `dev-${mount}`
+    const nonce = `dev-${mount}-${documentPath ? documentPath.split('/').at(-2) : ''}`
     const fragment = new URLSearchParams({ nonce, slot: dialog ? 'proxyHostTab' : 'navigation' })
     if (dialog && search.host) fragment.set('hostId', search.host)
     const restart = () => {
@@ -95,49 +112,50 @@ export default function useAppUiDevPreviewLogic({
             statusError: status === undefined && statusQuery.isError,
             draft,
             app,
-            mount,
             ended,
             dialogOpen,
-            frame: {
-                app,
-                source: { nonce, url: `${APP_UI_DEV_PREFIX}index.html#${fragment.toString()}` },
-                route,
-                theme: ui?.theme ?? 'light',
-                onNavigate: (next) => onSearchChange({ ...search, route: next }),
-                onDisconnect: setEnded,
-                onApiRequest: async (
-                    { requestId, operationId, idempotencyKey, payload },
-                    signal,
-                ) => {
-                    const response = await fetch(`${APP_UI_DEV_PREFIX}call`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            requestId,
-                            operationId,
-                            idempotencyKey,
-                            payload,
-                            permissionKeys: app.permissionKeys,
-                        }),
-                        signal,
-                    })
-                    const result = appUiDevPreviewResult.safeParse(
-                        await response.json().catch(() => null),
-                    )
-                    return result.success ? result.data : unavailable(requestId)
-                },
-                onDialog: (request, settle) => {
-                    if (!ui) settle('cancelled')
-                    else
-                        ui.openDialog({
-                            appName: app.name,
-                            dialogId: request.dialogId,
-                            mount: nonce,
-                            settle,
-                        })
-                },
-                onEnded: () => ui?.cancelDialog(nonce),
-            },
+            frame: documentPath
+                ? {
+                      app,
+                      source: { nonce, url: `${documentPath}#${fragment.toString()}` },
+                      route,
+                      theme: ui?.theme ?? 'light',
+                      onNavigate: (next) => onSearchChange({ ...search, route: next }),
+                      onDisconnect: setEnded,
+                      onApiRequest: async (
+                          { requestId, operationId, idempotencyKey, payload },
+                          signal,
+                      ) => {
+                          const response = await fetch(`${APP_UI_DEV_PREFIX}call`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                  requestId,
+                                  operationId,
+                                  idempotencyKey,
+                                  payload,
+                                  permissionKeys: app.permissionKeys,
+                              }),
+                              signal,
+                          })
+                          const result = appUiDevPreviewResult.safeParse(
+                              await response.json().catch(() => null),
+                          )
+                          return result.success ? result.data : unavailable(requestId)
+                      },
+                      onDialog: (request, settle) => {
+                          if (!ui) settle('cancelled')
+                          else
+                              ui.openDialog({
+                                  appName: app.name,
+                                  dialogId: request.dialogId,
+                                  mount: nonce,
+                                  settle,
+                              })
+                      },
+                      onEnded: () => ui?.cancelDialog(nonce),
+                  }
+                : undefined,
         },
         setter: { setDraft },
         handler: {

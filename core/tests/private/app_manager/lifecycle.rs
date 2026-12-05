@@ -20,6 +20,8 @@ use tokio::{
     process::{Child, Command as Process},
 };
 
+#[path = "lifecycle/fixture_network.rs"]
+mod fixture_network;
 #[path = "lifecycle/published_greeting.rs"]
 mod published_greeting;
 #[path = "lifecycle/ui_package.rs"]
@@ -55,9 +57,11 @@ impl CatalogServer {
             net::{TcpListener, ToSocketAddrs},
         };
 
+        fixture_network::require_isolated();
+        let address = fixture_network::METADATA_ADDRESS;
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let certificate =
-            rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "github.com".into()])
+            rcgen::generate_simple_self_signed(vec![address.to_string(), "github.com".into()])
                 .unwrap();
         fs::write(root.join("catalog-ca.pem"), certificate.cert.pem()).unwrap();
         let tls = Arc::new(
@@ -72,7 +76,7 @@ impl CatalogServer {
                 )
                 .unwrap(),
         );
-        let listener = TcpListener::bind("127.0.0.1:443").unwrap();
+        let listener = TcpListener::bind((address, 443)).unwrap();
         assert_eq!(
             ("github.com", 443)
                 .to_socket_addrs()
@@ -491,8 +495,6 @@ async fn mount_manager(
         .arg(config)
         .env(crate::config::CONTROLLER_TOKEN_FILE_ENV, token)
         .env("SSL_CERT_FILE", config.with_file_name("catalog-ca.pem"))
-        .env("NO_PROXY", "127.0.0.1,github.com")
-        .env("no_proxy", "127.0.0.1,github.com")
         .kill_on_drop(true)
         .spawn()
         .unwrap();
@@ -1534,8 +1536,6 @@ pub(super) async fn exercise() {
         .arg(&config)
         .args(["example.probe", &first.version])
         .env("SSL_CERT_FILE", config.with_file_name("catalog-ca.pem"))
-        .env("NO_PROXY", "127.0.0.1,github.com")
-        .env("no_proxy", "127.0.0.1,github.com")
         .output()
         .await
         .unwrap();

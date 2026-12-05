@@ -231,7 +231,7 @@ impl Installer {
                     let (_, accepted) = self.checkpoint().ok()??;
                     let document = parse_json(accepted.catalog_bytes()).ok()?;
                     let (package, _) = self.signed_package(&document, app_id, version).ok()?;
-                    Some(transport.package_source_answers(&package.release_assets().archive))
+                    transport.package_source_answers(&package.release_assets().archive)
                 })
             })?;
         self.prepare_gated(
@@ -448,7 +448,7 @@ fn catalog_revision(document: &Value) -> io::Result<u64> {
 }
 
 /// Tell a catalog outage from a full network outage. `package_answers` probes the package
-/// source and returns `None` when no listed release names one.
+/// source and returns `None` when no listed release names a permitted destination.
 fn catalog_outage(error: io::Error, package_answers: impl FnOnce() -> Option<bool>) -> io::Error {
     if transport::unreachable_source(&error) != Some(transport::Source::Catalog) {
         return error;
