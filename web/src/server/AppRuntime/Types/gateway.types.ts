@@ -3,6 +3,7 @@ import type { AppRuntimeCredentials } from './authority.types.ts'
 export type AppRuntimeOperation =
     | 'context'
     | 'authorization'
+    | 'dockerInventory'
     | 'listHosts'
     | 'updateHost'
     | 'probe'

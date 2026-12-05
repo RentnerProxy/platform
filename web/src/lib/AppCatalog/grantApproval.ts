@@ -25,6 +25,7 @@ const grantNames = {
     'proxy.hosts.read.v1': 'proxyHostsRead',
     'diagnostics.upstream.probe.v1': 'upstreamProbe',
     'diagnostics.upstream.probe.v2': 'upstreamMonitoring',
+    'docker.inventory.observe.v1': 'dockerInventoryObserve',
     'notifications.publish.v1': 'notificationsPublish',
     'notifications.incidents.manage.v1': 'notificationsIncidents',
     'app.audit.record': 'auditRecord',
@@ -37,6 +38,7 @@ const grantScopes = {
     installation: 'installation',
     proxyHosts: 'proxyHosts',
     allProxyHosts: 'allProxyHosts',
+    dockerConnections: 'dockerConnections',
     providerProfiles: 'providerProfiles',
     secretReferences: 'secretReferences',
 } as const

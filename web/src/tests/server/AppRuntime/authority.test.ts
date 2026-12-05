@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
+import {
+    APP_DOCKER_CONNECTION_ID,
+    APP_DOCKER_INVENTORY_CAPABILITY,
+} from '@/config/docker-discovery.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
     APP_RUNTIME_SUPPORT_CAPABILITIES,
@@ -69,6 +73,42 @@ const userPrincipal: AppRuntimePrincipal = {
 }
 
 describe('app runtime authorization', () => {
+    test('binds Docker inventory visibility to the configured connection and current access', () => {
+        const capability = APP_DOCKER_INVENTORY_CAPABILITY
+        const resourceId = APP_DOCKER_CONNECTION_ID
+        const grant = { capability, resourceId, allowService: true }
+        expect(isAppRuntimeGrantTarget(capability, resourceId, installationId)).toBe(true)
+        expect(isAppRuntimeGrantTarget(capability, 'other-connection', installationId)).toBe(false)
+        expect(
+            isAppRuntimeAuthorized(
+                { ...servicePrincipal, grants: [grant] },
+                capability,
+                resourceId,
+            ),
+        ).toBe(true)
+        expect(
+            isAppRuntimeAuthorized(
+                { ...servicePrincipal, grants: [{ ...grant, allowService: false }] },
+                capability,
+                resourceId,
+            ),
+        ).toBe(false)
+        expect(
+            isAppRuntimeAuthorized({ ...userPrincipal, grants: [grant] }, capability, resourceId),
+        ).toBe(false)
+        expect(
+            isAppRuntimeAuthorized(
+                {
+                    ...userPrincipal,
+                    grants: [grant],
+                    permissions: [...userPrincipal.permissions, PERMISSIONS.DOCKER_DISCOVERY_VIEW],
+                },
+                capability,
+                resourceId,
+            ),
+        ).toBe(true)
+    })
+
     test('requires the exact capability scope and resource and explicit autonomous permission', () => {
         expect(isAppRuntimeAuthorized(servicePrincipal, readCapability, 'host-a')).toBe(true)
         expect(isAppRuntimeAuthorized(servicePrincipal, readCapability, 'host-b')).toBe(false)

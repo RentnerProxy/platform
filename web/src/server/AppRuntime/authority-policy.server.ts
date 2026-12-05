@@ -1,5 +1,9 @@
 import '@tanstack/react-start/server-only'
 
+import {
+    APP_DOCKER_CONNECTION_ID,
+    APP_DOCKER_INVENTORY_CAPABILITY,
+} from '@/config/docker-discovery.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { PermissionKey } from '@/config/Types/permissions-config.types.ts'
 import {
@@ -72,6 +76,8 @@ export function isAppRuntimeGrantTarget(
             appProviderProfileSchema.safeParse(resourceId).success) &&
         // A grant for all proxy hosts names no host, only the fixed resource.
         (capability.scope !== 'allProxyHosts' || resourceId === ALL_PROXY_HOSTS_RESOURCE) &&
+        (capability.scope !== APP_DOCKER_INVENTORY_CAPABILITY.scope ||
+            resourceId === APP_DOCKER_CONNECTION_ID) &&
         (isAppRuntimeSupportCapability(capability) ||
             appGrantCapabilitySchema.safeParse(capability).success)
     )

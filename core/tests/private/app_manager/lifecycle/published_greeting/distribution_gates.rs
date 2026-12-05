@@ -60,9 +60,8 @@ fn escalated_catalog(current: &[u8]) -> Vec<u8> {
     for package in release["packages"].as_array_mut().unwrap() {
         let manifest = &mut package["manifest"];
         manifest["version"] = ESCALATED_VERSION.into();
-        // Docker inventory has no platform endpoint yet, so no Owner can approve it.
-        manifest["capabilities"] =
-            json!([{"id": "docker.inventory.observe.v1", "scope": "dockerConnections"}]);
+        // Access logs have no app platform endpoint yet, so no Owner can approve it.
+        manifest["capabilities"] = json!([{"id": "access.logs.read.v1", "scope": "proxyHosts"}]);
         // A distinct identity keeps the cached 1.0.1 archive from satisfying this release,
         // so any staging attempt would have to request its release asset.
         let identity = format!(

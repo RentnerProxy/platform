@@ -359,6 +359,7 @@
                 "proxyHostsRead": "Read proxy hosts",
                 "upstreamProbe": "Check upstream reachability",
                 "upstreamMonitoring": "Monitor upstreams continuously",
+                "dockerInventoryObserve": "Read Docker inventory",
                 "notificationsPublish": "Send notifications",
                 "notificationsIncidents": "Raise notification incidents",
                 "auditRecord": "Write audit log entries",
@@ -368,6 +369,7 @@
                 "unknown": "Capability {{id}}"
             },
             "scope": {
+                "dockerConnections": "For the Docker connection managed by the platform",
                 "installation": "For this app",
                 "proxyHosts": "For the proxy hosts you select",
                 "providerProfiles": "Provider profile {{resource}}",

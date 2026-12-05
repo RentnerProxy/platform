@@ -4,6 +4,10 @@ import { sql } from 'drizzle-orm'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { z } from 'zod'
 
+import {
+    APP_DOCKER_CONNECTION_ID,
+    APP_DOCKER_INVENTORY_CAPABILITY,
+} from '@/config/docker-discovery.config.ts'
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import {
@@ -18,6 +22,7 @@ import {
     readAppRuntimeContextInTransaction,
     readAppRuntimeProviderInTransaction,
     readAppRuntimeSecretInTransaction,
+    requireAppRuntimeAuthorization,
     resolveAppRuntimePrincipalInTransaction,
 } from './authority.server.ts'
 import {
@@ -31,6 +36,7 @@ import {
     appUpstreamProbe,
     appUpstreamProbeBatch,
 } from './contract.ts'
+import { readGrantedAppDockerInventory } from './docker-inventory.server.ts'
 import { replayAppRuntimeEventsInTransaction } from './events.server.ts'
 import { listAppProxyHosts, probeAppProxyUpstream } from './hosts.server.ts'
 import { probeAppProxyUpstreams } from './upstream-probes.server.ts'
@@ -219,6 +225,25 @@ export function executeAppRuntimeCall(
                     })
                 })
             }
+            case 'dockerInventory':
+                return json(
+                    await readGrantedAppDockerInventory(
+                        () =>
+                            transact(async (transaction) => {
+                                const principal = await resolveAppRuntimePrincipalInTransaction(
+                                    transaction,
+                                    credentials,
+                                )
+                                requireAppRuntimeAuthorization(
+                                    principal,
+                                    APP_DOCKER_INVENTORY_CAPABILITY,
+                                    APP_DOCKER_CONNECTION_ID,
+                                )
+                                return principal.expiresAt
+                            }),
+                        signal,
+                    ),
+                )
             case 'listHosts':
                 return json(
                     await listAppProxyHosts(

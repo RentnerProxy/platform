@@ -57,7 +57,7 @@ fn scoped_capabilities_use_their_own_platform_permission_and_declared_provider_p
         (
             "docker.inventory.observe.v1",
             "dockerConnections",
-            "local",
+            "platform-docker",
             "docker_discovery.view",
         ),
         (
@@ -125,6 +125,19 @@ fn scoped_capabilities_use_their_own_platform_permission_and_declared_provider_p
         INSTALLATION,
         &[],
         &["custom".into()],
+        &[]
+    ));
+    let other_connection = grant(
+        "docker.inventory.observe.v1",
+        "dockerConnections",
+        "other-connection",
+        None,
+    );
+    assert!(!valid_declared_grant(
+        &other_connection,
+        INSTALLATION,
+        &["docker.inventory.observe.v1".into()],
+        &[],
         &[]
     ));
 }

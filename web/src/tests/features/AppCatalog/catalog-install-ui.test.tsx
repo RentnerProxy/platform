@@ -612,6 +612,43 @@ test('installs a release with capabilities only after the Owner approves its acc
     }
 })
 
+test('asks the Owner to approve the fixed Docker inventory connection', async () => {
+    const capability = { id: 'docker.inventory.observe.v1', scope: 'dockerConnections' }
+    const inventory = { capability, resourceId: 'platform-docker', allowService: true }
+    snapshot = {
+        ...ready,
+        entries: [{ ...ready.entries[0]!, grants: [inventory, ...requesting()] }],
+    }
+    apps = []
+    const post = spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json(pending, { status: 202 }),
+    )
+    const { button, unmount } = await mountCatalog()
+    try {
+        await waitFor(() => button('Install')?.disabled === false)
+        await act(async () => button('Install')!.click())
+        await waitFor(() => dialogButton('Approve and install')?.disabled === false)
+        expect(openDialog()!.textContent).toContain('Read Docker inventory')
+        expect(openDialog()!.textContent).toContain(
+            'For the Docker connection managed by the platform',
+        )
+        expect(openDialog()!.querySelector('button[role="combobox"]')).toBeNull()
+        expect(post).not.toHaveBeenCalled()
+
+        await act(async () => dialogButton('Approve and install')!.click())
+        await waitFor(() => post.mock.calls.length === 1)
+        expect(post).toHaveBeenCalledWith(
+            APP_CATALOG_INSTALL_PATH,
+            expect.objectContaining({
+                body: JSON.stringify({ ...selection, approval: [inventory, ...requesting()] }),
+            }),
+        )
+    } finally {
+        await unmount()
+        post.mockRestore()
+    }
+})
+
 test('approves all proxy hosts instead of selecting them', async () => {
     snapshot = {
         ...ready,
