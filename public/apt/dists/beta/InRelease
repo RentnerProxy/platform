@@ -7,8 +7,8 @@ Suite: beta
 Codename: beta
 Architectures: amd64 arm64
 Components: main
-Valid-Until: Mon, 04 Jan 2027 15:36:12 GMT
-Date: Mon, 30 Nov 2026 15:36:13 +0000
+Valid-Until: Mon, 11 Jan 2027 15:33:19 GMT
+Date: Mon, 07 Dec 2026 15:33:20 +0000
 MD5Sum:
  415aa3e3b92397363ac51b2d1715b62e             2669 main/binary-amd64/Packages
  bfbf6cf1a88422666705cb1ea1ce840a             1013 main/binary-amd64/Packages.gz
@@ -31,17 +31,17 @@ SHA512:
  1c8e13c1026c94924636859653eb514d64b86b3fb64b48618c62d3026283a3554f4e4a1da93b3b2ac60551fdc420d367ebd652814e6180d305a00db59a375352             1012 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEHDH7A2IKyeXyTyzwjhqMvhtoLLsFAmsNl+0ACgkQjhqMvhto
-LLvGVg//T/nXIdAaOhDUo21lOK9lPQ7DD1JWfqSxm5ZVlrvfJBcC+8clF1sKs5AT
-BzJj/Stzzccl+uyPfRF+ucVwes89gbun+pmfxkfwloahGjzy4yaqEMuc+8c+wtoD
-AOj8VWBWK9Eo29xOZjWvDusmGYqcstv/gKYbye2f7+SJ/yGY39exgjKZ7i043kde
-vB0oxe+hFn1Y50XAdJWkaJaJSO5lD2ccIVc5hFZ0iS2kdtlsAAi17rR+OejereSk
-hx1W3duz6RX7sLjs7YRzdjGFTM6z32VsD3zTU25jiWFMcOc9v+da2UscD1eg3DS2
-xwtlptbgdTf15crOSmARX1V7UV4x/9upHaCgDMeTf8KNvrbmLsISrcR3k3YkJ3oe
-VlL8GKMF4PF3QuZRlb+e6xwskkGaLMuUu8Nrxy2NfszcXfJhLqCMR1p1ezr+EERx
-QEsLaEAspB6Ak9KxOQsaGhcGrziUgKqsyM9F3TN9haauRXKyZ+T7MhNgrkYWLR2O
-hvQHz2TNDivfZzQrE0fdu8KsTRtD9T/oHT2nExcMSX1lcoo6WBRtvrXqRbheXG9n
-EjJTuAM7Qi5WKF8slGJjl2Y5zsIOJSHXWJ2AgpMISXQ05Y2Y/wSJRTqyeKWesrwS
-a5ukitxH4CcFBHMyFNTYeYieV0Q7hmAzRkFqmpVKBxdhl1DJho4=
-=6sgB
+iQIzBAEBCgAdFiEEHDH7A2IKyeXyTyzwjhqMvhtoLLsFAmsW0cAACgkQjhqMvhto
+LLvTFBAAtGd943UhDHQNh2Vx5I6/Z1hmjEcTTjLTILOmKQAhUU3nT36yUZ9nXb6w
+SDQGVVc8SSPKj9Nzsns9HbwjPLH9/g+jV9AYjNhufv9fXdIWYcQR/UKL5zMdaV1s
+HpkPrsDSWXWkRAMKXco8Oe70V2fNpRl9zH2j363E7R1nXlYMT6AHziE5bwiJw9n7
+xl4ytzhS28ylKudTe29ndrKl8SA121d/wxG1QKwLTmZQTnnn+nGG+SZAY6t7usIm
+1vlTHp3fHr1gM4rphQdCybTuXFVzTry0pAJZ/bxyarr+ZBPy+B0q36UUkyaE/MyL
+SO941ZvUwQ2me6wzvdFNbYxPhjzfbWSJ57joaMhSxS137zUYpN7F8rO423nBN7K5
+oMS0vhazLrBvCHbQrn5/ofZ9iA35PsqA6aZJla4xOZx3W6+aDLMWycJWOvhm3/vI
+s2qECt82le3GSDiXAKpwn6T2SMyA63aOfTCoa8RTm5cuQ7gAGDlFM8o4OuqkU5Ob
+eVIdFIgL3M4zLGEiHFGQmRJL/1KGvcbDhMehvgpKXdmtREyXEtiGK/pzyFllRqm0
+/UeRpQf06U2/xwzl2QEXX+sxOYAtqpFwieNwnnJ8NN+L0lo7inb3aSA38wLjNtnj
+QZEMqS7WvDwoJnMslDr8o/58bKroca7OKZ19tJq5EOPy36RpwGs=
+=+mLI
 -----END PGP SIGNATURE-----

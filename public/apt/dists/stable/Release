@@ -4,8 +4,8 @@ Suite: stable
 Codename: stable
 Architectures: amd64 arm64
 Components: main
-Valid-Until: Mon, 04 Jan 2027 15:36:12 GMT
-Date: Mon, 30 Nov 2026 15:36:13 +0000
+Valid-Until: Mon, 11 Jan 2027 15:33:19 GMT
+Date: Mon, 07 Dec 2026 15:33:20 +0000
 MD5Sum:
  d41d8cd98f00b204e9800998ecf8427e                0 main/binary-amd64/Packages
  7029066c27ac6f5ef18d660d5741979a               20 main/binary-amd64/Packages.gz
