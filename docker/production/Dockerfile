@@ -46,7 +46,7 @@ COPY --from=web-build /app/docker/web/static-assets.ts ./docker/web/static-asset
 COPY --from=web-build /app/docker/web/serve.ts ./docker/web/serve.ts
 COPY --from=web-build /app/docker/web/healthcheck.ts ./docker/web/healthcheck.ts
 
-FROM mirror.gcr.io/library/rust:1.100.0-alpine3.24 AS controller-dependencies
+FROM mirror.gcr.io/library/rust:1.100.1-alpine3.24 AS controller-dependencies
 
 WORKDIR /build
 RUN apk add --no-cache build-base cmake perl
