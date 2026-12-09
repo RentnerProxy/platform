@@ -88,7 +88,7 @@ RUN --mount=type=cache,id=rentnerproxy-cargo-registry,target=/usr/local/cargo/re
     install -D -m 0755 target/release/rentnerproxy-controller /out/rentnerproxy-controller; \
     rm -rf target
 
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS caddy-go-toolchain
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS caddy-go-toolchain
 
 # The builder supplies CADDY_VERSION so image updates also update the compiled binary.
 # Apply the reviewed reload-lifecycle backport to a verified upstream copy.
@@ -117,7 +117,7 @@ RUN bun --no-env-file /tmp/download-geoip.ts
 
 # Build pristine upstream CrowdSec with the managed SQLite backend and pinned
 # security dependencies; exclude its unused legacy PostgreSQL backend.
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS crowdsec-build
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS crowdsec-build
 ARG TARGETOS
 ARG TARGETARCH
 RUN apk add --no-cache build-base ca-certificates coreutils curl linux-headers pkgconf
@@ -126,7 +126,7 @@ COPY docker/tooling/buildinfo/verify.go /opt/verify-buildinfo.go
 RUN test "$(go env GOOS)/$(go env GOARCH)" = "$TARGETOS/$TARGETARCH" \
     && /bin/sh /opt/crowdsec-build/build.sh /out
 
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS gosu-build
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS gosu-build
 ARG TARGETOS
 ARG TARGETARCH
 RUN apk add --no-cache coreutils curl
