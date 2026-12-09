@@ -134,7 +134,7 @@ COPY docker/gosu/tooling/ /opt/gosu-build/
 RUN test "$(go env GOOS)/$(go env GOARCH)" = "$TARGETOS/$TARGETARCH" \
     && /bin/sh /opt/gosu-build/build.sh /out
 
-FROM ghcr.io/crowdsecurity/crowdsec:v1.8.2 AS crowdsec-assets
+FROM ghcr.io/crowdsecurity/crowdsec:v1.8.3 AS crowdsec-assets
 
 COPY docker/crowdsec/hub/data.sha256 /tmp/rentnerproxy-crowdsec-hub-data.sha256
 # Pinned Hub scenarios can fetch moving upstream lists. Use the revision selected by the manifest.
