@@ -689,6 +689,48 @@ test('the privileged workflow executes only trusted main with a repository-scope
     }
 })
 
+test('PR events request trusted maintenance without checking out code or passing PR data', async () => {
+    const request = YAML.parse(
+        await readFile(
+            new URL('../../../../../.github/workflows/pr-maintenance-request.yml', import.meta.url),
+            'utf8',
+        ),
+    ) as { name: string; on: unknown; permissions: unknown; jobs: Record<string, unknown> }
+    expect(request.on).toEqual({
+        pull_request: {
+            branches: ['main'],
+            types: [
+                'opened',
+                'reopened',
+                'synchronize',
+                'ready_for_review',
+                'edited',
+                'labeled',
+                'unlabeled',
+            ],
+        },
+    })
+    expect(request.permissions).toEqual({})
+    expect(Object.keys(request.jobs)).toEqual(['request'])
+    expect(request.jobs.request).toEqual({
+        name: 'Request maintenance from main',
+        if: "vars.PR_AUTOMATION_CLIENT_ID != ''",
+        'runs-on': 'ubuntu-latest',
+        'timeout-minutes': 1,
+        steps: [{ run: "echo 'PR maintenance requested.'" }],
+    })
+    const trusted = YAML.parse(
+        await readFile(
+            new URL('../../../../../.github/workflows/pr-maintenance.yml', import.meta.url),
+            'utf8',
+        ),
+    ) as { on: { workflow_run: { workflows: string[]; types: string[] } } }
+    expect(trusted.on).not.toHaveProperty('pull_request_target')
+    expect(trusted.on).not.toHaveProperty('pull_request')
+    expect(trusted.on.workflow_run.workflows).toContain(request.name)
+    expect(trusted.on.workflow_run.types).toEqual(['completed'])
+})
+
 test('the workflow skips completions that cannot make a pull request mergeable', async () => {
     const workflow = YAML.parse(
         await readFile(
@@ -708,6 +750,6 @@ test('the workflow skips completions that cannot make a pull request mergeable',
         expect(condition).toContain(skipped)
     // Main pushes and the schedule still run maintenance directly.
     expect(Object.keys(workflow.on)).toEqual(
-        expect.arrayContaining(['push', 'pull_request_target', 'workflow_run', 'schedule']),
+        expect.arrayContaining(['push', 'workflow_run', 'schedule']),
     )
 })
