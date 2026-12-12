@@ -3713,6 +3713,11 @@
             }
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "L’app Docker Discovery sta assumendo la gestione. Le modifiche alla configurazione e alla gestione degli host sono sospese.",
+                "app": "L’app Docker Discovery gestisce la sincronizzazione. Controlla le sorgenti attuali prima di attivarla.",
+                "appRestricted": "Apri l’app Docker Discovery per configurare la connessione o attivare la sincronizzazione. Qui puoi ancora sospendere la sincronizzazione, scollegare gli host dalla gestione o disconnettere la sorgente."
+            },
             "errors": {
                 "invalid_input": "Inserisci una configurazione valida per il rilevamento Docker.",
                 "conflict": "La sorgente è cambiata. Controlla i candidati attuali e riprova.",

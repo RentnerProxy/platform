@@ -37,6 +37,11 @@ import {
     appUpstreamProbeBatch,
 } from './contract.ts'
 import { readGrantedAppDockerInventory } from './docker-inventory.server.ts'
+import {
+    applyDiscoverySelection,
+    discoveryPlanInTransaction,
+    discoverySelection,
+} from './discovery-control.server.ts'
 import { replayAppRuntimeEventsInTransaction } from './events.server.ts'
 import { listAppProxyHosts, probeAppProxyUpstream } from './hosts.server.ts'
 import { probeAppProxyUpstreams } from './upstream-probes.server.ts'
@@ -225,6 +230,19 @@ export function executeAppRuntimeCall(
                     })
                 })
             }
+            case 'discoveryPlan':
+                return transact(async (transaction) =>
+                    json(await discoveryPlanInTransaction(transaction, credentials, signal)),
+                )
+            case 'discoveryApply':
+                return json(
+                    await applyDiscoverySelection(
+                        credentials,
+                        parseAppInput(discoverySelection, body),
+                        signal,
+                        appRuntimeTransaction,
+                    ),
+                )
             case 'dockerInventory':
                 return json(
                     await readGrantedAppDockerInventory(

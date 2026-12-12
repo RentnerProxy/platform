@@ -20,7 +20,13 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
         defaultValues: { endpoint: props.context.endpoint, acknowledgeRestore: false },
         onSubmit: async ({ value }) => {
             const endpoint = value.endpoint.trim()
-            if (props.pending || testing.current) return
+            if (
+                props.pending ||
+                testing.current ||
+                props.runtime.locked ||
+                !props.runtime.canConfigure
+            )
+                return
             if (!dockerEndpointSchema.safeParse(endpoint).success) {
                 toast.error(t('admin.dockerDiscovery.errors.invalid_input'), {
                     title: t('toast.titles.error'),
@@ -45,7 +51,8 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
     })
     const values = useStore(form.store, (state) => state.values)
     async function test() {
-        if (testing.current || props.pending) return
+        if (testing.current || props.pending || props.runtime.locked || !props.runtime.canConfigure)
+            return
         const endpoint = values.endpoint.trim()
         if (!dockerEndpointSchema.safeParse(endpoint).success) {
             toast.error(t('admin.dockerDiscovery.errors.invalid_input'), {
@@ -85,14 +92,16 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
             pending: props.pending || isTesting,
             testing: isTesting,
             canSave:
+                props.runtime.canConfigure &&
+                !props.runtime.locked &&
                 testedEndpoint === values.endpoint.trim() &&
                 (!props.context.restorePaused || values.acknowledgeRestore),
-            canToggleSynchronization:
+            canEnableSynchronization:
                 !props.pending &&
                 !isTesting &&
                 !props.runtime.locked &&
-                (!props.runtime.needsActivation ||
-                    (props.runtime.canEnable && values.endpoint.trim() === props.runtime.endpoint)),
+                props.runtime.canEnable &&
+                values.endpoint.trim() === props.runtime.endpoint,
         },
         handler: {
             test,
@@ -100,17 +109,32 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
                 if (!props.pending && !testing.current) props.onClose()
             },
             disconnect: () => {
-                if (!props.pending && !testing.current) runAction(() => props.onDisconnect())
+                if (
+                    !props.pending &&
+                    !testing.current &&
+                    !props.runtime.locked &&
+                    props.runtime.canDisconnect
+                )
+                    runAction(() => props.onDisconnect())
             },
-            toggleSynchronization: () => {
-                if (props.pending || testing.current || props.runtime.locked) return
-                if (props.runtime.needsActivation) {
-                    if (
-                        props.runtime.canEnable &&
-                        values.endpoint.trim() === props.runtime.endpoint
-                    )
-                        props.onEnable()
-                } else props.onDisable()
+            enable: () => {
+                if (
+                    !props.pending &&
+                    !testing.current &&
+                    !props.runtime.locked &&
+                    props.runtime.canEnable &&
+                    values.endpoint.trim() === props.runtime.endpoint
+                )
+                    props.onEnable()
+            },
+            disable: () => {
+                if (
+                    !props.pending &&
+                    !testing.current &&
+                    !props.runtime.locked &&
+                    props.runtime.canDisable
+                )
+                    props.onDisable()
             },
             retry: () => {
                 if (

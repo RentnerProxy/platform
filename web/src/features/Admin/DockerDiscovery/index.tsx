@@ -31,7 +31,7 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                                 <Code2 size={16} aria-hidden="true" />
                                 {t('admin.dockerDiscovery.actions.guide')}
                             </button>
-                            {state.canManage ? (
+                            {state.showConnection ? (
                                 <button
                                     type="button"
                                     onClick={handler.openConnection}
@@ -46,6 +46,11 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                     ) : undefined
                 }
             />
+            {state.ownershipNotice ? (
+                <p className="mb-4 rounded-xl border border-border bg-surface-raised p-3 text-sm text-ink-soft">
+                    {t(state.ownershipNotice)}
+                </p>
+            ) : null}
             {state.canView ? (
                 <DiscoveryTable
                     rows={state.overview?.rows ?? []}
@@ -63,7 +68,7 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                     description={t('errors.permission_denied')}
                 />
             )}
-            {state.canManage && state.connection ? (
+            {state.showConnection && state.connection ? (
                 <DiscoveryConnection
                     context={state.connection}
                     runtime={{
@@ -71,7 +76,10 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                         endpoint: state.overview?.snapshot?.configuration.settings.endpoint ?? '',
                         locked: state.locked,
                         needsActivation: state.needsActivation,
+                        canConfigure: state.canConfigure,
                         canEnable: state.canEnable,
+                        canDisable: state.canDisable,
+                        canDisconnect: state.canDisconnect,
                         canRetry: state.canRetry,
                         showRetry: state.showRetry,
                         appliedStatus:
@@ -105,7 +113,7 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                 />
             ) : null}
             <ConfirmDialog
-                open={state.canManage && state.confirmation !== null}
+                open={state.canChange && state.confirmation !== null}
                 onOpenChange={handler.closeConfirmation}
                 isPending={state.busy}
                 onConfirm={handler.confirm}

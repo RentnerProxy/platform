@@ -3376,6 +3376,11 @@
             "downloadFailed": "The report could not be downloaded. Check your permissions and try again."
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "The Docker Discovery app is taking over. Configuration and host management changes are paused.",
+                "app": "The Docker Discovery app owns synchronization. Review the current sources before enabling it.",
+                "appRestricted": "Open the Docker Discovery app to configure the connection or enable synchronization. You can still pause synchronization, detach hosts or disconnect here."
+            },
             "errors": {
                 "invalid_input": "Enter a valid Docker discovery configuration.",
                 "conflict": "The source changed. Review the current candidates and try again.",

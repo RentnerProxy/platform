@@ -617,9 +617,15 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
         Method::POST => HttpMethod::Post,
         _ => return Err(Problem::Route),
     };
-    if method == HttpMethod::Get && uri.path() == "/platform/v1/docker-inventory" {
+    if matches!(
+        (method, uri.path()),
+        (
+            HttpMethod::Get,
+            "/platform/v1/docker-inventory" | "/platform/v1/docker-discovery/plan"
+        ) | (HttpMethod::Post, "/platform/v1/docker-discovery/apply")
+    ) {
         return Ok(Operation {
-            json: false,
+            json: method == HttpMethod::Post,
             events: false,
         });
     }
@@ -631,6 +637,31 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
         json: descriptor.request.is_some(),
         events: descriptor.event.is_some(),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn discovery_control_only_accepts_the_exact_methods_and_paths() {
+    let plan = "/platform/v1/docker-discovery/plan";
+    let apply = "/platform/v1/docker-discovery/apply";
+    let read = Request::get(plan).body(()).unwrap();
+    assert!(matches!(
+        operation(&read),
+        Ok(Operation { json: false, .. })
+    ));
+    let write = Request::post(apply).body(()).unwrap();
+    assert!(matches!(
+        operation(&write),
+        Ok(Operation { json: true, .. })
+    ));
+    for request in [
+        Request::get(apply),
+        Request::post(plan),
+        Request::post(format!("{apply}/")),
+        Request::get(format!("{plan}?id=other")),
+    ] {
+        assert!(operation(&request.body(()).unwrap()).is_err());
+    }
 }
 
 #[cfg(test)]

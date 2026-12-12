@@ -275,24 +275,18 @@ export async function lockAppRuntimeUserPolicy(transaction: AuthTransaction): Pr
     )
 }
 
-async function resolveAppRuntimeSession(transaction: AuthTransaction, sessionId: string) {
-    const [sessionOwner] = await transaction
-        .select({ userId: sessions.userId })
-        .from(sessions)
-        .where(eq(sessions.id, sessionId))
-    if (!sessionOwner) throw new AppRuntimeAuthorityError('unauthorized')
-
+/** Callers hold the policy lock before pinning the user and assigned roles. */
+export async function lockAppRuntimeActor(transaction: AuthTransaction, userId: string) {
     // Lock in the same order as authentication updates and session revocation.
     const [user] = await transaction
         .select({ status: users.status, oidcProviderId: users.oidcProviderId })
         .from(users)
-        .where(eq(users.id, sessionOwner.userId))
+        .where(eq(users.id, userId))
         .for('share')
-    if (user?.status !== 'active') throw new AppRuntimeAuthorityError('unauthorized')
     const roleRows = await transaction
         .select({ roleId: userRoles.roleId })
         .from(userRoles)
-        .where(eq(userRoles.userId, sessionOwner.userId))
+        .where(eq(userRoles.userId, userId))
         .orderBy(asc(userRoles.roleId))
     const roleIds = roleRows.map(({ roleId }) => roleId)
     // Role editing takes an exclusive row lock before rewriting its permissions.
@@ -303,6 +297,18 @@ async function resolveAppRuntimeSession(transaction: AuthTransaction, sessionId:
             .where(inArray(roles.id, roleIds))
             .orderBy(asc(roles.id))
             .for('share')
+    return { user, roleIds }
+}
+
+async function resolveAppRuntimeSession(transaction: AuthTransaction, sessionId: string) {
+    const [sessionOwner] = await transaction
+        .select({ userId: sessions.userId })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+    if (!sessionOwner) throw new AppRuntimeAuthorityError('unauthorized')
+
+    const { user, roleIds } = await lockAppRuntimeActor(transaction, sessionOwner.userId)
+    if (user?.status !== 'active') throw new AppRuntimeAuthorityError('unauthorized')
     const [session] = await transaction
         .select()
         .from(sessions)

@@ -3679,6 +3679,11 @@
             }
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "De Docker Discovery-app neemt het beheer over. Wijzigingen aan de configuratie en het hostbeheer zijn tijdelijk gepauzeerd.",
+                "app": "De Docker Discovery-app beheert de synchronisatie. Controleer de huidige bronnen voordat je die inschakelt.",
+                "appRestricted": "Open de Docker Discovery-app om de verbinding in te stellen of synchronisatie in te schakelen. Hier kun je de synchronisatie nog steeds pauzeren, hosts loskoppelen of de verbinding verbreken."
+            },
             "errors": {
                 "invalid_input": "Voer een geldige configuratie voor Docker-detectie in.",
                 "conflict": "De bron is gewijzigd. Controleer de huidige kandidaten en probeer opnieuw.",

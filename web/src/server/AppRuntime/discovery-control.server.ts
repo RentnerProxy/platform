@@ -1,0 +1,205 @@
+import '@tanstack/react-start/server-only'
+import { z } from 'zod'
+import { APP_DOCKER_CONNECTION_ID } from '@/config/docker-discovery.config.ts'
+import { PROXY_LIVE_TOPICS } from '@/config/realtime.config.ts'
+import { discoveryBindings } from '@/server/Admin/DockerDiscovery/discovery-handoff.server.ts'
+import {
+    discoveryEndpointHash,
+    discoveryHash,
+    discoverySyncEnabled,
+} from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
+import {
+    acknowledgeDiscoveryApply,
+    prepareDiscoveryCycle,
+    reconcileDiscoveryInTransaction,
+} from '@/server/Admin/DockerDiscovery/discovery-reconcile.server.ts'
+import { readDiscoveryRegistry } from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
+import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
+import { dockerDiscoveryController } from '@/server/Controller/docker-discovery.server.ts'
+import {
+    readLegacyFeatureOwnerInTransaction,
+    shareLegacyFeatureDomain,
+} from '@/server/LegacyHandoff/ownership.server.ts'
+import { lockProxyRuntimeSettings } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
+import { reconcileProxyConfigurationService } from '@/server/ProxyRuntime/proxy-runtime.service.ts'
+import { publishApplicationChange } from '@/server/WebSockets/applicationChanges.ts'
+import { markDiscoveryReconciliation } from '@/server/WebSockets/committedChanges.ts'
+import { requireDiscoveryService } from './discovery-authority.server.ts'
+import { lockAppRuntimeActor, lockAppRuntimeUserPolicy } from './authority.server.ts'
+import { AppRuntimeAuthorityError, type AppRuntimeCredentials } from './Types/authority.types.ts'
+
+const hash = z.string().regex(/^[a-f0-9]{64}$/u)
+export const discoverySelection = z.strictObject({
+    revision: z.number().int().min(0).max(4_294_967_295),
+    previewToken: hash,
+    keys: z
+        .array(hash)
+        .max(16)
+        .refine((keys) => new Set(keys).size === keys.length),
+})
+
+/** Hold the installation lock before the domain and runtime locks, including on receipt retry. */
+async function admit(
+    transaction: AuthTransaction,
+    credentials: AppRuntimeCredentials,
+    write: boolean,
+) {
+    const principal = await requireDiscoveryService(transaction, credentials)
+    await shareLegacyFeatureDomain(transaction, 'docker-discovery')
+    const owner = await readLegacyFeatureOwnerInTransaction(transaction, 'docker-discovery')
+    if (owner.owner !== 'app' || owner.installationId !== principal.identity.installationId)
+        throw new AppRuntimeAuthorityError('forbidden')
+    if (write) {
+        await lockProxyRuntimeSettings(transaction)
+        markDiscoveryReconciliation(transaction)
+    }
+    return {
+        digest: owner.digest,
+        assertLive() {
+            if (principal.expiresAt.getTime() <= Date.now())
+                throw new AppRuntimeAuthorityError('unauthorized')
+        },
+        token(previewToken: string) {
+            return discoveryHash([
+                owner.digest,
+                principal.identity.generation,
+                principal.authorizationEpoch.toString(),
+                previewToken,
+            ])
+        },
+    }
+}
+
+async function observation(transaction: AuthTransaction, signal: AbortSignal) {
+    const registry = await readDiscoveryRegistry(transaction)
+    if (!discoverySyncEnabled(registry) || !registry.actorUserId) return null
+    const snapshot = await dockerDiscoveryController.status(signal)
+    const endpoint = snapshot.configuration.settings.endpoint
+    if (
+        !endpoint ||
+        !snapshot.configuration.settings.enabled ||
+        snapshot.stale ||
+        snapshot.error ||
+        snapshot.status !== 'ready' ||
+        snapshot.configuration.revision !== registry.connectorRevision ||
+        discoveryEndpointHash(endpoint) !== registry.endpointHash
+    )
+        return null
+    return { registry, snapshot, endpoint }
+}
+
+/** Rehydrate the installation's complete binding ledger and only the eligible source identities. */
+export async function discoveryPlanInTransaction(
+    transaction: AuthTransaction,
+    credentials: AppRuntimeCredentials,
+    signal: AbortSignal,
+) {
+    const authority = await admit(transaction, credentials, false)
+    const current = await observation(transaction, signal)
+    authority.assertLive()
+    if (!current) return { state: 'paused', digest: authority.digest }
+    const { registry, snapshot, endpoint } = current
+    const { plan, pending } = await prepareDiscoveryCycle(transaction, registry, snapshot)
+    authority.assertLive()
+    return {
+        state: 'active',
+        digest: authority.digest,
+        connectionId: APP_DOCKER_CONNECTION_ID,
+        connectorRevision: snapshot.configuration.revision,
+        endpointHash: registry.endpointHash,
+        endpointKind: endpoint.startsWith('unix:') ? 'unix' : 'origin',
+        revision: registry.revision,
+        previewToken: authority.token(plan.previewToken),
+        bindings: discoveryBindings(registry),
+        candidates: plan.changes.map(({ key, candidate, host }) => ({
+            key,
+            sourceId: candidate.sourceId,
+            hostId: host?.id ?? null,
+        })),
+        pending,
+    }
+}
+
+/** A provider may select a bounded sequence of sources. Every host field comes from a new plan. */
+export async function applyDiscoverySelection(
+    credentials: AppRuntimeCredentials,
+    selection: z.infer<typeof discoverySelection>,
+    signal: AbortSignal,
+    transact: <T>(
+        deadline: AbortSignal,
+        run: (transaction: AuthTransaction) => Promise<T>,
+    ) => Promise<T>,
+) {
+    const result = await transact(signal, async (transaction) => {
+        // Keep user/role changes out of the whole admitted batch, in the same order as
+        // delegated app calls. A simultaneous re-approval must start with another plan.
+        await lockAppRuntimeUserPolicy(transaction)
+        const { actorUserId } = await readDiscoveryRegistry(transaction)
+        if (actorUserId) await lockAppRuntimeActor(transaction, actorUserId)
+        const authority = await admit(transaction, credentials, true)
+        const current = await observation(transaction, signal)
+        if (
+            !current ||
+            current.registry.actorUserId !== actorUserId ||
+            selection.revision !== current.registry.revision
+        )
+            throw new AppRuntimeAuthorityError('conflict')
+        const { registry, snapshot } = current
+        const progress = { afterKey: null, attempted: 0 }
+        await reconcileDiscoveryInTransaction(
+            transaction,
+            registry,
+            snapshot,
+            progress,
+            ({ plan, pending }) => {
+                if (
+                    authority.token(plan.previewToken) !== selection.previewToken ||
+                    (!selection.keys.length && !pending)
+                )
+                    throw new AppRuntimeAuthorityError('conflict')
+                const allowed = new Map(plan.changes.map((change) => [change.key, change]))
+                return selection.keys.map((key) => {
+                    const change = allowed.get(key)
+                    if (!change) throw new AppRuntimeAuthorityError('conflict')
+                    return change
+                })
+            },
+        )
+        // A new scan can arrive while a batch waits on a host lock. Roll back the entire
+        // transaction if the controller no longer stands behind the selected observations.
+        if (
+            progress.attempted &&
+            discoveryHash(await dockerDiscoveryController.status(signal)) !==
+                discoveryHash(snapshot)
+        )
+            throw new AppRuntimeAuthorityError('conflict')
+        authority.assertLive()
+        return {
+            attempted: progress.attempted,
+            revision: registry.revision,
+            pending: registry.runtimeStatus === 'pending',
+            denied: registry.error === 'authorization_required',
+        }
+    })
+    if (result.denied) throw new AppRuntimeAuthorityError('forbidden')
+    if (!result.pending) return { attempted: result.attempted, pending: false }
+    // Applying a saved desired state requires no SQL lock. A lost reply leaves a durable
+    // pending receipt that a later generation can settle without creating a second host.
+    const applied = (await reconcileProxyConfigurationService()) === 'applied'
+    if (applied) {
+        // The global proxy apply can outlast the gateway request or its client. Give only
+        // the fenced receipt its own budget after the host transaction committed.
+        await transact(AbortSignal.timeout(5_000), async (transaction) => {
+            const authority = await admit(transaction, credentials, true)
+            await acknowledgeDiscoveryApply(transaction, result.revision)
+            authority.assertLive()
+        })
+    }
+    publishApplicationChange([
+        ...PROXY_LIVE_TOPICS,
+        'docker-discovery',
+        'forward-auth',
+        'audit-logs',
+    ])
+    return { attempted: result.attempted, pending: !applied }
+}

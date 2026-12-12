@@ -7,6 +7,7 @@ test('management protects activation previews, actors, revisions, detachment and
         import assert from 'node:assert/strict'
         import { mock } from 'bun:test'
         import { PERMISSIONS } from './config/permissions.config.ts'
+        import { AppRuntimeAuthorityError } from './server/AppRuntime/Types/authority.types.ts'
         import { AuthDomainError } from './server/Auth/Core/errors.server.ts'
         import { discoveryRegistry, discoverySnapshot, discoveredHost } from './tests/Helpers/discoveryFixture.ts'
         const DISCOVERY_ACTOR = ${JSON.stringify(DISCOVERY_ACTOR)}
@@ -18,6 +19,13 @@ test('management protects activation previews, actors, revisions, detachment and
         let writeFails = false
         let transactionDenied = false
         let rateLimited = false
+        let discoveryOwner = { owner: 'platform' }
+        let ownerAfterLock = null
+        let liveGeneration = 2
+        let serviceGrant = true
+        const appPage = { installationId: 'official-discovery', generation: 2, route: 'overview' }
+        const identity = { appId: 'rentnerproxy.docker-discovery', installationId: appPage.installationId, generation: 2, uid: 1001 }
+        const locks = []
         const audits = []
         const writes = []
         async function permission(key, transactional = false) {
@@ -30,10 +38,31 @@ test('management protects activation previews, actors, revisions, detachment and
             const before = structuredClone(registry)
             try { return await operation({}) } catch (error) { registry = before; throw error }
         } }) }))
-        mock.module('./server/ProxyRuntime/proxy-runtime-settings.ts', () => ({ lockProxyRuntimeSettings: async () => {} }))
-        mock.module('./server/Admin/DockerDiscovery/discovery-ownership.server.ts', () => ({
-            lockDiscoveryWriter: async () => true,
-            platformOwnsDiscovery: async () => true,
+        mock.module('./server/ProxyRuntime/proxy-runtime-settings.ts', () => ({
+            lockProxyRuntimeSettings: async () => { locks.push('runtime') },
+        }))
+        mock.module('./server/LegacyHandoff/ownership.server.ts', () => ({
+            readLegacyFeatureOwnerInTransaction: async () => discoveryOwner,
+            shareLegacyFeatureDomain: async () => {
+                locks.push('domain')
+                if (ownerAfterLock) discoveryOwner = ownerAfterLock
+            },
+            withSettledPlatformOwnedLegacyFeature: async (_tx, _domain, run) => {
+                locks.push('legacy-writer')
+                return discoveryOwner.owner === 'platform' ? { owned: true, value: await run() } : { owned: false }
+            },
+        }))
+        mock.module('./server/AppRuntime/authority.server.ts', () => ({
+            readAppRuntimeLiveServiceInTransaction: async () =>
+                liveGeneration === null ? null : { principal: { identity: { ...identity, generation: liveGeneration } } },
+        }))
+        mock.module('./server/AppRuntime/discovery-authority.server.ts', () => ({
+            requireDiscoveryService: async (_tx, credentials) => {
+                locks.push('authority')
+                assert.deepEqual(credentials.identity, identity)
+                if (!serviceGrant) throw new AppRuntimeAuthorityError('forbidden')
+                return { identity }
+            },
         }))
         mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({ readProxyRuntimeSnapshot: async () => assert.fail('management must not apply runtime state') }))
         mock.module('./server/Valkey/rate-limiter.service.ts', () => ({ consumeRateLimit: async () => {
@@ -170,6 +199,67 @@ test('management protects activation previews, actors, revisions, detachment and
         assert.deepEqual(await service.changeDiscoveryService({ expectedRevision: 1, action: 'enable', previewToken: linked.previewToken }), {revision: 2})
         assert.equal(registry.enabled, true)
         assert.equal(registry.actorUserId, DISCOVERY_ACTOR)
+        const committed = { owner: 'app', installationId: appPage.installationId }
+        const disable = { expectedRevision: 2, action: 'disable' }
+        discoveryOwner = { ...committed, owner: 'handoff' }
+        assert.equal((await service.getDiscoveryOverviewService(appPage)).management.ownership, 'handoff')
+        assert.equal((await service.getDiscoveryOverviewService(appPage)).management.canConfigure, false)
+        for (const action of ['disable', 'detach', 'disconnect', 'retry'])
+            await assert.rejects(service.changeDiscoveryService({ ...disable, action, ...(action === 'detach' && { key: discoverySourceKey(endpoint, sourceId) }) }, appPage), /conflict/)
+        await assert.rejects(service.inspectDiscoveryService({ endpoint }, appPage), /conflict/)
+
+        discoveryOwner = committed
+        const admin = await service.getDiscoveryOverviewService()
+        assert.equal(admin.management.ownership, 'app')
+        assert.equal(admin.management.canConfigure, false)
+        assert.equal(admin.management.enabled, true)
+        const retry = { expectedRevision: 2, action: 'retry' }
+        const currentConnection = { ...connection, expectedRevision: 2, connectorRevision: snapshot.configuration.revision }
+        for (const page of [undefined, {...appPage, generation: 1}, {...appPage, installationId: 'another-installation'}]) {
+            await assert.rejects(service.changeDiscoveryService(retry, page), /conflict/)
+            await assert.rejects(service.connectDiscoveryService(currentConnection, page), /conflict/)
+            await assert.rejects(service.inspectDiscoveryService({ endpoint }, page), /conflict/)
+        }
+        serviceGrant = false
+        assert.equal((await service.getDiscoveryOverviewService(appPage)).management.canConfigure, false)
+        await assert.rejects(service.changeDiscoveryService(retry, appPage), /conflict/)
+        serviceGrant = true
+        assert.equal((await service.getDiscoveryOverviewService(appPage)).management.canConfigure, true)
+        locks.length = 0
+        ownerAfterLock = { ...committed, owner: 'handoff' }
+        await assert.rejects(service.changeDiscoveryService(retry, appPage), /conflict/)
+        assert.deepEqual(locks, ['authority', 'domain'])
+        ownerAfterLock = null
+        discoveryOwner = committed
+        locks.length = 0
+        await service.inspectDiscoveryService({ endpoint }, appPage)
+        assert.deepEqual(locks, ['authority', 'domain', 'runtime'])
+
+        liveGeneration = null
+        const offline = (await service.getDiscoveryOverviewService(appPage)).management
+        assert.equal(offline.canConfigure, false)
+        assert.equal(offline.enabled, false)
+        assert.equal(offline.synchronizationRequested, true)
+        locks.length = 0
+        assert.deepEqual(await service.changeDiscoveryService(disable), { revision: 3 })
+        assert.equal(registry.actorUserId, null)
+        assert.deepEqual(locks, ['domain', 'runtime'])
+        const enable = { expectedRevision: 3, action: 'enable', previewToken: (await service.getDiscoveryOverviewService()).previewToken }
+        await assert.rejects(service.changeDiscoveryService(enable, appPage), /conflict/)
+        liveGeneration = 2
+        grants.delete(PERMISSIONS.PROXY_HOSTS_APPLY)
+        await assert.rejects(service.changeDiscoveryService(enable, appPage), /permission/)
+        grants.add(PERMISSIONS.PROXY_HOSTS_APPLY)
+        assert.deepEqual(await service.changeDiscoveryService(enable, appPage), { revision: 4 })
+        assert.equal(registry.actorUserId, DISCOVERY_ACTOR)
+
+        liveGeneration = null
+        const detach = { expectedRevision: 4, action: 'detach', key: discoverySourceKey(endpoint, sourceId) }
+        assert.deepEqual(await service.changeDiscoveryService(detach), { revision: 5 })
+        assert.equal(registry.owners[0].state, 'detached')
+        assert.deepEqual(await service.changeDiscoveryService({ expectedRevision: 5, action: 'disconnect' }), { revision: 6 })
+        assert.equal(registry.enabled, false)
+        assert.equal(registry.owners[0].hostId, DISCOVERY_HOST)
         assert.equal(audits.some(event => event.result === 'failure'), true)
         assert.equal(JSON.stringify(audits).includes('unix:'), false)
         assert.equal(JSON.stringify(audits).includes('http://'), false)
@@ -190,6 +280,6 @@ test('management protects activation previews, actors, revisions, detachment and
     expect(JSON.parse(result.stdout.toString())).toEqual({
         protected: true,
         uncertainWriteBlocked: true,
-        writes: 2,
+        writes: 3,
     })
 })

@@ -3728,6 +3728,11 @@
             }
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "Aplikacja Docker Discovery przejmuje zarządzanie. Zmiany konfiguracji i zarządzania hostami zostały wstrzymane.",
+                "app": "Aplikacja Docker Discovery zarządza synchronizacją. Sprawdź bieżące źródła przed jej włączeniem.",
+                "appRestricted": "Otwórz aplikację Docker Discovery, aby skonfigurować połączenie lub włączyć synchronizację. Tutaj nadal możesz wstrzymać synchronizację, odłączyć hosty od zarządzania lub rozłączyć połączenie."
+            },
             "errors": {
                 "invalid_input": "Wprowadź prawidłową konfigurację wykrywania Dockera.",
                 "conflict": "Źródło uległo zmianie. Sprawdź aktualnych kandydatów i spróbuj ponownie.",

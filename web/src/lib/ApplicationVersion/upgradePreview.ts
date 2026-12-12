@@ -29,6 +29,23 @@ export function evaluateUpgradePreview(
     local: readonly LocalBuiltInFeature[],
     apps: readonly UpgradePreviewApp[] | null,
 ): Exclude<ApplicationUpgradePreview, { readonly status: 'forbidden' | 'unavailable' }> {
+    // The provider requires the target's private Discovery broker. Older images can
+    // run the inventory UI but would leave an existing handoff with no writer.
+    const discovery = transitions.find(({ domain }) => domain === 'docker-discovery')
+    if (
+        apps &&
+        discovery &&
+        local.some(
+            ({ domain, ownership }) =>
+                domain === discovery.domain && ownership.owner !== 'platform',
+        )
+    ) {
+        apps = apps.map((app) =>
+            app.appId === 'rentnerproxy.docker-discovery' && !discovery.apps.includes(app.appId)
+                ? Object.assign({}, app, { target: 'incompatible' as const })
+                : app,
+        )
+    }
     const issues: UpgradePreviewIssue[] = []
     let undecided = apps === null || apps.some((app) => app.target === 'unknown')
     for (const app of apps ?? []) {

@@ -16,8 +16,16 @@ export default function DiscoveryConnection(props: DiscoveryConnectionProps) {
             open
             onOpenChange={handler.close}
             closeDisabled={state.pending}
-            title={t('admin.dockerDiscovery.connection.title')}
-            description={t('admin.dockerDiscovery.connection.description')}
+            title={t(
+                props.runtime.canConfigure
+                    ? 'admin.dockerDiscovery.connection.title'
+                    : 'admin.dockerDiscovery.runtime.title',
+            )}
+            description={
+                props.runtime.canConfigure
+                    ? t('admin.dockerDiscovery.connection.description')
+                    : undefined
+            }
             footer={
                 <>
                     <ModalCancelButton
@@ -25,11 +33,13 @@ export default function DiscoveryConnection(props: DiscoveryConnectionProps) {
                         onClick={handler.close}
                         disabled={state.pending}
                     />
-                    <ModalSaveButton
-                        form={state.formId}
-                        isPending={state.pending}
-                        disabled={state.pending || !state.canSave}
-                    />
+                    {props.runtime.canConfigure ? (
+                        <ModalSaveButton
+                            form={state.formId}
+                            isPending={state.pending}
+                            disabled={state.pending || !state.canSave}
+                        />
+                    ) : null}
                 </>
             }
         >
@@ -42,18 +52,26 @@ export default function DiscoveryConnection(props: DiscoveryConnectionProps) {
                         {t(`admin.dockerDiscovery.connector.${props.runtime.status}`)}
                     </output>
                     <div className="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            disabled={!state.canToggleSynchronization}
-                            onClick={handler.toggleSynchronization}
-                            className={buttonClassName('secondary')}
-                        >
-                            {t(
-                                props.runtime.needsActivation
-                                    ? 'admin.dockerDiscovery.actions.enable'
-                                    : 'admin.dockerDiscovery.actions.disable',
-                            )}
-                        </button>
+                        {props.runtime.canConfigure && props.runtime.needsActivation ? (
+                            <button
+                                type="button"
+                                disabled={!state.canEnableSynchronization}
+                                onClick={handler.enable}
+                                className={buttonClassName('secondary')}
+                            >
+                                {t('admin.dockerDiscovery.actions.enable')}
+                            </button>
+                        ) : null}
+                        {props.runtime.canDisable ? (
+                            <button
+                                type="button"
+                                disabled={state.pending || props.runtime.locked}
+                                onClick={handler.disable}
+                                className={buttonClassName('secondary')}
+                            >
+                                {t('admin.dockerDiscovery.actions.disable')}
+                            </button>
+                        ) : null}
                         {props.runtime.showRetry && props.runtime.canRetry ? (
                             <button
                                 type="button"
@@ -66,7 +84,7 @@ export default function DiscoveryConnection(props: DiscoveryConnectionProps) {
                             </button>
                         ) : null}
                     </div>
-                    {props.runtime.status === 'paused' ? (
+                    {props.runtime.canConfigure && props.runtime.status === 'paused' ? (
                         <p className="m-0 w-full text-sm text-muted">
                             {t('admin.dockerDiscovery.runtime.restorePaused')}
                         </p>
@@ -77,34 +95,44 @@ export default function DiscoveryConnection(props: DiscoveryConnectionProps) {
                         </p>
                     ) : null}
                 </fieldset>
-                <form.Field name="endpoint">
-                    {(field) => (
-                        <TextInput
-                            id={`${state.formId}-endpoint`}
-                            name={field.name}
-                            label={t('admin.dockerDiscovery.connection.endpoint')}
-                            inputMode="url"
-                            autoComplete="off"
-                            required
-                            maxLength={512}
-                            placeholder={t('admin.dockerDiscovery.connection.endpointPlaceholder')}
-                            value={field.state.value}
-                            onValueChange={field.handleChange}
-                            onBlur={field.handleBlur}
+                {props.runtime.canConfigure ? (
+                    <>
+                        <form.Field name="endpoint">
+                            {(field) => (
+                                <TextInput
+                                    id={`${state.formId}-endpoint`}
+                                    name={field.name}
+                                    label={t('admin.dockerDiscovery.connection.endpoint')}
+                                    inputMode="url"
+                                    autoComplete="off"
+                                    required
+                                    maxLength={512}
+                                    placeholder={t(
+                                        'admin.dockerDiscovery.connection.endpointPlaceholder',
+                                    )}
+                                    value={field.state.value}
+                                    onValueChange={field.handleChange}
+                                    onBlur={field.handleBlur}
+                                    disabled={state.pending}
+                                    validationMode="external"
+                                />
+                            )}
+                        </form.Field>
+                        <button
+                            type="button"
+                            onClick={() => void handler.test()}
                             disabled={state.pending}
-                            validationMode="external"
-                        />
-                    )}
-                </form.Field>
-                <button
-                    type="button"
-                    onClick={() => void handler.test()}
-                    disabled={state.pending}
-                    className="min-h-10 justify-self-start rounded-xl border border-border bg-surface-raised px-4 text-sm font-bold text-ink-soft hover:bg-surface-hover disabled:opacity-50"
-                >
-                    {t(state.testing ? 'common.working' : 'admin.dockerDiscovery.connection.test')}
-                </button>
-                {props.context.connected ? (
+                            className="min-h-10 justify-self-start rounded-xl border border-border bg-surface-raised px-4 text-sm font-bold text-ink-soft hover:bg-surface-hover disabled:opacity-50"
+                        >
+                            {t(
+                                state.testing
+                                    ? 'common.working'
+                                    : 'admin.dockerDiscovery.connection.test',
+                            )}
+                        </button>
+                    </>
+                ) : null}
+                {props.runtime.canDisconnect ? (
                     <button
                         type="button"
                         onClick={handler.disconnect}
@@ -114,7 +142,7 @@ export default function DiscoveryConnection(props: DiscoveryConnectionProps) {
                         {t('admin.dockerDiscovery.actions.disconnect')}
                     </button>
                 ) : null}
-                {props.context.restorePaused ? (
+                {props.runtime.canConfigure && props.context.restorePaused ? (
                     <form.Field name="acknowledgeRestore">
                         {(field) => (
                             <OptionToggle

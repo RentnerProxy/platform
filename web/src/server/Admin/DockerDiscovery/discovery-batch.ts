@@ -6,19 +6,21 @@ import type { DiscoveryPlan } from './Types/discovery-plan.types.ts'
 export async function runDiscoveryBatch(
     changes: DiscoveryPlan['changes'],
     previous: DiscoveryRegistry['results'],
-    afterKey: string | null,
+    afterKey: string | null | undefined,
     attempt: (
         change: DiscoveryPlan['changes'][number],
     ) => Promise<DiscoveryRegistry['results'][number]['error'] | null>,
     now: () => number = Date.now,
 ) {
-    const sorted = changes.toSorted((a, b) => a.key.localeCompare(b.key))
-    const next = afterKey === null ? 0 : sorted.findIndex((change) => change.key > afterKey)
+    // The provider sends its own ordered selection, including any wrap around the cursor.
+    const sorted =
+        afterKey === undefined ? changes : changes.toSorted((a, b) => a.key.localeCompare(b.key))
+    const next = afterKey == null ? 0 : sorted.findIndex((change) => change.key > afterKey)
     const start = next < 0 ? 0 : next
     const batch = [...sorted.slice(start), ...sorted.slice(0, start)].slice(0, 16)
     const results = new Map(previous.map((result) => [result.key, result]))
-    const deadline = now() + 10_000
-    let cursor = afterKey
+    const deadline = now() + (afterKey === undefined ? 5_000 : 10_000)
+    let cursor = afterKey ?? null
     let attempted = 0
     for (const change of batch) {
         if (now() >= deadline) break

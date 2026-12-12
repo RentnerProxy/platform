@@ -14,6 +14,7 @@ import {
     appRuntimePendingSecrets,
     appRuntimeRolePermissions,
     appRuntimeSecrets,
+    legacyFeatureHandoffs,
     legacyFeatureHandoffRefusals,
     legacyFeatureHandoffRequests,
     roles,
@@ -44,6 +45,7 @@ import {
     appProviderProfilesSchema,
     appProviderRegistrationsSchema,
 } from './contract.ts'
+import { requireDiscoveryService } from './discovery-authority.server.ts'
 import {
     AppRuntimeAuthorityError,
     type AppRuntimeGrant,
@@ -297,6 +299,16 @@ export async function activateAppRuntimeGenerationInTransaction(
         throw new AppRuntimeAuthorityError('conflict')
     assertLeaseDeadline(leaseExpiresAt, now)
     const { installationId, generation } = identity
+    // Handoff requests take the installation lock before they can change its journal.
+    const [discoveryHandoff] = await transaction
+        .select({ state: legacyFeatureHandoffs.state })
+        .from(legacyFeatureHandoffs)
+        .where(
+            and(
+                eq(legacyFeatureHandoffs.domain, 'docker-discovery'),
+                eq(legacyFeatureHandoffs.installationId, installationId),
+            ),
+        )
     if (candidate.pendingGrants !== null)
         await publishAppRuntimeGrants(transaction, installationId, candidate.pendingGrants)
     await applyPendingSecrets(transaction, identity)
@@ -319,6 +331,16 @@ export async function activateAppRuntimeGenerationInTransaction(
                 eq(appRuntimeGenerations.generation, generation),
             ),
         )
+    if (discoveryHandoff) {
+        // Check the candidate's live service authority. A failure rolls back the grant and
+        // generation changes together, including when there was no active generation.
+        try {
+            await requireDiscoveryService(transaction, { identity })
+        } catch (error) {
+            if (!(error instanceof AppRuntimeAuthorityError)) throw error
+            throw new AppRuntimeAuthorityError('conflict')
+        }
+    }
     await transaction
         .delete(appRuntimeDelegations)
         .where(

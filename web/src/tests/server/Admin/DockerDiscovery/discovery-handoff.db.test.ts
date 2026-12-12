@@ -1,12 +1,16 @@
 import { afterEach, beforeAll, expect, mock, spyOn } from 'bun:test'
 import { eq, inArray } from 'drizzle-orm'
 import {
+    appRuntimeGenerations,
+    appRuntimeGrants,
     appRuntimeInstallations,
     legacyFeatureHandoffParts,
     legacyFeatureHandoffs,
+    proxyHosts,
     systemSettings,
 } from '@/db/schema.ts'
 import {
+    discoveryCandidate,
     discoveryRegistry,
     discoverySnapshot,
     DISCOVERY_HOST,
@@ -52,10 +56,24 @@ import {
 } from '@/server/LegacyHandoff/journal.server.ts'
 import { createLegacyFeatureWorkerGate } from '@/server/LegacyHandoff/worker-admission.server.ts'
 import { signalLegacyFeatureOwnership } from '@/server/LegacyHandoff/ownership-signal.server.ts'
+import {
+    APP_DOCKER_CONNECTION_ID,
+    APP_DOCKER_INVENTORY_CAPABILITY,
+} from '@/config/docker-discovery.config.ts'
+import { APP_RUNTIME_SUPPORT_CAPABILITIES } from '@/server/AppRuntime/authority.server.ts'
+import { createAppRuntimeGateway } from '@/server/AppRuntime/gateway.server.ts'
+import {
+    activateAppRuntimeGenerationInTransaction,
+    registerAppRuntimeGenerationInTransaction,
+    replaceAppRuntimeGrantsInTransaction,
+    revokeAppRuntimeGenerationInTransaction,
+} from '@/server/AppRuntime/lifecycle.server.ts'
+import { executeAppRuntimeCall } from '@/server/AppRuntime/services.server.ts'
 
 const settingsKeys = ['docker_discovery_management_v1', PROXY_RUNTIME_SETTINGS_KEY]
 const domain = 'docker-discovery'
 const installationId = crypto.randomUUID()
+const ownedHosts: string[] = []
 const endpoint = 'http://docker-proxy:2375'
 const source: LegacyFeatureHandoffSource = {
     domain,
@@ -100,6 +118,14 @@ afterEach(async () => {
             .delete(legacyFeatureHandoffs)
             .where(eq(legacyFeatureHandoffs.installationId, installationId))
         await transaction
+            .delete(appRuntimeGrants)
+            .where(eq(appRuntimeGrants.installationId, installationId))
+        await transaction
+            .delete(appRuntimeGenerations)
+            .where(eq(appRuntimeGenerations.installationId, installationId))
+        if (ownedHosts.length)
+            await transaction.delete(proxyHosts).where(inArray(proxyHosts.id, ownedHosts.splice(0)))
+        await transaction
             .delete(appRuntimeInstallations)
             .where(eq(appRuntimeInstallations.id, installationId))
         await transaction.delete(systemSettings).where(inArray(systemSettings.key, settingsKeys))
@@ -107,7 +133,7 @@ afterEach(async () => {
     })
     await cleanupBackendCoverage()
 })
-async function setup(overrides: Partial<DiscoveryRegistry> = {}) {
+async function setup(overrides: Partial<DiscoveryRegistry> = {}, appId = 'test.discovery-handoff') {
     const actor = await createBackendActor()
     spyOn(limiter, 'consumeRateLimit').mockResolvedValue({
         count: 1,
@@ -116,10 +142,16 @@ async function setup(overrides: Partial<DiscoveryRegistry> = {}) {
         ttlMs: 60_000,
     })
     process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 63).toString('base64')
+    const identity = {
+        installationId,
+        appId,
+        generation: 1,
+        uid: 20_000 + Math.floor(Math.random() * 39_000),
+    }
     await database.insert(appRuntimeInstallations).values({
         id: installationId,
-        appId: 'test.discovery-handoff',
-        uid: 20_000 + Math.floor(Math.random() * 39_000),
+        appId,
+        uid: identity.uid,
     })
     const registry = discoveryRegistry({
         actorUserId: actor,
@@ -142,7 +174,7 @@ async function setup(overrides: Partial<DiscoveryRegistry> = {}) {
     const save = spyOn(dockerDiscoveryController, 'save').mockImplementation(async () => {
         throw new Error('A fenced action attempted to save a connection')
     })
-    return { actor, registry, watch, apply, save, observed }
+    return { actor, registry, watch, apply, save, observed, identity }
 }
 const read = () => database.transaction(storage.readDiscoveryRegistry)
 const begin = () =>
@@ -177,6 +209,242 @@ integrationTest(
         await abort()
         await expect(part(0)).rejects.toMatchObject({ code: 'not_found' })
     },
+)
+
+const officialId = 'rentnerproxy.docker-discovery'
+const handoffPath = '/platform/v1/legacy-handoffs/docker-discovery'
+const planPath = '/platform/v1/docker-discovery/plan'
+const applyPath = '/platform/v1/docker-discovery/apply'
+const bridge = 'test-discovery-bridge'
+async function provider(appId = officialId, allowInventory = true) {
+    const fixture = await setup({}, appId)
+    const { identity, actor, observed } = fixture
+    const leaseExpiresAt = new Date(Date.now() + 120_000)
+    const versions = { platformApi: '1.1.0', appProtocol: '1.1.0', uiBridge: '1.3.0' }
+    await database.transaction(async (transaction) => {
+        await registerAppRuntimeGenerationInTransaction(transaction, {
+            identity,
+            leaseExpiresAt,
+            providerProfiles: [domain],
+            versions,
+            hasUi: true,
+            capabilities: [APP_DOCKER_INVENTORY_CAPABILITY],
+        })
+        await replaceAppRuntimeGrantsInTransaction(transaction, identity, [
+            {
+                capability: APP_RUNTIME_SUPPORT_CAPABILITIES.provider,
+                resourceId: domain,
+                allowService: true,
+            },
+            {
+                capability: APP_DOCKER_INVENTORY_CAPABILITY,
+                resourceId: APP_DOCKER_CONNECTION_ID,
+                allowService: allowInventory,
+            },
+        ])
+        await activateAppRuntimeGenerationInTransaction(transaction, identity, leaseExpiresAt)
+    })
+    const gateway = createAppRuntimeGateway(
+        bridge,
+        new AbortController().signal,
+        executeAppRuntimeCall,
+    )
+    const headers = {
+        Authorization: 'Bearer ' + bridge,
+        'X-App-Installation': identity.installationId,
+        'X-App-Generation': String(identity.generation),
+        'X-RentnerProxy-App-Id': identity.appId,
+        'X-RentnerProxy-App-Uid': String(identity.uid),
+    }
+    const send = async (path: string, body?: unknown, key?: string) =>
+        gateway(
+            new Request('http://localhost' + path, {
+                method: body === undefined && !key ? 'GET' : 'POST',
+                headers: {
+                    ...headers,
+                    ...(key && { 'Idempotency-Key': key }),
+                    ...(body !== undefined && { 'Content-Type': 'application/json' }),
+                },
+                ...(body !== undefined && { body: JSON.stringify(body) }),
+            }),
+        )
+    const page = { installationId, generation: 1, route: 'overview' }
+    const candidate = discoveryCandidate({ domains: ['adopt-' + actor + '.example.com'] })
+    observed.snapshot.candidates = [candidate]
+    const enable = async () =>
+        asBackendActor(actor, async () => {
+            const { management, previewToken } = await getDiscoveryOverviewService(page)
+            expect(management).toMatchObject({
+                ownership: 'app',
+                canConfigure: true,
+                enabled: false,
+            })
+            return changeDiscoveryService(
+                { action: 'enable', expectedRevision: management.revision, previewToken },
+                page,
+            )
+        })
+    return { ...fixture, send, enable, candidate, versions, headers, gateway }
+}
+
+integrationTest(
+    'a provider grant alone cannot take over Discovery or read binding identities',
+    async () => {
+        const { send } = await provider(officialId, false)
+        expect((await send(handoffPath + '/begin', undefined, 'begin')).status).toBe(403)
+        expect((await send(planPath)).status).toBe(403)
+        expect((await read()).enabled).toBe(true)
+    },
+)
+integrationTest(
+    'a different provider with both grants cannot claim the official connection',
+    async () => {
+        const { send } = await provider('test.rival')
+        expect((await send(handoffPath)).status).toBe(403)
+        expect((await send(handoffPath + '/begin', undefined, 'begin')).status).toBe(403)
+    },
+)
+integrationTest(
+    'the installed app adopts the same host, applies selected changes and preserves detached sources after stop',
+    async () => {
+        const { send, identity, actor, candidate, enable, apply, observed } = await provider()
+        const worker = createDockerDiscoveryWorker()
+        try {
+            await worker.trigger()
+            const [owner] = (await read()).owners
+            if (!owner) throw new Error('Legacy worker did not create its host')
+            ownedHosts.push(owner.hostId)
+            const host = async () =>
+                (await database.select().from(proxyHosts).where(eq(proxyHosts.id, owner.hostId)))[0]
+            expect((await send(planPath)).status).toBe(403)
+            const exported = (await (
+                await send(handoffPath + '/begin', undefined, 'begin')
+            ).json()) as { digest: string }
+            expect(exported).toMatchObject({ state: 'exported', partCount: 2, offered: true })
+            const { digest } = exported
+            const header = await (
+                await send(handoffPath + '/parts', { digest, sequence: 0 })
+            ).json()
+            expect(header).toEqual({
+                sequence: 0,
+                part: {
+                    version: 1,
+                    connectionId: APP_DOCKER_CONNECTION_ID,
+                    connectorRevision: 1,
+                    endpointHash: discoveryEndpointHash(endpoint),
+                    enabled: true,
+                    revision: 2,
+                    ownerCount: 1,
+                },
+            })
+            expect((await send(planPath)).status).toBe(403)
+            expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
+            expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
+            expect(await read()).toMatchObject({
+                enabled: false,
+                actorUserId: null,
+                owners: [owner],
+            })
+            expect(await (await send(planPath)).json()).toEqual({ state: 'paused', digest })
+            await enable()
+            candidate.target!.port = 9000
+            await worker.trigger()
+            expect((await host())?.forwardPort).toBe(8080)
+            const plan = async () =>
+                (await (await send(planPath)).json()) as {
+                    revision: number
+                    previewToken: string
+                    candidates: { key: string }[]
+                    pending: boolean
+                }
+            const current = await plan()
+            expect(current).toMatchObject({
+                candidates: [{ key: owner.key, hostId: owner.hostId }],
+                digest,
+            })
+            expect(JSON.stringify(current)).not.toContain(endpoint)
+            expect(JSON.stringify(current)).not.toContain(actor)
+            const selection = {
+                revision: current.revision,
+                previewToken: current.previewToken,
+                keys: [owner.key],
+            }
+            expect((await send(applyPath, { ...selection, hostId: owner.hostId })).status).toBe(400)
+            expect(
+                (await send(applyPath, { ...selection, keys: [owner.key, owner.key] })).status,
+            ).toBe(400)
+            expect((await send(applyPath, { ...selection, keys: ['a'.repeat(64)] })).status).toBe(
+                409,
+            )
+            observed.snapshot.stale = true
+            expect((await send(applyPath, selection)).status).toBe(409)
+            observed.snapshot.stale = false
+            candidate.target!.port = 9001
+            expect((await send(applyPath, selection)).status).toBe(409)
+            expect((await host())?.forwardPort).toBe(8080)
+            candidate.target!.port = 9000
+            spyOn(dockerDiscoveryController, 'status')
+                .mockResolvedValueOnce(observed.snapshot)
+                .mockResolvedValueOnce({ ...observed.snapshot, stale: true })
+            expect((await send(applyPath, selection)).status).toBe(409)
+            expect((await host())?.forwardPort).toBe(8080)
+            apply.mockResolvedValueOnce('pending')
+            expect(await (await send(applyPath, selection)).json()).toEqual({
+                attempted: 1,
+                pending: true,
+            })
+            expect((await send(applyPath, selection)).status).toBe(409)
+            expect((await host())?.forwardPort).toBe(9000)
+            const retry = await plan()
+            expect(retry).toMatchObject({ candidates: [], pending: true })
+            const settle = { revision: retry.revision, previewToken: retry.previewToken, keys: [] }
+            const disconnect = new AbortController()
+            const reconcile = runtime.reconcileProxyConfigurationService
+            apply.mockImplementationOnce(
+                Object.assign(
+                    async (): Promise<'applied'> => {
+                        disconnect.abort()
+                        return 'applied'
+                    },
+                    {
+                        start: reconcile.start,
+                        stop: reconcile.stop,
+                        checkDrift: reconcile.checkDrift,
+                    },
+                ),
+            )
+            const receipt = await executeAppRuntimeCall({
+                operation: 'discoveryApply',
+                credentials: { identity },
+                body: settle,
+                requestId: crypto.randomUUID(),
+                signal: disconnect.signal,
+                streamSignal: disconnect.signal,
+            })
+            expect(disconnect.signal.aborted).toBe(true)
+            expect(await receipt.json()).toEqual({ attempted: 0, pending: false })
+            expect(await read()).toMatchObject({ runtimeStatus: 'applied', owners: [owner] })
+            await database.transaction((tx) =>
+                revokeAppRuntimeGenerationInTransaction(tx, identity),
+            )
+            expect((await send(planPath)).status).toBe(401)
+            const revision = (await read()).revision
+            await asBackendActor(actor, () =>
+                changeDiscoveryService({
+                    action: 'detach',
+                    key: owner.key,
+                    expectedRevision: revision,
+                }),
+            )
+            expect((await read()).owners).toMatchObject([
+                { state: 'detached', hostId: owner.hostId },
+            ])
+            expect((await host())?.enabled).toBe(true)
+        } finally {
+            await worker.stop()
+        }
+    },
+    20_000,
 )
 
 integrationTest(

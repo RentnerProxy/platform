@@ -3700,6 +3700,11 @@
             }
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "La aplicación Docker Discovery está asumiendo la gestión. Los cambios en la configuración y en la gestión de hosts están en pausa.",
+                "app": "La aplicación Docker Discovery gestiona la sincronización. Revisa los orígenes actuales antes de activarla.",
+                "appRestricted": "Abre la aplicación Docker Discovery para configurar la conexión o activar la sincronización. Aquí aún puedes pausar la sincronización, desvincular hosts o desconectar."
+            },
             "errors": {
                 "invalid_input": "Introduce una configuración de detección de Docker válida.",
                 "conflict": "El origen ha cambiado. Revisa los candidatos actuales e inténtalo de nuevo.",

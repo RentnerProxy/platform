@@ -26,6 +26,7 @@ import {
     appProviderProfiles,
 } from '@/server/AppRuntime/contract.ts'
 import { AppRuntimeProblem } from '@/server/AppRuntime/problem.ts'
+import { requireDiscoveryService } from '@/server/AppRuntime/discovery-authority.server.ts'
 import {
     AppRuntimeAuthorityError,
     type AppRuntimeCredentials,
@@ -149,7 +150,10 @@ async function authorizeDomain(
     credentials: AppRuntimeCredentials,
     domain: LegacyFeatureDomain,
 ): Promise<DomainAuthority> {
-    const principal = await resolveAppRuntimePrincipalInTransaction(transaction, credentials)
+    const principal =
+        domain === 'docker-discovery'
+            ? await requireDiscoveryService(transaction, credentials)
+            : await resolveAppRuntimePrincipalInTransaction(transaction, credentials)
     const { installationId, generation } = principal.identity
     const [current] = await transaction
         .select({

@@ -3700,6 +3700,11 @@
             }
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "L’application Docker Discovery prend le relais. Les modifications de la configuration et de la gestion des hôtes sont suspendues.",
+                "app": "L’application Docker Discovery gère la synchronisation. Vérifiez les sources actuelles avant de l’activer.",
+                "appRestricted": "Ouvrez l’application Docker Discovery pour configurer la connexion ou activer la synchronisation. Vous pouvez toujours mettre la synchronisation en pause, détacher des hôtes ou déconnecter la source ici."
+            },
             "errors": {
                 "invalid_input": "Saisissez une configuration de découverte Docker valide.",
                 "conflict": "La source a changé. Vérifiez les candidats actuels et réessayez.",
