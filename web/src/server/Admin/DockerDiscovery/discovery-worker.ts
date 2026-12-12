@@ -2,7 +2,6 @@
 import '@tanstack/react-start/server-only'
 import { sql } from 'drizzle-orm'
 import { getBackgroundDatabase } from '@/server/Foundation/background-database.server.ts'
-import { lockProxyRuntimeSettings } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import { reconcileProxyConfigurationService } from '@/server/ProxyRuntime/proxy-runtime.service.ts'
 import { dockerDiscoveryController } from '@/server/Controller/docker-discovery.server.ts'
 import { publishApplicationChange } from '@/server/WebSockets/applicationChanges.ts'
@@ -10,6 +9,7 @@ import { PROXY_LIVE_TOPICS } from '@/config/realtime.config.ts'
 import { subscribeToDiscoveryChanges } from '@/server/WebSockets/discoveryChanges.ts'
 import { markDiscoveryReconciliation } from '@/server/WebSockets/committedChanges.ts'
 import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
+import { lockDiscoveryWriter, platformOwnsDiscovery } from './discovery-ownership.server.ts'
 import { reconcileDiscoveryInTransaction } from './discovery-reconcile.server.ts'
 import { discoverySyncEnabled } from './discovery-plan.ts'
 import { appendAuditEventInTransactionService } from '@/server/Audit/audit.service.ts'
@@ -50,12 +50,12 @@ async function finishAppliedReceipt(commit: () => Promise<void>): Promise<void> 
 
 /** Persist and audit one discovery failure under its SQL class, then announce only after commit. */
 async function recordDiscoveryFailure(): Promise<void> {
-    await getBackgroundDatabase('discovery').transaction(async (transaction) => {
+    const recorded = await getBackgroundDatabase('discovery').transaction(async (transaction) => {
         markDiscoveryReconciliation(transaction)
         await transaction.execute(sql`set local lock_timeout = '5s'`)
-        await lockProxyRuntimeSettings(transaction)
+        if (!(await lockDiscoveryWriter(transaction))) return false
         const registry = await readDiscoveryRegistry(transaction)
-        if (!discoverySyncEnabled(registry) || registry.error === 'reconcile_failed') return
+        if (!discoverySyncEnabled(registry) || registry.error === 'reconcile_failed') return false
         registry.error = 'reconcile_failed'
         registry.revision += 1
         await writeDiscoveryRegistry(transaction, registry)
@@ -68,8 +68,9 @@ async function recordDiscoveryFailure(): Promise<void> {
             result: 'failure',
             metadata: { changedFields: ['dockerDiscovery'] },
         })
+        return true
     })
-    publishApplicationChange(['docker-discovery', 'audit-logs'])
+    if (recorded) publishApplicationChange(['docker-discovery', 'audit-logs'])
 }
 
 export function createDockerDiscoveryWorker() {
@@ -102,7 +103,7 @@ export function createDockerDiscoveryWorker() {
             markDiscoveryReconciliation(transaction)
             await transaction.execute(sql`set local lock_timeout = '5s'`)
             await transaction.execute(sql`set local statement_timeout = '20s'`)
-            await lockProxyRuntimeSettings(transaction)
+            if (!(await lockDiscoveryWriter(transaction))) return null
             const registry = await readDiscoveryRegistry(transaction)
             // This is generation admission. A newer hint arriving after admission gets a
             // follow-up; it cannot starve already admitted fair batches during an event flood.
@@ -122,6 +123,11 @@ export function createDockerDiscoveryWorker() {
                 ...progress,
             }
         })
+        if (!result) {
+            afterKey = null
+            remaining = null
+            return { enabled: false, again: false, receiptSettled: false }
+        }
         afterKey = result.afterKey
         remaining = Math.max(
             0,
@@ -142,7 +148,7 @@ export function createDockerDiscoveryWorker() {
                     await transaction.execute(
                         sql`select set_config('lock_timeout', '5s', true), set_config('statement_timeout', '5s', true), set_config('transaction_timeout', '5s', true)`,
                     )
-                    await lockProxyRuntimeSettings(transaction)
+                    if (!(await lockDiscoveryWriter(transaction))) return
                     const registry = await readDiscoveryRegistry(transaction)
                     if (registry.revision !== result.revision || !discoverySyncEnabled(registry))
                         return
@@ -175,11 +181,12 @@ export function createDockerDiscoveryWorker() {
     }
 
     return createDiscoveryObserver({
-        enabled: async () =>
-            discoverySyncEnabled(
-                await getBackgroundDatabase('discovery').transaction(readDiscoveryRegistry, {
-                    accessMode: 'read only',
-                }),
+        enabled: () =>
+            getBackgroundDatabase('discovery').transaction(
+                async (transaction) =>
+                    discoverySyncEnabled(await readDiscoveryRegistry(transaction)) &&
+                    (await platformOwnsDiscovery(transaction)),
+                { accessMode: 'read only' },
             ),
         read: (signal) =>
             observeWorkerOperation(
@@ -208,4 +215,29 @@ export function createDockerDiscoveryWorker() {
     })
 }
 
-export const dockerDiscoveryWorker = createDockerDiscoveryWorker()
+/** The gate serializes stop and start. Triggers must never start a generation on their own. */
+export function createRestartableDiscoveryWorker() {
+    let worker: ReturnType<typeof createDockerDiscoveryWorker> | undefined
+    return {
+        start() {
+            worker ??= createDockerDiscoveryWorker()
+            return worker.start()
+        },
+        trigger: () => worker?.trigger() ?? Promise.resolve(),
+        async stop() {
+            if (!worker) return
+            try {
+                await worker.stop()
+            } catch (error) {
+                // This error is reported only after both collection and SQL have drained.
+                // Keep the durable pending receipt for a fresh observer to replay. Other
+                // failures (including a drain timeout) must keep the same worker for retry.
+                if (error instanceof DiscoveryFinalizationError) worker = undefined
+                throw error
+            }
+            worker = undefined
+        },
+    }
+}
+
+export const dockerDiscoveryWorker = createRestartableDiscoveryWorker()

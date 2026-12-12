@@ -15,6 +15,10 @@ test('controller observation has independent failure recovery and treats empty w
             getAuthDatabase: () => ({ transaction: operation => operation({ execute: async () => {} }) }),
         }))
         mock.module('./server/ProxyRuntime/proxy-runtime-settings.ts', () => ({ lockProxyRuntimeSettings: async () => {} }))
+        mock.module('./server/Admin/DockerDiscovery/discovery-ownership.server.ts', () => ({
+            lockDiscoveryWriter: async () => true,
+            platformOwnsDiscovery: async () => true,
+        }))
         mock.module('./server/ProxyRuntime/proxy-runtime.service.ts', () => ({ reconcileProxyConfigurationService: async () => 'applied' }))
         mock.module('./server/Controller/docker-discovery.server.ts', () => ({
             dockerDiscoveryController: {
@@ -41,7 +45,8 @@ test('controller observation has independent failure recovery and treats empty w
             createDiscoveryObserver: value => { dependencies = value; return {} },
         }))
         const { workerObservability } = await import('./server/Foundation/worker-observability.ts')
-        await import('./server/Admin/DockerDiscovery/discovery-worker.ts')
+        const { createDockerDiscoveryWorker } = await import('./server/Admin/DockerDiscovery/discovery-worker.ts')
+        createDockerDiscoveryWorker()
         workerObservability.reset()
         const read = () => workerObservability.snapshot().workers.find(item => item.id === 'docker_discovery')
         const signal = new AbortController().signal

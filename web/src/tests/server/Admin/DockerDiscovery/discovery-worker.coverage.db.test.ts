@@ -27,10 +27,7 @@ import {
     discoveryEndpointHash,
     discoveryHash,
 } from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
-import {
-    createDockerDiscoveryWorker,
-    dockerDiscoveryWorker,
-} from '@/server/Admin/DockerDiscovery/discovery-worker.ts'
+import { createDockerDiscoveryWorker } from '@/server/Admin/DockerDiscovery/discovery-worker.ts'
 import { createDiscoveryWorker } from '@/server/Admin/DockerDiscovery/discovery-scheduler.ts'
 import * as storage from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
 import type { DockerDiscoveryObservation } from '@/lib/DockerDiscovery/Types/docker-discovery.types.ts'
@@ -43,6 +40,8 @@ import {
     integrationTest,
 } from '@/tests/Helpers/backendCoverageFixture.ts'
 const registryKey = 'docker_discovery_management_v1'
+// These isolated trigger tests drive one observer directly, outside the startup gate.
+const dockerDiscoveryWorker = createDockerDiscoveryWorker()
 const savedSettings: (typeof systemSettings.$inferSelect)[] = []
 const ownedHosts: string[] = []
 let generation = 0
