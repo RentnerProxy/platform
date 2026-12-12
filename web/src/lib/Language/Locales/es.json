@@ -83,6 +83,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} no funciona con la versión de destino. Actualízala a una versión compatible o desinstálala antes de actualizar.",
                 "feature-retired-without-app": "La versión de destino ya no incluye la función integrada {{feature}}. Instala primero una de estas apps y completa su traspaso: {{apps}}.",
+                "feature-broker-incompatible": "La versión de destino no incluye la interfaz de la aplicación para {{feature}}. Elige una versión compatible con esta interfaz.",
                 "feature-handoff-pending": "La versión de destino ya no incluye la función integrada {{feature}} y su configuración aún no se ha traspasado a la app instalada. Completa primero el traspaso; si esta versión no puede traspasarla, actualiza mediante una versión intermedia que sí pueda."
             },
             "featuresTitle": "Funciones integradas",

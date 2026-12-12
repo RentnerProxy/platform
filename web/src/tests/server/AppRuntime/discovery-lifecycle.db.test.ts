@@ -35,7 +35,7 @@ const inventoryGrant = {
 }
 
 integrationTest.each(['exported', 'committed'] as const)(
-    'a %s Discovery handoff requires a compatible active generation',
+    'Discovery handoff requires a compatible active generation when %s',
     async (state) => {
         const { db } = await import('@/db/index.ts')
         const rollback = new Error('rollback Discovery lifecycle fixture')
@@ -94,14 +94,21 @@ integrationTest.each(['exported', 'committed'] as const)(
                 })
 
                 const oldPackage = await prepare(2, [inventoryGrant], false)
+                await expect(activate(oldPackage)).rejects.toMatchObject({ code: 'conflict' })
                 const missingInventory = await prepare(3, [providerGrant])
+                await expect(activate(missingInventory)).rejects.toMatchObject({ code: 'conflict' })
                 const userOnlyProvider = await prepare(4, [
                     { ...providerGrant, allowService: false },
                     inventoryGrant,
                 ])
-                await expect(activate(oldPackage)).rejects.toMatchObject({ code: 'conflict' })
-                await expect(activate(missingInventory)).rejects.toMatchObject({ code: 'conflict' })
                 await expect(activate(userOnlyProvider)).rejects.toMatchObject({ code: 'conflict' })
+                const userOnlyInventory = await prepare(5, [
+                    providerGrant,
+                    { ...inventoryGrant, allowService: false },
+                ])
+                await expect(activate(userOnlyInventory)).rejects.toMatchObject({
+                    code: 'conflict',
+                })
                 expect(await activeGenerations()).toEqual([{ generation: 1, state: 'active' }])
                 const previous = await readAppRuntimeLiveServiceInTransaction(
                     transaction,
@@ -113,11 +120,14 @@ integrationTest.each(['exported', 'committed'] as const)(
 
                 // The manager can stop the old generation first, as on restart or rollback.
                 await revokeAppRuntimeGenerationInTransaction(transaction, identity)
-                await expect(activate(oldPackage)).rejects.toMatchObject({ code: 'conflict' })
+                const incompatibleRestart = await prepare(6, [inventoryGrant], false)
+                await expect(activate(incompatibleRestart)).rejects.toMatchObject({
+                    code: 'conflict',
+                })
                 expect(await activeGenerations()).toEqual([])
-                const compatible = await prepare(5, [providerGrant, inventoryGrant])
+                const compatible = await prepare(7, [providerGrant, inventoryGrant])
                 await activate(compatible)
-                expect(await activeGenerations()).toEqual([{ generation: 5, state: 'active' }])
+                expect(await activeGenerations()).toEqual([{ generation: 7, state: 'active' }])
                 expect(await dependencies()).toEqual({
                     openHandoffs: state === 'exported' ? [profile] : [],
                     providerDependencies: state === 'committed' ? [profile] : [],
@@ -125,19 +135,16 @@ integrationTest.each(['exported', 'committed'] as const)(
 
                 // Stopped admin recovery can abort an open export. A committed domain still
                 // belongs to the installation and still requires a compatible generation.
-                await revokeAppRuntimeGenerationInTransaction(transaction, oldPackage)
-                await revokeAppRuntimeGenerationInTransaction(transaction, missingInventory)
-                await revokeAppRuntimeGenerationInTransaction(transaction, userOnlyProvider)
                 await revokeAppRuntimeGenerationInTransaction(transaction, compatible)
                 await abortAppRuntimeHandoffsInTransaction(transaction, compatible)
                 expect(await dependencies()).toEqual({
                     openHandoffs: [],
                     providerDependencies: state === 'committed' ? [profile] : [],
                 })
-                const fallback = await prepare(6, [inventoryGrant], false)
+                const fallback = await prepare(8, [inventoryGrant], false)
                 if (state === 'exported') {
                     await activate(fallback)
-                    expect(await activeGenerations()).toEqual([{ generation: 6, state: 'active' }])
+                    expect(await activeGenerations()).toEqual([{ generation: 8, state: 'active' }])
                 } else {
                     await expect(activate(fallback)).rejects.toMatchObject({ code: 'conflict' })
                     expect(await activeGenerations()).toEqual([])

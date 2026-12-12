@@ -43,7 +43,7 @@ interface DiscoveryConnectionRuntime {
     readonly appliedStatus: DiscoveryOverview['management']['runtimeStatus'] | null
 }
 export interface DiscoveryConnectionProps {
-    readonly context: DiscoveryConnectionContext
+    readonly context: DiscoveryConnectionContext | null
     readonly runtime: DiscoveryConnectionRuntime
     readonly api: DiscoveryApi
     readonly pending: boolean
@@ -116,6 +116,7 @@ export interface DockerDiscoveryLogicResult {
         canChange: boolean
         canConfigure: boolean
         showConnection: boolean
+        canOpenConnection: boolean
         ownershipNotice: string | null
         canActivate: boolean
         canDetach: boolean
@@ -131,7 +132,7 @@ export interface DockerDiscoveryLogicResult {
         canDisconnect: boolean
         canRetry: boolean
         showRetry: boolean
-        connection: DiscoveryConnectionContext | null
+        connection: { readonly context: DiscoveryConnectionContext | null } | null
         confirmation: {
             readonly title: string
             readonly description: string

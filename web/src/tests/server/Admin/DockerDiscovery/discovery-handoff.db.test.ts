@@ -33,6 +33,7 @@ import {
     PROXY_RUNTIME_SETTINGS_KEY,
 } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import * as runtime from '@/server/ProxyRuntime/proxy-runtime.service.ts'
+import * as changes from '@/server/WebSockets/applicationChanges.ts'
 import { discoveryEndpointHash } from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
 import { exportDiscoveryBindings } from '@/server/Admin/DockerDiscovery/discovery-handoff.server.ts'
 import {
@@ -286,6 +287,34 @@ async function provider(appId = officialId, allowInventory = true) {
         })
     return { ...fixture, send, enable, candidate, versions, headers, gateway }
 }
+
+integrationTest(
+    'app maintenance announces a rejected reference without applying the proxy',
+    async () => {
+        const { send, candidate, enable, apply } = await provider()
+        const { digest } = (await (
+            await send(handoffPath + '/begin', undefined, 'begin')
+        ).json()) as { digest: string }
+        expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
+        await enable()
+        candidate.certificateId = crypto.randomUUID()
+        const plan = (await (await send(planPath)).json()) as {
+            revision: number
+            previewToken: string
+        }
+        expect(plan).toMatchObject({ candidates: [], pending: true })
+        const publish = spyOn(changes, 'publishApplicationChange')
+        const { revision, previewToken } = plan
+        const response = await send(applyPath, { revision, previewToken, keys: [] })
+        expect(await response.json()).toEqual({ attempted: 0, pending: false })
+        expect(await read()).toMatchObject({
+            revision: revision + 1,
+            results: [{ error: 'reference_invalid' }],
+        })
+        expect(apply).not.toHaveBeenCalled()
+        expect(publish).toHaveBeenCalledWith(['docker-discovery', 'audit-logs'])
+    },
+)
 
 integrationTest(
     'a provider grant alone cannot take over Discovery or read binding identities',

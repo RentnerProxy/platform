@@ -142,7 +142,7 @@ export default function DiscoveryConnection(props: DiscoveryConnectionProps) {
                         {t('admin.dockerDiscovery.actions.disconnect')}
                     </button>
                 ) : null}
-                {props.runtime.canConfigure && props.context.restorePaused ? (
+                {props.runtime.canConfigure && props.context?.restorePaused ? (
                     <form.Field name="acknowledgeRestore">
                         {(field) => (
                             <OptionToggle

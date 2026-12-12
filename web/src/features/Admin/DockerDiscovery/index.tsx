@@ -35,7 +35,7 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                                 <button
                                     type="button"
                                     onClick={handler.openConnection}
-                                    disabled={state.locked}
+                                    disabled={state.locked || !state.canOpenConnection}
                                     className={buttonClassName('primary')}
                                 >
                                     <Settings2 size={16} aria-hidden="true" />
@@ -70,17 +70,20 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
             )}
             {state.showConnection && state.connection ? (
                 <DiscoveryConnection
-                    context={state.connection}
+                    context={state.connection.context}
                     runtime={{
                         status: state.connectorStatus,
                         endpoint: state.overview?.snapshot?.configuration.settings.endpoint ?? '',
                         locked: state.locked,
                         needsActivation: state.needsActivation,
-                        canConfigure: state.canConfigure,
-                        canEnable: state.canEnable,
+                        canConfigure:
+                            state.canConfigure &&
+                            state.available &&
+                            state.connection.context !== null,
+                        canEnable: state.canEnable && state.connection.context !== null,
                         canDisable: state.canDisable,
                         canDisconnect: state.canDisconnect,
-                        canRetry: state.canRetry,
+                        canRetry: state.canRetry && state.connection.context !== null,
                         showRetry: state.showRetry,
                         appliedStatus:
                             state.overview?.management.enabled && !state.needsActivation

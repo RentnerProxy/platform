@@ -81,6 +81,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} werkt niet met de doelrelease. Werk de app bij naar een compatibele versie of verwijder haar voordat je bijwerkt.",
                 "feature-retired-without-app": "De doelrelease bevat de ingebouwde functie {{feature}} niet meer. Installeer eerst een van deze apps en rond de overdracht af: {{apps}}.",
+                "feature-broker-incompatible": "De doelversie mist de app-interface voor {{feature}}. Kies een versie die deze interface ondersteunt.",
                 "feature-handoff-pending": "De doelrelease bevat de ingebouwde functie {{feature}} niet meer en de instellingen ervan zijn nog niet aan de geïnstalleerde app overgedragen. Rond eerst de overdracht af; kan deze versie haar niet overdragen, werk dan bij via een tussenrelease die dat wel kan."
             },
             "featuresTitle": "Ingebouwde functies",

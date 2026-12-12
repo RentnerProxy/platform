@@ -81,6 +81,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} läuft nicht mit dem Ziel-Release. Aktualisiere die App auf eine kompatible Version oder deinstalliere sie vor dem Update.",
                 "feature-retired-without-app": "Das Ziel-Release enthält die integrierte Funktion {{feature}} nicht mehr. Installiere zuerst eine dieser Apps und schließe die Übergabe ab: {{apps}}.",
+                "feature-broker-incompatible": "Für {{feature}} fehlt in der Zielversion die Schnittstelle zur App. Wähle eine Version, die diese Schnittstelle unterstützt.",
                 "feature-handoff-pending": "Das Ziel-Release enthält die integrierte Funktion {{feature}} nicht mehr, und ihre Einstellungen wurden noch nicht an die installierte App übergeben. Schließe zuerst die Übergabe ab; kann diese Version sie nicht übergeben, aktualisiere über ein Zwischen-Release, das es kann."
             },
             "featuresTitle": "Integrierte Funktionen",

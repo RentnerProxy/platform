@@ -181,6 +181,10 @@ export async function applyDiscoverySelection(
             denied: registry.error === 'authorization_required',
         }
     })
+    // Rejected references and lost permissions can change the registry without a proxy
+    // apply. Failure audits do not themselves invalidate an open Discovery view.
+    if (result.revision !== selection.revision && (result.denied || !result.pending))
+        publishApplicationChange(['docker-discovery', 'audit-logs'])
     if (result.denied) throw new AppRuntimeAuthorityError('forbidden')
     if (!result.pending) return { attempted: result.attempted, pending: false }
     // Applying a saved desired state requires no SQL lock. A lost reply leaves a durable

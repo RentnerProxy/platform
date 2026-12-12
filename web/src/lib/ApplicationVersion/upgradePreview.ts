@@ -20,32 +20,14 @@ export interface LocalBuiltInFeature {
 /**
  * Combine the target's feature plan with local ownership and the Rust target check.
  *
- * Blocking: an installed app the target would not run, and a feature the target retires while
- * platform may still hold its state (configured, referenced or not inspectable). That state needs
- * an installed providing app and a committed handoff before the image changes.
+ * Block incompatible apps, unsupported brokers for handed-off features, and retired features
+ * whose configured, referenced or uninspectable state still needs a handoff.
  */
 export function evaluateUpgradePreview(
     transitions: readonly BuiltInFeatureTransition[],
     local: readonly LocalBuiltInFeature[],
     apps: readonly UpgradePreviewApp[] | null,
 ): Exclude<ApplicationUpgradePreview, { readonly status: 'forbidden' | 'unavailable' }> {
-    // The provider requires the target's private Discovery broker. Older images can
-    // run the inventory UI but would leave an existing handoff with no writer.
-    const discovery = transitions.find(({ domain }) => domain === 'docker-discovery')
-    if (
-        apps &&
-        discovery &&
-        local.some(
-            ({ domain, ownership }) =>
-                domain === discovery.domain && ownership.owner !== 'platform',
-        )
-    ) {
-        apps = apps.map((app) =>
-            app.appId === 'rentnerproxy.docker-discovery' && !discovery.apps.includes(app.appId)
-                ? Object.assign({}, app, { target: 'incompatible' as const })
-                : app,
-        )
-    }
     const issues: UpgradePreviewIssue[] = []
     let undecided = apps === null || apps.some((app) => app.target === 'unknown')
     for (const app of apps ?? []) {
@@ -60,6 +42,13 @@ export function evaluateUpgradePreview(
     const features = transitions.map((transition): UpgradePreviewFeature => {
         const state = local.find((feature) => feature.domain === transition.domain)
         const owner = state?.ownership.owner ?? 'platform'
+        // Domain ownership survives uninstall. The target still needs the private broker.
+        if (
+            transition.domain === 'docker-discovery' &&
+            owner !== 'platform' &&
+            !transition.apps.includes('rentnerproxy.docker-discovery')
+        )
+            issues.push({ kind: 'feature-broker-incompatible', domain: transition.domain })
         const providers =
             apps?.flatMap((app) =>
                 app.target !== 'incompatible' && app.providers?.includes(transition.domain)

@@ -21,7 +21,6 @@ import useQueryRecovery from '@/shared/Live/Hooks/useQueryRecovery.ts'
 import type {
     DockerDiscoveryPageProps,
     DiscoveryConfirmation,
-    DiscoveryConnectionContext,
     DiscoveryConnectionProps,
     DockerDiscoveryLogicResult,
     DiscoveryGuideMode,
@@ -41,7 +40,8 @@ export default function useDockerDiscoveryLogic({
     const hasReconcilePermissions = DOCKER_DISCOVERY_RECONCILE_PERMISSIONS.every((permission) =>
         permissions.includes(permission),
     )
-    const [connection, setConnection] = useState<DiscoveryConnectionContext | null>(null)
+    const [connection, setConnection] =
+        useState<DockerDiscoveryLogicResult['state']['connection']>(null)
     const [confirmation, setConfirmation] = useState<DiscoveryConfirmation | null>(null)
     const [selection, setSelection] = useState<DiscoveryRow | null>(null)
     const [guide, setGuide] = useState(false)
@@ -97,6 +97,12 @@ export default function useDockerDiscoveryLogic({
         (overview?.management.synchronizationRequested ?? overview?.management.enabled) === true
     const canDisconnect = canChange && snapshot?.configuration.settings.enabled === true
     const showConnection = canConfigure || canDisable || canDisconnect
+    const canOpenConnection = (canConfigure && Boolean(snapshot)) || canDisable || canDisconnect
+    // Never reopen a stale editor or confirmation when an export is aborted.
+    if (ownership === 'handoff' && (connection || confirmation)) {
+        setConnection(null)
+        setConfirmation(null)
+    }
     const ownershipNotice =
         ownership === 'handoff'
             ? 'admin.dockerDiscovery.ownership.handoff'
@@ -240,6 +246,7 @@ export default function useDockerDiscoveryLogic({
             canChange,
             canConfigure,
             showConnection,
+            canOpenConnection,
             ownershipNotice,
             canActivate,
             canDetach,
@@ -275,12 +282,17 @@ export default function useDockerDiscoveryLogic({
         },
         handler: {
             openConnection: () => {
-                if (!locked && showConnection)
-                    setConnection({
-                        endpoint: snapshot?.configuration.settings.endpoint ?? '',
-                        connectorRevision: snapshot?.configuration.revision ?? 0,
-                        restorePaused: snapshot?.status === 'paused',
-                    })
+                if (locked || !canOpenConnection) return
+                setConnection({
+                    context:
+                        canConfigure && snapshot
+                            ? {
+                                  endpoint: snapshot.configuration.settings.endpoint ?? '',
+                                  connectorRevision: snapshot.configuration.revision,
+                                  restorePaused: snapshot.status === 'paused',
+                              }
+                            : null,
+                })
             },
             closeConnection: () => {
                 if (!pending.current) setConnection(null)

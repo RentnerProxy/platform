@@ -83,6 +83,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} ne fonctionne pas avec la version cible. Mettez-la à jour vers une version compatible ou désinstallez-la avant la mise à jour.",
                 "feature-retired-without-app": "La version cible n’inclut plus la fonctionnalité intégrée {{feature}}. Installez d’abord l’une de ces apps et terminez son transfert : {{apps}}.",
+                "feature-broker-incompatible": "La version cible ne fournit pas l’interface de l’application pour {{feature}}. Choisissez une version qui prend en charge cette interface.",
                 "feature-handoff-pending": "La version cible n’inclut plus la fonctionnalité intégrée {{feature}}, et ses paramètres n’ont pas encore été transférés à l’app installée. Terminez d’abord le transfert ; si cette version ne peut pas le transférer, passez par une version intermédiaire qui le peut."
             },
             "featuresTitle": "Fonctionnalités intégrées",

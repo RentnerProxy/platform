@@ -11,11 +11,18 @@ import {
     type LocalBuiltInFeature,
 } from '@/lib/ApplicationVersion/upgradePreview.ts'
 
-function plan(retired: Partial<Record<BuiltInFeatureDomain, readonly string[]>> = {}) {
+function plan(
+    retired: Partial<Record<BuiltInFeatureDomain, readonly string[]>> = {},
+    discoveryBroker = false,
+) {
     return appProviderProfiles.map((domain): BuiltInFeatureTransition => ({
         domain,
         status: retired[domain] ? 'retired' : 'built-in',
-        apps: retired[domain] ?? [],
+        apps:
+            retired[domain] ??
+            (domain === 'docker-discovery' && discoveryBroker
+                ? ['rentnerproxy.docker-discovery']
+                : []),
     }))
 }
 
@@ -44,20 +51,33 @@ describe('upgrade preview evaluation', () => {
     test('a Discovery handoff blocks an image without the official app broker', () => {
         const domain = 'docker-discovery'
         const discovery = app({ appId: 'rentnerproxy.docker-discovery', providers: [domain] })
-        const supported = plan().map((entry) =>
-            entry.domain === domain ? Object.assign(entry, { apps: [discovery.appId] }) : entry,
-        )
+        const supported = plan({}, true)
         const apps = [discovery]
         for (const owner of ['handoff', 'app'] as const) {
             const local = [{ domain: 'docker-discovery' as const, ownership: { owner } }]
             expect(evaluateUpgradePreview(plan(), local, apps)).toMatchObject({
                 status: 'blocked',
-                issues: [{ kind: 'app-incompatible', appId: discovery.appId }],
+                issues: [{ kind: 'feature-broker-incompatible', domain }],
+                apps,
             })
             expect(evaluateUpgradePreview(supported, local, apps).status).toBe('ready')
         }
         expect(evaluateUpgradePreview(plan(), [platformOwned(domain)], apps).status).toBe('ready')
     })
+    test('a committed Discovery broker requirement survives uninstall and unavailable app checks', () => {
+        const domain = 'docker-discovery'
+        const local = [{ domain, ownership: { owner: 'app' } }] as const
+        const supported = plan({}, true)
+        expect(evaluateUpgradePreview(plan(), local, [])).toMatchObject({
+            status: 'blocked',
+            apps: [],
+            issues: [{ kind: 'feature-broker-incompatible', domain }],
+        })
+        expect(evaluateUpgradePreview(plan(), local, null).status).toBe('blocked')
+        expect(evaluateUpgradePreview(supported, local, []).status).toBe('ready')
+        expect(evaluateUpgradePreview(plan(), [platformOwned(domain)], []).status).toBe('ready')
+    })
+
     test('a target that keeps every feature built in and runs every app is ready', () => {
         const preview = evaluateUpgradePreview(
             plan(),

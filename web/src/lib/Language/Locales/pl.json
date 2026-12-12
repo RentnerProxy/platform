@@ -85,6 +85,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} nie działa z wydaniem docelowym. Przed aktualizacją zaktualizuj ją do zgodnej wersji lub ją odinstaluj.",
                 "feature-retired-without-app": "Wydanie docelowe nie zawiera już wbudowanej funkcji {{feature}}. Najpierw zainstaluj jedną z tych aplikacji i dokończ przekazanie: {{apps}}.",
+                "feature-broker-incompatible": "Wersja docelowa nie zawiera interfejsu aplikacji dla funkcji {{feature}}. Wybierz wersję obsługującą ten interfejs.",
                 "feature-handoff-pending": "Wydanie docelowe nie zawiera już wbudowanej funkcji {{feature}}, a jej ustawienia nie zostały jeszcze przekazane zainstalowanej aplikacji. Najpierw dokończ przekazanie; jeśli ta wersja nie potrafi go wykonać, zaktualizuj przez wydanie pośrednie, które to potrafi."
             },
             "featuresTitle": "Funkcje wbudowane",

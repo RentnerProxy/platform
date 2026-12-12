@@ -81,6 +81,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} does not run on the target release. Update it to a compatible version or uninstall it before updating.",
                 "feature-retired-without-app": "The target release no longer includes the built-in {{feature}} feature. Install one of these apps and complete its handoff first: {{apps}}.",
+                "feature-broker-incompatible": "The target version lacks the app interface for {{feature}}. Choose a version that supports this interface.",
                 "feature-handoff-pending": "The target release no longer includes the built-in {{feature}} feature, and its settings have not been handed off to the installed app. Complete the handoff first; if this version cannot hand it off, update through an intermediate release that can."
             },
             "featuresTitle": "Built-in features",

@@ -16,15 +16,17 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
     const testing = useRef(false)
     const [isTesting, setIsTesting] = useState(false)
     const [testedEndpoint, setTestedEndpoint] = useState<string | null>(null)
+    const { context } = props
     const form = useForm({
-        defaultValues: { endpoint: props.context.endpoint, acknowledgeRestore: false },
+        defaultValues: { endpoint: context?.endpoint ?? '', acknowledgeRestore: false },
         onSubmit: async ({ value }) => {
             const endpoint = value.endpoint.trim()
             if (
                 props.pending ||
                 testing.current ||
                 props.runtime.locked ||
-                !props.runtime.canConfigure
+                !props.runtime.canConfigure ||
+                !context
             )
                 return
             if (!dockerEndpointSchema.safeParse(endpoint).success) {
@@ -35,7 +37,7 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
             }
             if (
                 testedEndpoint !== endpoint ||
-                (props.context.restorePaused && !value.acknowledgeRestore)
+                (context.restorePaused && !value.acknowledgeRestore)
             ) {
                 toast.info(t('admin.dockerDiscovery.messages.testRequired'), {
                     title: t('toast.titles.info'),
@@ -45,7 +47,7 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
             await props.onSave({
                 ...value,
                 endpoint,
-                connectorRevision: props.context.connectorRevision,
+                connectorRevision: context.connectorRevision,
             })
         },
     })
@@ -95,7 +97,7 @@ export default function useDiscoveryConnectionLogic(props: DiscoveryConnectionPr
                 props.runtime.canConfigure &&
                 !props.runtime.locked &&
                 testedEndpoint === values.endpoint.trim() &&
-                (!props.context.restorePaused || values.acknowledgeRestore),
+                (!context?.restorePaused || values.acknowledgeRestore),
             canEnableSynchronization:
                 !props.pending &&
                 !isTesting &&
