@@ -3,7 +3,7 @@
 # The controller-dependencies, controller-build and caddy-build stages (and this frontend)
 # intentionally match docker/production/Dockerfile instruction for instruction: CI builds both
 # images on one BuildKit builder, which then compiles the controller and Caddy only once.
-FROM mirror.gcr.io/library/rust:1.100.0-alpine3.24 AS controller-dependencies
+FROM mirror.gcr.io/library/rust:1.100.1-alpine3.24 AS controller-dependencies
 
 WORKDIR /build
 RUN apk add --no-cache build-base cmake perl
