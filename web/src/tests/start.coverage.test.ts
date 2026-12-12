@@ -5,6 +5,7 @@ const workers: unknown[] = []
 const workersById = new Map<string, Worker>()
 const admissionsById = new Map<string, () => Promise<boolean>>()
 const platformOwned = mock(async (domain: string) => domain !== 'crowdsec')
+const workerGate = mock((_domain: string, worker: Worker, _options: { id: string }) => worker)
 const loaders: Promise<unknown>[] = []
 const key = new Uint8Array(32).fill(7)
 const validate = mock(() => key)
@@ -124,6 +125,7 @@ await mock.module('@/server/Notifications/notification-worker.server.ts', () => 
 await mock.module('@/server/Admin/NpmImport/npm-temp.ts', () => ({ pruneStaleNpmImports: prune }))
 await mock.module('@/server/LegacyHandoff/worker-admission.server.ts', () => ({
     isLegacyFeaturePlatformOwned: platformOwned,
+    createLegacyFeatureWorkerGate: workerGate,
 }))
 
 test('server bootstrap validates production, binds every worker and coalesces temporary-file pruning with stop cleanup', async () => {
@@ -146,19 +148,17 @@ test('server bootstrap validates production, binds every worker and coalesces te
         expect(validate).toHaveBeenCalledTimes(1)
         expect(realtime).toHaveBeenCalledTimes(1)
         expect(workers).toHaveLength(8)
-        // Only the built-in feature workers ask the handoff journal before they start.
-        expect([...admissionsById.keys()].toSorted()).toEqual([
-            'crowdsec_reconciliation',
-            'docker_discovery',
-        ])
-        const admitted = await Promise.all(
-            ['docker_discovery', 'crowdsec_reconciliation'].map((id) => admissionsById.get(id)!()),
-        )
-        expect(admitted).toEqual([true, false])
-        expect(platformOwned.mock.calls.map(([domain]) => domain)).toEqual([
+        // Discovery must keep observing ownership after startup so an aborted handoff can resume.
+        expect([...admissionsById.keys()]).toEqual(['crowdsec_reconciliation'])
+        expect(await admissionsById.get('crowdsec_reconciliation')!()).toBe(false)
+        expect(platformOwned.mock.calls.map(([domain]) => domain)).toEqual(['crowdsec'])
+        expect(workerGate).toHaveBeenCalledWith(
             'docker-discovery',
-            'crowdsec',
-        ])
+            workersById.get('docker_discovery'),
+            {
+                id: 'docker_discovery',
+            },
+        )
         for (const worker of [reconcileProxy, reconcileCrowdsec, backup, notification])
             expect(workers).toContain(worker)
         const discoveryLifecycle = workersById.get('docker_discovery')!

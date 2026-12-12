@@ -31,6 +31,10 @@ test('management protects activation previews, actors, revisions, detachment and
             try { return await operation({}) } catch (error) { registry = before; throw error }
         } }) }))
         mock.module('./server/ProxyRuntime/proxy-runtime-settings.ts', () => ({ lockProxyRuntimeSettings: async () => {} }))
+        mock.module('./server/Admin/DockerDiscovery/discovery-ownership.server.ts', () => ({
+            lockDiscoveryWriter: async () => true,
+            platformOwnsDiscovery: async () => true,
+        }))
         mock.module('./server/ProxyRuntime/proxy-runtime-data.ts', () => ({ readProxyRuntimeSnapshot: async () => assert.fail('management must not apply runtime state') }))
         mock.module('./server/Valkey/rate-limiter.service.ts', () => ({ consumeRateLimit: async () => {
             if (rateLimited) throw new Error('rate limited')

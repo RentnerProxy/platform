@@ -65,11 +65,14 @@ if (typeof window === 'undefined')
     )
 
 const startDockerDiscoveryLifecycle = createServerOnlyFn(() =>
-    startWorkerLifecycle(
-        async () => {
-            const { dockerDiscoveryWorker } =
-                await import('@/server/Admin/DockerDiscovery/discovery-worker.ts')
-            return {
+    startWorkerLifecycle(async () => {
+        const { dockerDiscoveryWorker } =
+            await import('@/server/Admin/DockerDiscovery/discovery-worker.ts')
+        const { createLegacyFeatureWorkerGate } =
+            await import('@/server/LegacyHandoff/worker-admission.server.ts')
+        return createLegacyFeatureWorkerGate(
+            'docker-discovery',
+            {
                 // Reconciliation is admitted work, not startup: its SQL/controller budget exceeds startup's deadline.
                 start: () => {
                     runDetachedTask(
@@ -79,11 +82,10 @@ const startDockerDiscoveryLifecycle = createServerOnlyFn(() =>
                 },
                 // The worker retains its initial flight, so maintenance still drains every admitted write.
                 stop: () => dockerDiscoveryWorker.stop(),
-            }
-        },
-        'docker_discovery',
-        whilePlatformOwns('docker-discovery'),
-    ),
+            },
+            { id: 'docker_discovery' },
+        )
+    }, 'docker_discovery'),
 )
 if (typeof window === 'undefined')
     runDetachedTask(

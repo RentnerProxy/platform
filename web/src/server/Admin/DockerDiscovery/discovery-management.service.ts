@@ -17,7 +17,6 @@ import type {
 import { requirePermissionService } from '@/server/Auth/Access/authorization.service.ts'
 import { requirePermissionInTransaction } from '@/server/Auth/Access/rbac.service.ts'
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
-import { lockProxyRuntimeSettings } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import { consumeRateLimit } from '@/server/Valkey/rate-limiter.service.ts'
 import { dockerDiscoveryController } from '@/server/Controller/docker-discovery.server.ts'
 import {
@@ -25,6 +24,7 @@ import {
     recordAuditEventBestEffortService,
 } from '@/server/Audit/audit.service.ts'
 import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
+import { lockDiscoveryWriter, platformOwnsDiscovery } from './discovery-ownership.server.ts'
 import {
     createDiscoveryPlan,
     discoveryEndpointHash,
@@ -64,11 +64,14 @@ async function auditMutationFailure<T>(
         throw error
     }
 }
-function overviewManagement(registry: DiscoveryRegistry): DiscoveryOverview['management'] {
+function overviewManagement(
+    registry: DiscoveryRegistry,
+    platformOwned: boolean,
+): DiscoveryOverview['management'] {
     return {
         version: registry.version,
         revision: registry.revision,
-        enabled: discoverySyncEnabled(registry),
+        enabled: platformOwned && discoverySyncEnabled(registry),
         connectorRevision: registry.connectorRevision,
         runtimeStatus: registry.runtimeStatus,
         error: registry.error,
@@ -88,7 +91,7 @@ export async function getDiscoveryOverviewService(): Promise<DiscoveryOverview> 
             )
             return {
                 snapshot,
-                management: overviewManagement(registry),
+                management: overviewManagement(registry, await platformOwnsDiscovery(transaction)),
                 rows: plan.rows,
                 previewToken: plan.previewToken,
                 changes: {
@@ -113,7 +116,8 @@ export async function connectDiscoveryService(input: DiscoveryConnect) {
     if (!parsed.success) throw new DockerDiscoveryError('invalid_input')
     return auditMutationFailure(actor.id, () =>
         getAuthDatabase().transaction(async (transaction) => {
-            await lockProxyRuntimeSettings(transaction)
+            if (!(await lockDiscoveryWriter(transaction)))
+                throw new DockerDiscoveryError('conflict')
             await requirePermissionInTransaction(
                 transaction,
                 actor.id,
@@ -156,7 +160,8 @@ export async function changeDiscoveryService(input: DiscoveryAction) {
     if (!parsed.success) throw new DockerDiscoveryError('invalid_input')
     const acknowledgment = await auditMutationFailure(actor.id, () =>
         getAuthDatabase().transaction(async (transaction) => {
-            await lockProxyRuntimeSettings(transaction)
+            if (!(await lockDiscoveryWriter(transaction)))
+                throw new DockerDiscoveryError('conflict')
             await requirePermissionInTransaction(
                 transaction,
                 actor.id,
