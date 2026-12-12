@@ -210,9 +210,17 @@ export async function verifyApplianceStartup(context: ApplianceStartupContext) {
         JSON.stringify(caddyConfig.apps?.http ?? {}),
         /"(?:handler|wrapper)":"(?:appsec|layer4)"/u,
     )
-    assert.match(
-        await context.command(['docker', 'exec', id, '/usr/local/bin/crowdsec', '-version']),
-        /version: v1\.8\.2-3d369d64/u,
+    const crowdsecVersion = await context.command([
+        'docker',
+        'exec',
+        id,
+        '/usr/local/bin/crowdsec',
+        '-version',
+    ])
+    assert.ok(
+        crowdsecVersion
+            .split(/\r?\n/u)
+            .includes('version: v1.8.3-8a7a177463d6e2a4505eed6e83a624c68319edd7'),
         'bundled CrowdSec must match the pinned upstream source revision',
     )
     assert.equal(
