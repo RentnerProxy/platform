@@ -215,8 +215,8 @@ github.com/cpuguy83/go-md2man/v2 v2.0.7/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6N
 github.com/creack/pty v1.1.17/go.mod h1:MOBLtS5ELjhRRrroQr9kyvTxUAFNvYEK993ew/Vr4O4=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
-github.com/crowdsecurity/coraza/v3 v3.8.0-crowdsec.20261002 h1:yiKcfrLxj34Kwgne9IR3rWkXqJZJ/EEXTxZ0yYL4DFw=
-github.com/crowdsecurity/coraza/v3 v3.8.0-crowdsec.20261002/go.mod h1:nPVk2JqADYBcKLYvo9cRsr+z4JhanU0WniGhZZBZD6c=
+github.com/crowdsecurity/coraza/v3 v3.8.1-crowdsec.20261110 h1:aGbeSPjH3pQn2Ix4Lz8ataF3ZlHHNFdaklURTvHqWO0=
+github.com/crowdsecurity/coraza/v3 v3.8.1-crowdsec.20261110/go.mod h1:IWvJ2UvqQ2g/synnig+GAM4gAmPKywV4H4dUBKZf14s=
 github.com/crowdsecurity/dlog v0.0.2 h1:nj/7jLKO0o8tYn79O+g51ASeGLr5oOVahSoJ6Umq51g=
 github.com/crowdsecurity/dlog v0.0.2/go.mod h1:zpv7r+7KXwgVUZnUNjyP22zc/D7LKjyoY02weH2RBbk=
 github.com/crowdsecurity/go-cs-lib v0.0.25 h1:Ov6VPW9yV+OPsbAIQk1iTkEWhwkpaG0v3lrBzeqjzj4=

@@ -3,7 +3,7 @@
 # The controller-dependencies, controller-build and caddy-build stages (and this frontend)
 # intentionally match docker/production/Dockerfile instruction for instruction: CI builds both
 # images on one BuildKit builder, which then compiles the controller and Caddy only once.
-FROM mirror.gcr.io/library/rust:1.100.0-alpine3.24 AS controller-dependencies
+FROM mirror.gcr.io/library/rust:1.100.1-alpine3.24 AS controller-dependencies
 
 WORKDIR /build
 RUN apk add --no-cache build-base cmake perl
@@ -40,7 +40,7 @@ RUN --mount=type=cache,id=rentnerproxy-cargo-registry,target=/usr/local/cargo/re
     install -D -m 0755 target/release/rentnerproxy-controller /out/rentnerproxy-controller; \
     rm -rf target
 
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS caddy-go-toolchain
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS caddy-go-toolchain
 
 # The builder supplies CADDY_VERSION so image updates also update the compiled binary.
 # Apply the reviewed reload-lifecycle backport to a verified upstream copy.

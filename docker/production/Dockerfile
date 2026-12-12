@@ -46,7 +46,7 @@ COPY --from=web-build /app/docker/web/static-assets.ts ./docker/web/static-asset
 COPY --from=web-build /app/docker/web/serve.ts ./docker/web/serve.ts
 COPY --from=web-build /app/docker/web/healthcheck.ts ./docker/web/healthcheck.ts
 
-FROM mirror.gcr.io/library/rust:1.100.0-alpine3.24 AS controller-dependencies
+FROM mirror.gcr.io/library/rust:1.100.1-alpine3.24 AS controller-dependencies
 
 WORKDIR /build
 RUN apk add --no-cache build-base cmake perl
@@ -88,7 +88,7 @@ RUN --mount=type=cache,id=rentnerproxy-cargo-registry,target=/usr/local/cargo/re
     install -D -m 0755 target/release/rentnerproxy-controller /out/rentnerproxy-controller; \
     rm -rf target
 
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS caddy-go-toolchain
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS caddy-go-toolchain
 
 # The builder supplies CADDY_VERSION so image updates also update the compiled binary.
 # Apply the reviewed reload-lifecycle backport to a verified upstream copy.
@@ -117,7 +117,7 @@ RUN bun --no-env-file /tmp/download-geoip.ts
 
 # Build pristine upstream CrowdSec with the managed SQLite backend and pinned
 # security dependencies; exclude its unused legacy PostgreSQL backend.
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS crowdsec-build
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS crowdsec-build
 ARG TARGETOS
 ARG TARGETARCH
 RUN apk add --no-cache build-base ca-certificates coreutils curl linux-headers pkgconf
@@ -126,7 +126,7 @@ COPY docker/tooling/buildinfo/verify.go /opt/verify-buildinfo.go
 RUN test "$(go env GOOS)/$(go env GOARCH)" = "$TARGETOS/$TARGETARCH" \
     && /bin/sh /opt/crowdsec-build/build.sh /out
 
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS gosu-build
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS gosu-build
 ARG TARGETOS
 ARG TARGETARCH
 RUN apk add --no-cache coreutils curl
@@ -134,7 +134,7 @@ COPY docker/gosu/tooling/ /opt/gosu-build/
 RUN test "$(go env GOOS)/$(go env GOARCH)" = "$TARGETOS/$TARGETARCH" \
     && /bin/sh /opt/gosu-build/build.sh /out
 
-FROM ghcr.io/crowdsecurity/crowdsec:v1.8.2 AS crowdsec-assets
+FROM ghcr.io/crowdsecurity/crowdsec:v1.8.3 AS crowdsec-assets
 
 COPY docker/crowdsec/hub/data.sha256 /tmp/rentnerproxy-crowdsec-hub-data.sha256
 # Pinned Hub scenarios can fetch moving upstream lists. Use the revision selected by the manifest.
@@ -164,7 +164,7 @@ RUN set -eux; \
         /etc/crowdsec/online_api_credentials.yaml; \
     cp -aL /etc/crowdsec/. /opt/rentnerproxy/crowdsec-config/
 
-FROM mirror.gcr.io/valkey/valkey:9.2.1-alpine AS valkey-runtime
+FROM mirror.gcr.io/valkey/valkey:9.2.2-alpine AS valkey-runtime
 
 # Already published app executables use the v1 GNU/Linux ABI. Keep its narrowly
 # scoped libraries and loader paths while the appliance services move to musl.
@@ -295,8 +295,8 @@ RUN chmod 0555 /usr/local/bin/rentnerproxy-production \
     && chmod 0555 /usr/local/bin/crowdsec /usr/local/bin/cscli \
     && chmod 0555 /usr/local/bin/bun \
     && chmod 0555 /opt/rentnerproxy/valkey/bin/valkey-server /opt/rentnerproxy/valkey/bin/valkey-cli \
-    && /opt/rentnerproxy/valkey/bin/valkey-server --version | grep -F 'v=9.2.1 ' \
-    && /opt/rentnerproxy/valkey/bin/valkey-cli --version | grep -Fx 'valkey-cli 9.2.1' \
+    && /opt/rentnerproxy/valkey/bin/valkey-server --version | grep -F 'v=9.2.2 ' \
+    && /opt/rentnerproxy/valkey/bin/valkey-cli --version | grep -Fx 'valkey-cli 9.2.2' \
     && postgres --version | grep -E '^postgres \(PostgreSQL\) 18\.' \
     && install -d -m 0555 -o root -g root /usr/share/rentnerproxy/crowdsec/plugins \
     && find /usr/share/rentnerproxy/crowdsec -type d -exec chmod 0555 {} + \
@@ -308,7 +308,8 @@ RUN chmod 0555 /usr/local/bin/rentnerproxy-production \
     && /usr/bin/caddy list-modules | grep -Fx http.handlers.rentnerproxy_response_cache \
     && /usr/bin/caddy list-modules | grep -Fx http.handlers.rentnerproxy_upstream \
     && /usr/bin/caddy list-modules | grep -Fx admin.api.rentnerproxy \
-    && /usr/local/bin/crowdsec -version | grep -F 'version: v1.8.2-3d369d64eb3e9ba770ed39aedc83ffd3170aef4c' \
+    && /usr/local/bin/crowdsec -version | grep -Fx 'version: v1.8.3-8a7a177463d6e2a4505eed6e83a624c68319edd7' \
+    && /usr/local/bin/cscli version | grep -Fx 'version: v1.8.3-8a7a177463d6e2a4505eed6e83a624c68319edd7' \
     && { [ -z "$(getcap /usr/bin/caddy)" ] || setcap -r /usr/bin/caddy; } \
     && test -z "$(getcap /usr/bin/caddy)" \
     && /bin/sh /tmp/verify-platform.sh "$TARGETOS" "$TARGETARCH" \

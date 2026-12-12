@@ -1,12 +1,12 @@
 CrowdSec Security Engine
-Version: v1.8.2 (commit 3d369d64eb3e9ba770ed39aedc83ffd3170aef4c)
+Version: v1.8.3 (commit 8a7a177463d6e2a4505eed6e83a624c68319edd7)
 Source: https://github.com/crowdsecurity/crowdsec
 License: MIT (see LICENSE)
 
 RentnerProxy rebuilds pristine upstream CrowdSec and cscli sources with the
 reviewed dependency workspace in docker/crowdsec/tooling/engine-build/.
 Upstream source files and go.mod/go.sum remain unchanged. The binaries use
-Go 1.27.4, gRPC v1.85.0, golang.org/x/crypto v0.59.0 and golang.org/x/net
+Go 1.27.5, gRPC v1.85.0, golang.org/x/crypto v0.59.0 and golang.org/x/net
 v0.63.0. Only the unused PostgreSQL database backend is excluded through
 upstream's supported EXCLUDE=db_postgres build option; the managed appliance
 uses SQLite. All other default features remain enabled, including MySQL.

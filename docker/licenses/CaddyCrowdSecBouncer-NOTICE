@@ -7,6 +7,6 @@ License: Apache License 2.0 (see LICENSE)
 This is a community-maintained Caddy module and is not an official CrowdSec
 or Caddy component. RentnerProxy compiles its unchanged upstream HTTP package.
 The upstream AppSec and Layer 4 modules are linked but remain unconfigured.
-The build selects the upstream CrowdSec SDK v1.8.2 and Layer 4 module v0.1.3-0.20261029145729-f607ccea1b7d.
+The build selects the upstream CrowdSec SDK v1.8.3 and Layer 4 module v0.1.3-0.20261029145729-f607ccea1b7d.
 Dependency versions are resolved through the official Go proxy and checksum database.
 No third-party source transforms or local forks are applied.
