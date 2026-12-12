@@ -653,7 +653,7 @@ jobs:
                     --mount "type=bind,source=$GITHUB_WORKSPACE/.cache/caddy-go/build,target=/root/.cache/go-build" \
                     --env GOMODCACHE=/go/pkg/mod --env GOCACHE=/root/.cache/go-build \
                     --env GOTOOLCHAIN=local --env CGO_ENABLED=1 \
-                    mirror.gcr.io/library/golang:1.27.4-trixie \
+                    mirror.gcr.io/library/golang:1.27.5-trixie \
                     /bin/sh /workspace/.github/scripts/ci/go-coverage.sh
               if: "${{ needs.changes.outputs.go == 'true' }}"
 

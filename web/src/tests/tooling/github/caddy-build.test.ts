@@ -112,10 +112,10 @@ describe('upstream Caddy binary security metadata', () => {
             expect(image).toContain(
                 'docker/licenses/CaddyCrowdSecBouncer-NOTICE /usr/share/licenses/caddy-crowdsec-bouncer/NOTICE',
             )
-            expect(image).toContain('golang:1.27.4-alpine AS caddy-go-toolchain')
+            expect(image).toContain('golang:1.27.5-alpine AS caddy-go-toolchain')
         }
         for (const contract of [
-            'test "$(go env GOVERSION)" = go1.27.4',
+            'test "$(go env GOVERSION)" = go1.27.5',
             '--with github.com/hslatman/caddy-crowdsec-bouncer/http@${CADDY_CROWDSEC_BOUNCER_VERSION:?Caddy builder must pin the upstream CrowdSec module}',
             'go mod verify',
             '/bin/sh /tmp/prepare-caddy-source.sh',
