@@ -31,6 +31,9 @@ async function render(environment: Record<string, string>) {
                 .map(([name, value]) => name + '=' + value)
                 .join('\n') + '\n',
         )
+        // Shell values otherwise take precedence over --env-file during interpolation.
+        const shell = { ...process.env }
+        for (const name of Object.keys(fixture)) delete shell[name]
         const child = Bun.spawn(
             [
                 'docker',
@@ -42,7 +45,13 @@ async function render(environment: Record<string, string>) {
                 'config',
                 '--format=json',
             ],
-            { cwd: directory, stdout: 'pipe', stderr: 'pipe', timeout: composeTimeoutMs },
+            {
+                cwd: directory,
+                env: shell,
+                stdout: 'pipe',
+                stderr: 'pipe',
+                timeout: composeTimeoutMs,
+            },
         )
         const [exit, stdout, stderr] = await Promise.all([
             child.exited,
