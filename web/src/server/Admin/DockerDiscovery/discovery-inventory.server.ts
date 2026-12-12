@@ -2,6 +2,7 @@ import '@tanstack/react-start/server-only'
 import { asc, inArray } from 'drizzle-orm'
 import {
     accessPolicies,
+    appRuntimeOwnedProxyHosts,
     certificates,
     certificateDomains,
     hostDomains,
@@ -19,6 +20,11 @@ export async function readDiscoveryInventory(
     snapshot: DockerDiscoverySnapshot | null,
 ): Promise<DiscoveryInventory> {
     const rows = await transaction.select().from(proxyHosts).orderBy(asc(proxyHosts.id))
+    const appHosts = await transaction
+        .select({ id: appRuntimeOwnedProxyHosts.proxyHostId })
+        .from(appRuntimeOwnedProxyHosts)
+        .orderBy(asc(appRuntimeOwnedProxyHosts.proxyHostId))
+    const appManaged = new Set(appHosts.map(({ id }) => id))
     const domains = await transaction
         .select({ domain: hostDomains.domain, proxyHostId: hostDomains.proxyHostId })
         .from(hostDomains)
@@ -102,7 +108,12 @@ export async function readDiscoveryInventory(
         }
     }
     return {
-        hosts: rows.map((row) => toProxyHostSummary(row, domainsByHost.get(row.id) ?? [])),
+        hosts: rows.map((row) => {
+            const host = toProxyHostSummary(row, domainsByHost.get(row.id) ?? [])
+            return appManaged.has(row.id)
+                ? Object.assign(host, { appManaged: true as const })
+                : host
+        }),
         domains,
         rejections,
     }

@@ -23,7 +23,10 @@ import {
     readDiscoveryRegistry,
     writeDiscoveryRegistry,
 } from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
-import { discoveryEndpointHash } from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
+import {
+    discoveryEndpointHash,
+    discoveryHash,
+} from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
 import {
     createDockerDiscoveryWorker,
     dockerDiscoveryWorker,
@@ -95,6 +98,30 @@ async function configure(
         )
     })
 }
+
+integrationTest('a legacy socket waits for review even with a pending runtime change', async () => {
+    const actor = await createBackendActor()
+    const legacy = { endpointHash: discoveryHash('null'), runtimeStatus: 'pending' as const }
+    const watch = spyOn(dockerDiscoveryController, 'watch').mockImplementation(async () => {
+        await configure(actor, legacy)
+        return observed(discoverySnapshot())
+    })
+    const apply = spyOn(runtime, 'reconcileProxyConfigurationService').mockResolvedValue('applied')
+    const worker = createDockerDiscoveryWorker()
+    try {
+        await configure(actor, legacy)
+        await worker.trigger()
+        expect(watch).not.toHaveBeenCalled()
+        // Re-read the registry after collection even if observation began while enabled.
+        await configure(actor)
+        await worker.trigger()
+        expect(watch).toHaveBeenCalledTimes(1)
+        expect(apply).not.toHaveBeenCalled()
+        expect(await registry()).toMatchObject({ ...legacy, revision: 0, owners: [] })
+    } finally {
+        await worker.stop()
+    }
+})
 
 integrationTest(
     'discovery worker remains dormant when disabled and reconciles a real managed host exactly once',

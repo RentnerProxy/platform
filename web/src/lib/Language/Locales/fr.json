@@ -3724,6 +3724,7 @@
                 "disable": "Suspendre la synchronisation",
                 "retry": "Réessayer la synchronisation",
                 "detach": "Détacher de la découverte",
+                "bindSocket": "Associer au socket",
                 "disconnect": "Désactiver la connexion",
                 "details": "Détails de la source",
                 "copy": "Copier l’exemple"
@@ -3763,6 +3764,7 @@
                 "disabled": "Synchronisation suspendue. Les hôtes sont conservés.",
                 "disconnected": "Connexion désactivée. Les hôtes sont conservés.",
                 "detached": "Hôte détaché. Il peut maintenant être géré manuellement.",
+                "socketBound": "Socket associé. Vérifiez l’aperçu et réactivez la synchronisation.",
                 "retrying": "Nouvelle analyse et synchronisation demandées.",
                 "changed": "La source a changé. Vérifiez les candidats actuels et réessayez.",
                 "testRequired": "Testez le point d’accès actuel et confirmez la connexion restaurée avant d’enregistrer.",
@@ -3772,7 +3774,9 @@
             "confirm": {
                 "enableTitle": "Activer la synchronisation automatique ?",
                 "enableDescription": "{{create}} hôtes seront créés et {{update}} mis à jour. Les futurs labels valides seront synchronisés automatiquement ; les hôtes manuels restent protégés.",
+                "bindSocketDescription": "Docker Discovery associera {{source}} à {{endpoint}}. L’hôte enregistré utilise {{saved}}. Le conteneur propose {{proposed}}. Les mises à jour automatiques restent suspendues. Après l’association, vérifiez l’aperçu et réactivez explicitement la synchronisation.",
                 "detachTitle": "Détacher cet hôte ?",
+                "bindSocketTitle": "Associer la source à ce socket Docker ?",
                 "detachDescription": "{{name}} conserve sa configuration et son certificat. Il devient modifiable manuellement et cette source ne le recréera ni ne le mettra à jour."
             },
             "table": {
@@ -3807,6 +3811,8 @@
             "details": {
                 "container": "ID du conteneur",
                 "tlsName": "Identité TLS du serveur cible",
+                "legacyBindingKey": "Ancienne clé d’association",
+                "hostId": "Identifiant de l’hôte",
                 "managedHint": "Les labels Docker gèrent les domaines, destinations, certificats, politiques et paramètres TLS du serveur cible. Détachez l’hôte avant de modifier ces champs. L’activation et les paramètres HTTP avancés restent disponibles.",
                 "certificate": "Certificats",
                 "accessPolicy": "Politiques d’accès"
@@ -3850,6 +3856,8 @@
                 "invalid_upstream_tls_name": "Les destinations HTTPS nécessitent un rentnerproxy.upstream-tls-server-name valide.",
                 "unsupported_orchestrator": "Les sources Swarm et Kubernetes ne sont pas prises en charge.",
                 "host_missing": "L’hôte précédemment géré n’existe plus.",
+                "socket_review_required": "Le socket Docker précédent est inconnu. Les mises à jour automatiques de cette source sont suspendues.",
+                "ownership_conflict": "La source enregistrée n’a pas le contrôle exclusif de cet hôte.",
                 "owner_limit": "La limite de sources gérées est atteinte.",
                 "authorization_required": "Les droits de l’utilisateur ayant activé la fonction ont changé. Vérifiez et réactivez.",
                 "reconcile_failed": "Échec de la synchronisation. Vérifiez la source et le proxy.",

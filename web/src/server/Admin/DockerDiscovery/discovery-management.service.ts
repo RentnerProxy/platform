@@ -25,7 +25,12 @@ import {
     recordAuditEventBestEffortService,
 } from '@/server/Audit/audit.service.ts'
 import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
-import { createDiscoveryPlan, discoveryEndpointHash } from './discovery-plan.ts'
+import {
+    createDiscoveryPlan,
+    discoveryEndpointHash,
+    discoverySourceKey,
+    discoverySyncEnabled,
+} from './discovery-plan.ts'
 import { readDiscoveryInventory } from './discovery-inventory.server.ts'
 import { DockerDiscoveryError } from './docker-discovery.errors.ts'
 import { requireDiscoveryReconcilePermissions } from './discovery-reconcile.server.ts'
@@ -63,7 +68,7 @@ function overviewManagement(registry: DiscoveryRegistry): DiscoveryOverview['man
     return {
         version: registry.version,
         revision: registry.revision,
-        enabled: registry.enabled,
+        enabled: discoverySyncEnabled(registry),
         connectorRevision: registry.connectorRevision,
         runtimeStatus: registry.runtimeStatus,
         error: registry.error,
@@ -161,12 +166,14 @@ export async function changeDiscoveryService(input: DiscoveryAction) {
             if (registry.revision !== parsed.data.expectedRevision)
                 throw new DockerDiscoveryError('conflict')
             switch (parsed.data.action) {
+                case 'bind_socket':
                 case 'enable': {
                     await requireDiscoveryReconcilePermissions(transaction, actor.id)
                     const snapshot = await dockerDiscoveryController.status()
                     if (
                         snapshot.status !== 'ready' ||
                         snapshot.stale ||
+                        snapshot.error ||
                         !snapshot.configuration.settings.endpoint ||
                         !snapshot.configuration.settings.enabled
                     )
@@ -178,6 +185,35 @@ export async function changeDiscoveryService(input: DiscoveryAction) {
                     )
                     if (plan.previewToken !== parsed.data.previewToken)
                         throw new DockerDiscoveryError('conflict')
+                    if (parsed.data.action === 'bind_socket') {
+                        const endpoint = snapshot.configuration.settings.endpoint
+                        const row = plan.rows.find((entry) => entry.key === parsed.data.key)
+                        const owner = registry.owners.find((entry) => entry.key === parsed.data.key)
+                        if (
+                            !row?.socketBinding ||
+                            !owner ||
+                            !endpoint.startsWith('unix:') ||
+                            !row.containerId ||
+                            owner.hostId !== row.hostId ||
+                            owner.sourceId !== row.sourceId ||
+                            owner.state === 'detached'
+                        )
+                            throw new DockerDiscoveryError('conflict')
+                        // Record the reviewed association only. Resuming host writes requires
+                        // another preview against the new binding and a fresh actor grant.
+                        const newKey = discoverySourceKey(endpoint, owner.sourceId)
+                        registry.results = registry.results.filter(
+                            (entry) => entry.key !== owner.key && entry.key !== newKey,
+                        )
+                        owner.key = newKey
+                        owner.containerId = row.containerId
+                        owner.error = null
+                        registry.endpointHash = discoveryEndpointHash(endpoint)
+                        registry.enabled = false
+                        registry.actorUserId = null
+                        registry.error = null
+                        break
+                    }
                     registry.enabled = true
                     registry.actorUserId = actor.id
                     registry.connectorRevision = snapshot.configuration.revision
@@ -221,7 +257,7 @@ export async function changeDiscoveryService(input: DiscoveryAction) {
                     break
                 }
                 case 'retry': {
-                    if (registry.enabled)
+                    if (discoverySyncEnabled(registry))
                         await requireDiscoveryReconcilePermissions(transaction, actor.id)
                     const snapshot = await dockerDiscoveryController.status()
                     if (!snapshot.configuration.settings.enabled)

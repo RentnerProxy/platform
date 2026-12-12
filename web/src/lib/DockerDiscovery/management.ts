@@ -57,7 +57,7 @@ export const discoveryInspectSchema = z.strictObject({ endpoint: dockerEndpointS
 export const discoveryActionSchema = z
     .strictObject({
         expectedRevision: z.number().int().nonnegative(),
-        action: z.enum(['enable', 'disable', 'retry', 'detach', 'disconnect']),
+        action: z.enum(['enable', 'disable', 'retry', 'detach', 'disconnect', 'bind_socket']),
         previewToken: z
             .string()
             .regex(/^[a-f0-9]{64}$/u)
@@ -69,8 +69,9 @@ export const discoveryActionSchema = z
     })
     .superRefine((input, context) => {
         if (
-            (input.action === 'enable' && !input.previewToken) ||
-            (input.action === 'detach' && !input.key)
+            ((input.action === 'enable' || input.action === 'bind_socket') &&
+                !input.previewToken) ||
+            ((input.action === 'detach' || input.action === 'bind_socket') && !input.key)
         )
             context.addIssue({
                 code: 'custom',

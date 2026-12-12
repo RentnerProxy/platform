@@ -79,11 +79,16 @@ export function DiscoveryStatusBadge({ state }: { readonly state: DiscoveryRow['
 export function DiscoveryActionsCell({
     row,
     canDetach,
+    canBindSocket,
     locked,
     onDetails,
     onDetach,
+    onBindSocket,
 }: DiscoveryCellProps &
-    Pick<DiscoveryTableProps, 'canDetach' | 'locked' | 'onDetails' | 'onDetach'>) {
+    Pick<
+        DiscoveryTableProps,
+        'canDetach' | 'canBindSocket' | 'locked' | 'onDetails' | 'onDetach' | 'onBindSocket'
+    >) {
     const { t } = useTranslationStore()
     return (
         <ActionMenu
@@ -94,6 +99,16 @@ export function DiscoveryActionsCell({
                     id: 'details',
                     onSelect: () => onDetails(row),
                 },
+                ...(canBindSocket && row.socketBinding && row.state === 'conflicted'
+                    ? [
+                          {
+                              label: t('admin.dockerDiscovery.actions.bindSocket'),
+                              id: 'bind-socket',
+                              onSelect: () => onBindSocket(row),
+                              disabled: locked,
+                          },
+                      ]
+                    : []),
                 ...(canDetach && row.hostId && row.state !== 'detached'
                     ? [
                           {

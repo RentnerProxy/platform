@@ -59,6 +59,26 @@ export default function DiscoveryDetails({ row, candidate, onClose }: DiscoveryD
                         {row.containerId ?? '—'}
                     </dd>
                 </div>
+                {row.socketBinding ? (
+                    <>
+                        <div>
+                            <dt className="text-xs text-muted">
+                                {t('admin.dockerDiscovery.details.hostId')}
+                            </dt>
+                            <dd className="mt-1 font-mono wrap-anywhere text-ink-soft">
+                                {row.hostId}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt className="text-xs text-muted">
+                                {t('admin.dockerDiscovery.details.legacyBindingKey')}
+                            </dt>
+                            <dd className="mt-1 font-mono wrap-anywhere text-ink-soft">
+                                {row.key}
+                            </dd>
+                        </div>
+                    </>
+                ) : null}
                 <div>
                     <dt className="text-xs text-muted">
                         {t('admin.dockerDiscovery.details.certificate')}

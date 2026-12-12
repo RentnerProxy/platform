@@ -54,10 +54,14 @@ export async function assertDiscoveryHostEditable(
     discoveryKey?: string,
 ): Promise<void> {
     const registry = await readDiscoveryRegistry(transaction)
-    const owner = registry.owners.find(
+    const owners = registry.owners.filter(
         (entry) => entry.hostId === hostId && entry.state !== 'detached',
     )
-    if (owner && owner.key !== discoveryKey)
+    if (
+        discoveryKey === undefined
+            ? owners.length > 0
+            : owners.length !== 1 || owners[0]?.key !== discoveryKey
+    )
         throw new ProxyHostDomainError(
             'discovery_managed',
             'Detach this host from Docker discovery before changing managed fields.',

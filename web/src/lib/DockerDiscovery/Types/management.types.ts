@@ -27,6 +27,8 @@ export interface DiscoveryRow {
     readonly containerId: string | null
     readonly hostId: string | null
     readonly domains: readonly string[]
+    /** Existing host domains shown before assigning an older binding to a socket. */
+    readonly socketBinding?: { readonly domains: readonly string[] }
     readonly certificateId?: DiscoveryCandidate['certificateId']
     readonly target: DiscoveryCandidate['target']
     readonly state: DiscoveryRowState

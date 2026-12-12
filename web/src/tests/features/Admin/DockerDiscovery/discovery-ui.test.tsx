@@ -113,6 +113,16 @@ function fixture(initial = discoveryOverview()) {
                         row.key === input.key ? { ...row, state: 'detached' as const } : row,
                     ),
                 }
+            if (input.action === 'bind_socket')
+                overview = {
+                    ...overview,
+                    management: { ...overview.management, enabled: false },
+                    rows: overview.rows.map((row) => {
+                        if (row.key !== input.key) return row
+                        const { socketBinding: _socketBinding, ...linked } = row
+                        return { ...linked, state: 'update', issues: [] }
+                    }),
+                }
             if (input.action === 'disconnect')
                 overview = {
                     ...overview,
@@ -137,6 +147,31 @@ function fixture(initial = discoveryOverview()) {
         set: (value: DiscoveryOverview) => {
             overview = value
         },
+    }
+}
+function unixBindingOverview(): DiscoveryOverview {
+    const candidates = [discoveryCandidate({ domains: ['new.example.com', 'www.example.com'] })]
+    const overview = discoveryOverview(candidates)
+    return {
+        ...overview,
+        changes: { create: 0, update: 0 },
+        snapshot: discoverySnapshot(candidates, {
+            configuration: {
+                version: 1,
+                revision: 1,
+                settings: { enabled: true, endpoint: 'unix:///run/docker-team.sock' },
+            },
+        }),
+        rows: [
+            {
+                ...overview.rows[0]!,
+                key: 'b'.repeat(64),
+                hostId: DISCOVERY_HOST,
+                state: 'conflicted',
+                issues: ['socket_review_required'],
+                socketBinding: { domains: ['old.example.com', 'legacy.example.com'] },
+            },
+        ],
     }
 }
 async function waitFor(condition: () => boolean): Promise<void> {
@@ -228,7 +263,7 @@ async function submit() {
             .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
     )
 }
-async function action(label: string, name = 'compose:example/app') {
+async function openActions(name = 'compose:example/app') {
     await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 10))
     })
@@ -239,6 +274,9 @@ async function action(label: string, name = 'compose:example/app') {
         ),
     )
     await waitFor(() => !!document.querySelector('[role="menuitem"]'))
+}
+async function action(label: string, name = 'compose:example/app') {
+    await openActions(name)
     const item = [...document.querySelectorAll('[role="menuitem"]')].find(
         (element) => element.textContent?.trim() === label,
     )
@@ -691,6 +729,113 @@ describe('Docker discovery management UI', () => {
         })
         expect(document.body.textContent).toContain('app.example.com')
     })
+    test('links the exact legacy row after reviewing the socket and domains and keeps synchronization paused', async () => {
+        const initial = unixBindingOverview()
+        const f = fixture(initial)
+        const change = f.api.change
+        let release!: () => void
+        const pending = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        f.api.change = mock(async (input: Parameters<DiscoveryApi['change']>[0]) => {
+            await pending
+            return change(input)
+        })
+        await render(f.api)
+        expect(document.querySelector('tbody')?.textContent).toContain(
+            'The previous Docker socket is unknown.',
+        )
+        await action('Source details')
+        const details = topDialog()
+        expect(details.textContent).toContain(DISCOVERY_HOST)
+        expect(details.textContent).toContain(initial.rows[0]!.key)
+        expect(details.textContent).toContain(initial.rows[0]!.containerId!)
+        await click(button('Close', details))
+
+        await action('Link to socket')
+        const dialog = topDialog()
+        expect(dialog.textContent).toContain('unix:///run/docker-team.sock')
+        expect(dialog.textContent).toContain('compose:example/app')
+        expect(dialog.textContent).toContain('old.example.com, legacy.example.com')
+        expect(dialog.textContent).toContain('new.example.com, www.example.com')
+        expect(dialog.textContent).toContain('Automatic updates stay paused.')
+        expect(dialog.textContent).toContain('explicitly enable synchronization again')
+        expect(f.api.change).not.toHaveBeenCalled()
+
+        const confirm = button('Link to socket', dialog)
+        await click(confirm)
+        expect(confirm.disabled).toBe(true)
+        await click(confirm)
+        expect(f.api.change).toHaveBeenCalledTimes(1)
+        expect(f.api.change).toHaveBeenCalledWith({
+            expectedRevision: initial.management.revision,
+            previewToken: initial.previewToken,
+            action: 'bind_socket',
+            key: initial.rows[0]!.key,
+        })
+        await act(async () => {
+            release()
+            await pending
+        })
+        await waitFor(() => !document.querySelector('[role="dialog"]'))
+        await click(button('Connection'))
+        expect(button('Enable synchronization', topDialog())).toBeDefined()
+        expect(f.api.change).toHaveBeenCalledTimes(1)
+    })
+    test.each(['preview', 'revision', 'eligibility'] as const)(
+        'refuses a link when the live %s changes before confirmation',
+        async (change) => {
+            const initial = unixBindingOverview()
+            const f = fixture(initial)
+            await render(f.api)
+            await action('Link to socket')
+            const updated = {
+                ...initial,
+                ...(change === 'preview' && { previewToken: 'd'.repeat(64) }),
+                ...(change === 'revision' && {
+                    management: {
+                        ...initial.management,
+                        revision: initial.management.revision + 1,
+                    },
+                }),
+                ...(change === 'eligibility' && { rows: [] }),
+            }
+            await live(updated, f.set)
+            await click(button('Link to socket', topDialog()))
+            expect(f.api.change).not.toHaveBeenCalled()
+            await waitFor(() => !document.querySelector('[role="dialog"]'))
+            expect(feedback).toContainEqual({
+                kind: 'info',
+                message: 'The source changed. Review the current candidates and try again.',
+            })
+        },
+    )
+    test.each(['permissions', 'ineligible', 'detached'] as const)(
+        'does not offer linking for %s',
+        async (reason) => {
+            const initial = unixBindingOverview()
+            const row = initial.rows[0]!
+            const { socketBinding: _socketBinding, ...ineligible } = row
+            const f = fixture({
+                ...initial,
+                rows: [
+                    {
+                        ...(reason === 'ineligible' ? ineligible : row),
+                        ...(reason === 'detached' && { state: 'detached', issues: [] }),
+                    },
+                ],
+            })
+            await render(
+                f.api,
+                reason === 'permissions'
+                    ? [...view, PERMISSIONS.DOCKER_DISCOVERY_MANAGE, PERMISSIONS.PROXY_HOSTS_UPDATE]
+                    : allPermissions,
+            )
+            await openActions()
+            const items = [...document.querySelectorAll('[role="menuitem"]')]
+            expect(items.some((item) => item.textContent?.trim() === 'Link to socket')).toBe(false)
+        },
+    )
     test('blocks a stale detach and shows unavailable details after live source removal', async () => {
         const initial = discoveryOverview()
         const f = fixture({ ...initial, rows: [{ ...initial.rows[0]!, hostId: DISCOVERY_HOST }] })

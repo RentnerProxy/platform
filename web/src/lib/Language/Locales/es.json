@@ -3724,6 +3724,7 @@
                 "disable": "Pausar sincronización",
                 "retry": "Reintentar sincronización",
                 "detach": "Desvincular del descubrimiento",
+                "bindSocket": "Vincular al socket",
                 "disconnect": "Desactivar conexión",
                 "details": "Detalles del origen",
                 "copy": "Copiar ejemplo"
@@ -3763,6 +3764,7 @@
                 "disabled": "Sincronización pausada. Se conservan los hosts.",
                 "disconnected": "Conexión desactivada. Se conservan los hosts.",
                 "detached": "Host desvinculado. Ya puede administrarse manualmente.",
+                "socketBound": "Socket vinculado. Revise la vista previa y vuelva a activar la sincronización.",
                 "retrying": "Nuevo análisis y sincronización solicitados.",
                 "changed": "El origen ha cambiado. Revisa los candidatos actuales e inténtalo de nuevo.",
                 "testRequired": "Prueba el endpoint actual y confirma la conexión restaurada antes de guardar.",
@@ -3772,7 +3774,9 @@
             "confirm": {
                 "enableTitle": "¿Activar sincronización automática?",
                 "enableDescription": "Se crearán {{create}} hosts y se actualizarán {{update}}. Los cambios válidos posteriores se sincronizan automáticamente; los hosts manuales siguen protegidos.",
+                "bindSocketDescription": "Docker Discovery vinculará {{source}} a {{endpoint}}. El host guardado usa {{saved}}. El contenedor propone {{proposed}}. Las actualizaciones automáticas seguirán en pausa. Revise la vista previa y vuelva a activar la sincronización de forma explícita después de vincular la fuente.",
                 "detachTitle": "¿Desvincular este host?",
+                "bindSocketTitle": "¿Vincular la fuente a este socket de Docker?",
                 "detachDescription": "{{name}} conserva su configuración y certificado. Se podrá editar manualmente y este origen no volverá a crearlo ni actualizarlo."
             },
             "table": {
@@ -3807,6 +3811,8 @@
             "details": {
                 "container": "ID del contenedor",
                 "tlsName": "Identidad TLS del destino",
+                "legacyBindingKey": "Clave de vinculación anterior",
+                "hostId": "ID del host",
                 "managedHint": "Las etiquetas Docker administran dominios, destinos, asignaciones de certificados y políticas y TLS del destino. Desvincula el host para editar estos campos. Aún puedes activarlo, desactivarlo o cambiar sus ajustes HTTP avanzados.",
                 "certificate": "Certificados",
                 "accessPolicy": "Políticas de acceso"
@@ -3850,6 +3856,8 @@
                 "invalid_upstream_tls_name": "Los destinos HTTPS requieren un rentnerproxy.upstream-tls-server-name válido.",
                 "unsupported_orchestrator": "No se admiten orígenes Swarm ni Kubernetes.",
                 "host_missing": "El host administrado anteriormente ya no existe.",
+                "socket_review_required": "Se desconoce el socket de Docker anterior. Las actualizaciones automáticas de esta fuente están en pausa.",
+                "ownership_conflict": "La fuente guardada no tiene el control exclusivo de este host.",
                 "owner_limit": "Se ha alcanzado el límite de orígenes administrados.",
                 "authorization_required": "Los permisos del usuario que activó cambiaron. Revisa y activa de nuevo.",
                 "reconcile_failed": "Falló la sincronización. Comprueba el origen y el proxy.",

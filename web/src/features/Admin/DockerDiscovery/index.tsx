@@ -52,8 +52,10 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                     loading={state.loading}
                     locked={state.locked}
                     canDetach={state.canDetach}
+                    canBindSocket={state.canActivate}
                     onDetails={handler.showDetails}
                     onDetach={handler.askDetach}
+                    onBindSocket={handler.askBindSocket}
                 />
             ) : (
                 <ContentState
@@ -107,27 +109,12 @@ export default function DockerDiscoveryPage(props: DockerDiscoveryPageProps) {
                 onOpenChange={handler.closeConfirmation}
                 isPending={state.busy}
                 onConfirm={handler.confirm}
-                destructive={state.confirmation?.kind === 'detach'}
-                title={t(
-                    state.confirmation?.kind === 'detach'
-                        ? 'admin.dockerDiscovery.confirm.detachTitle'
-                        : 'admin.dockerDiscovery.confirm.enableTitle',
-                )}
+                destructive={state.confirmation?.destructive ?? false}
+                title={state.confirmation?.title ?? ''}
                 description={
-                    state.confirmation?.kind === 'detach'
-                        ? t('admin.dockerDiscovery.confirm.detachDescription', {
-                              name: state.confirmation.name,
-                          })
-                        : t('admin.dockerDiscovery.confirm.enableDescription', {
-                              create: state.confirmation?.create ?? 0,
-                              update: state.confirmation?.update ?? 0,
-                          })
+                    <span className="wrap-anywhere">{state.confirmation?.description}</span>
                 }
-                confirmLabel={t(
-                    state.confirmation?.kind === 'detach'
-                        ? 'admin.dockerDiscovery.actions.detach'
-                        : 'admin.dockerDiscovery.actions.enable',
-                )}
+                confirmLabel={state.confirmation?.label ?? ''}
             />
         </>
     )

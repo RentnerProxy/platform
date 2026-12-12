@@ -8,7 +8,7 @@ test('management protects activation previews, actors, revisions, detachment and
         import { mock } from 'bun:test'
         import { PERMISSIONS } from './config/permissions.config.ts'
         import { AuthDomainError } from './server/Auth/Core/errors.server.ts'
-        import { discoveryRegistry, discoverySnapshot } from './tests/Helpers/discoveryFixture.ts'
+        import { discoveryRegistry, discoverySnapshot, discoveredHost } from './tests/Helpers/discoveryFixture.ts'
         const DISCOVERY_ACTOR = ${JSON.stringify(DISCOVERY_ACTOR)}
         const DISCOVERY_HOST = ${JSON.stringify(DISCOVERY_HOST)}
         let grants = new Set(Object.values(PERMISSIONS))
@@ -41,7 +41,8 @@ test('management protects activation previews, actors, revisions, detachment and
             createProxyHostInTransaction: async () => assert.fail('management must not bypass the reconciliation worker'),
             updateProxyHostInTransaction: async () => assert.fail('management must not bypass the reconciliation worker'),
         }))
-        mock.module('./server/Admin/DockerDiscovery/discovery-inventory.server.ts', () => ({ readDiscoveryInventory: async () => ({ hosts: [], domains: [] }) }))
+        let inventory = { hosts: [], domains: [] }
+        mock.module('./server/Admin/DockerDiscovery/discovery-inventory.server.ts', () => ({ readDiscoveryInventory: async () => structuredClone(inventory) }))
         mock.module('./server/Admin/DockerDiscovery/discovery-storage.server.ts', () => ({
             readDiscoveryRegistry: async () => structuredClone(registry),
             writeDiscoveryRegistry: async (_tx, value) => { if (writeFails) throw new Error('SYNTHETIC_PRIVATE_STORE_ERROR'); registry = structuredClone(value) },
@@ -60,7 +61,7 @@ test('management protects activation previews, actors, revisions, detachment and
         } }))
         const service = await import('./server/Admin/DockerDiscovery/discovery-management.service.ts')
         const { reconcileDiscoveryInTransaction } = await import('./server/Admin/DockerDiscovery/discovery-reconcile.server.ts')
-        const { discoveryEndpointHash } = await import('./server/Admin/DockerDiscovery/discovery-plan.ts')
+        const { discoveryEndpointHash, discoveryHash, discoverySourceKey } = await import('./server/Admin/DockerDiscovery/discovery-plan.ts')
         grants.delete(PERMISSIONS.DOCKER_DISCOVERY_VIEW)
         await assert.rejects(service.getDiscoveryOverviewService(), /Denied/)
         assert.equal(controllerReads, 0)
@@ -114,7 +115,59 @@ test('management protects activation previews, actors, revisions, detachment and
         assert.equal(registry.enabled, true)
         assert.notEqual(registry.connectorRevision, snapshot.configuration.revision)
         assert.equal(await reconcileDiscoveryInTransaction({}, registry, snapshot), false)
+        writeFails = false
+        const endpoint = 'unix:///run/discovery/example.sock'
+        snapshot = discoverySnapshot()
+        snapshot.configuration.settings.endpoint = endpoint
+        const sourceId = snapshot.candidates[0].sourceId
+        const key = discoveryHash([discoveryHash('null'), sourceId])
+        const legacy = { ...owner, key, sourceId, containerId: 'b'.repeat(64), state: 'managed' }
+        registry = discoveryRegistry({
+            enabled: true, actorUserId: DISCOVERY_ACTOR,
+            endpointHash: discoveryHash('null'), connectorRevision: snapshot.configuration.revision,
+            owners: [legacy], results: [{key, error:'reconcile_failed'}],
+        })
+        inventory = { hosts: [discoveredHost()], domains: [{domain: legacy.domains[0], proxyHostId: DISCOVERY_HOST}] }
+        const original = structuredClone(registry)
+        assert.equal(await reconcileDiscoveryInTransaction({}, registry, snapshot), false)
+        assert.deepEqual(registry, original)
+        const review = await service.getDiscoveryOverviewService()
+        assert.equal(review.management.enabled, false)
+        assert.deepEqual(review.rows[0].socketBinding.domains, legacy.domains)
+        const link = { expectedRevision: 0, action: 'bind_socket', key, previewToken: review.previewToken }
+        await assert.rejects(service.changeDiscoveryService({ ...link, key: undefined }), /invalid_input/)
+        await assert.rejects(service.changeDiscoveryService({ ...link, previewToken: undefined }), /invalid_input/)
+        await assert.rejects(service.changeDiscoveryService({ ...link, key: 'c'.repeat(64) }), /conflict/)
+        grants.delete(PERMISSIONS.PROXY_HOSTS_UPDATE)
+        await assert.rejects(service.changeDiscoveryService(link), /permission/)
+        grants.add(PERMISSIONS.PROXY_HOSTS_UPDATE)
+        snapshot.configuration.settings.endpoint = 'unix:///run/discovery/other.sock'
+        await assert.rejects(service.changeDiscoveryService(link), /conflict/)
+        snapshot.configuration.settings.endpoint = endpoint
+        snapshot.stale = true
+        await assert.rejects(service.changeDiscoveryService(link), /endpoint_unavailable/)
+        snapshot.stale = false
+        inventory.hosts[0].appManaged = true
+        const blocked = await service.getDiscoveryOverviewService()
+        await assert.rejects(service.changeDiscoveryService({ ...link, previewToken: blocked.previewToken }), /conflict/)
+        delete inventory.hosts[0].appManaged
+        assert.deepEqual(registry, original)
+        assert.deepEqual(await service.changeDiscoveryService(link), { revision: 1 })
+        assert.equal(registry.enabled, false)
+        assert.equal(registry.actorUserId, null)
+        assert.equal(registry.endpointHash, discoveryEndpointHash(endpoint))
+        assert.deepEqual(registry.results, [])
+        assert.deepEqual(registry.owners, [{ ...legacy, key: discoverySourceKey(endpoint, sourceId), containerId: snapshot.candidates[0].containerId }])
+        await assert.rejects(service.changeDiscoveryService(link), /conflict/)
+        await assert.rejects(service.changeDiscoveryService({ ...link, expectedRevision: 1, action: 'enable' }), /conflict/)
+        const linked = await service.getDiscoveryOverviewService()
+        assert.equal(linked.rows[0].socketBinding, undefined)
+        assert.equal(linked.rows[0].state, 'current')
+        assert.deepEqual(await service.changeDiscoveryService({ expectedRevision: 1, action: 'enable', previewToken: linked.previewToken }), {revision: 2})
+        assert.equal(registry.enabled, true)
+        assert.equal(registry.actorUserId, DISCOVERY_ACTOR)
         assert.equal(audits.some(event => event.result === 'failure'), true)
+        assert.equal(JSON.stringify(audits).includes('unix:'), false)
         assert.equal(JSON.stringify(audits).includes('http://'), false)
         assert.equal(JSON.stringify(audits).includes('PRIVATE'), false)
         console.log(JSON.stringify({ protected: true, uncertainWriteBlocked: true, writes: writes.length }))
