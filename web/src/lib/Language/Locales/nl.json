@@ -3703,6 +3703,7 @@
                 "disable": "Synchronisatie pauzeren",
                 "retry": "Synchronisatie opnieuw proberen",
                 "detach": "Loskoppelen van discovery",
+                "bindSocket": "Aan socket koppelen",
                 "disconnect": "Verbinding uitschakelen",
                 "details": "Brongegevens",
                 "copy": "Voorbeeld kopiëren"
@@ -3742,6 +3743,7 @@
                 "disabled": "Synchronisatie gepauzeerd. Opgeslagen hosts blijven behouden.",
                 "disconnected": "Verbinding uitgeschakeld. Opgeslagen hosts blijven behouden.",
                 "detached": "Host losgekoppeld. Deze kan nu handmatig worden beheerd.",
+                "socketBound": "Socket gekoppeld. Controleer het voorbeeld en schakel synchronisatie opnieuw in.",
                 "retrying": "Nieuwe scan en synchronisatie aangevraagd.",
                 "changed": "De bron is gewijzigd. Controleer de huidige kandidaten en probeer opnieuw.",
                 "testRequired": "Test het huidige endpoint en bevestig een herstelde verbinding voordat je opslaat.",
@@ -3751,7 +3753,9 @@
             "confirm": {
                 "enableTitle": "Automatische synchronisatie inschakelen?",
                 "enableDescription": "{{create}} hosts worden aangemaakt en {{update}} bijgewerkt. Latere geldige labelwijzigingen worden automatisch gesynchroniseerd; handmatige hosts blijven beschermd.",
+                "bindSocketDescription": "Docker Discovery koppelt {{source}} aan {{endpoint}}. De opgeslagen host gebruikt {{saved}}. De container stelt {{proposed}} voor. Automatische updates blijven gepauzeerd. Controleer na het koppelen het voorbeeld en schakel synchronisatie opnieuw in.",
                 "detachTitle": "Deze host loskoppelen?",
+                "bindSocketTitle": "Deze bron aan de Docker-socket koppelen?",
                 "detachDescription": "{{name}} behoudt de configuratie en het certificaat. Handmatig bewerken wordt mogelijk en deze bron maakt de host niet opnieuw aan en werkt hem niet bij."
             },
             "table": {
@@ -3786,6 +3790,8 @@
             "details": {
                 "container": "Container-ID",
                 "tlsName": "TLS-identiteit van de bestemming",
+                "legacyBindingKey": "Vorige koppelingssleutel",
+                "hostId": "Host-ID",
                 "managedHint": "Docker-labels beheren domeinen, bestemmingen, certificaat- en beleidstoewijzingen en TLS-instellingen. Koppel de host los om deze velden te bewerken. Inschakelen, uitschakelen en geavanceerde HTTP-instellingen blijven beschikbaar.",
                 "certificate": "Certificaten",
                 "accessPolicy": "Toegangsbeleid"
@@ -3829,6 +3835,8 @@
                 "invalid_upstream_tls_name": "HTTPS-doelen vereisen een geldige rentnerproxy.upstream-tls-server-name.",
                 "unsupported_orchestrator": "Swarm- en Kubernetes-bronnen worden niet ondersteund.",
                 "host_missing": "De eerder beheerde host bestaat niet meer.",
+                "socket_review_required": "De vorige Docker-socket is onbekend. Automatische updates voor deze bron zijn gepauzeerd.",
+                "ownership_conflict": "De opgeslagen bron heeft geen exclusieve controle over deze host.",
                 "owner_limit": "De limiet voor beheerde discovery-bronnen is bereikt.",
                 "authorization_required": "De rechten van de activerende gebruiker zijn gewijzigd. Controleer en schakel opnieuw in.",
                 "reconcile_failed": "Synchronisatie mislukt. Controleer de bron en de proxyruntime.",

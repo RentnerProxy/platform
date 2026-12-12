@@ -3400,6 +3400,7 @@
                 "disable": "Pause synchronization",
                 "retry": "Retry synchronization",
                 "detach": "Detach from discovery",
+                "bindSocket": "Link to socket",
                 "disconnect": "Disable connection",
                 "details": "Source details",
                 "copy": "Copy example"
@@ -3439,6 +3440,7 @@
                 "disabled": "Synchronization paused. Saved hosts are retained.",
                 "disconnected": "Connection disabled. Saved hosts are retained.",
                 "detached": "Host detached. It can now be managed manually.",
+                "socketBound": "Socket linked. Review the preview and enable synchronization again.",
                 "retrying": "Rescan and synchronization requested.",
                 "changed": "The source changed. Review the current candidates and try again.",
                 "testRequired": "Test the current endpoint and acknowledge a restored connection before saving.",
@@ -3448,7 +3450,9 @@
             "confirm": {
                 "enableTitle": "Enable automatic synchronization?",
                 "enableDescription": "{{create}} hosts will be created and {{update}} updated. Future valid label changes synchronize automatically; existing manual hosts stay protected.",
+                "bindSocketDescription": "Docker Discovery will link {{source}} to {{endpoint}}. The saved host uses {{saved}}. The container proposes {{proposed}}. Automatic updates stay paused. Review the preview and explicitly enable synchronization again after linking.",
                 "detachTitle": "Detach this host?",
+                "bindSocketTitle": "Link source to this Docker socket?",
                 "detachDescription": "{{name}} keeps its configuration and certificate. It becomes manually editable, and this source will not recreate or update it."
             },
             "table": {
@@ -3483,6 +3487,8 @@
             "details": {
                 "container": "Container ID",
                 "tlsName": "Upstream TLS identity",
+                "legacyBindingKey": "Legacy binding key",
+                "hostId": "Host ID",
                 "managedHint": "Docker labels own domains, targets, certificate/policy assignments and upstream TLS settings. Detach before editing these fields. You can still toggle the host or change its advanced HTTP settings.",
                 "certificate": "Certificates",
                 "accessPolicy": "Access policies"
@@ -3526,6 +3532,8 @@
                 "invalid_upstream_tls_name": "HTTPS targets require a valid rentnerproxy.upstream-tls-server-name.",
                 "unsupported_orchestrator": "Swarm and Kubernetes sources are not supported.",
                 "host_missing": "The previously managed host no longer exists.",
+                "socket_review_required": "The previous Docker socket is unknown. Automatic updates for this source are paused.",
+                "ownership_conflict": "The saved source does not have exclusive control of this host.",
                 "owner_limit": "The discovery ownership limit was reached.",
                 "authorization_required": "The activating user’s permissions changed. Review and enable again.",
                 "reconcile_failed": "Synchronization failed. Check the source and proxy runtime.",

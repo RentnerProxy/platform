@@ -95,13 +95,23 @@ export default function useDiscoveryTableLogic(
                     createElement(DiscoveryActionsCell, {
                         row: row.original,
                         canDetach: props.canDetach,
+                        canBindSocket: props.canBindSocket,
                         locked: props.locked,
                         onDetails: props.onDetails,
                         onDetach: props.onDetach,
+                        onBindSocket: props.onBindSocket,
                     }),
             },
         ],
-        [t, props.canDetach, props.locked, props.onDetails, props.onDetach],
+        [
+            t,
+            props.canDetach,
+            props.canBindSocket,
+            props.locked,
+            props.onDetails,
+            props.onDetach,
+            props.onBindSocket,
+        ],
     )
     const { table, state, handler } = useClientTable({
         data,

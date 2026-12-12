@@ -70,13 +70,27 @@ export type DiscoveryConfirmation =
           readonly key: string
           readonly name: string
       }
+    | {
+          readonly kind: 'bind_socket'
+          readonly revision: number
+          readonly previewToken: string
+          readonly key: string
+          readonly endpoint: string
+          readonly containerId: string
+          readonly hostId: string
+          readonly sourceId: string
+          readonly savedDomains: readonly string[]
+          readonly proposedDomains: readonly string[]
+      }
 export interface DiscoveryTableProps {
     readonly rows: readonly DiscoveryRow[]
     readonly loading: boolean
     readonly locked: boolean
     readonly canDetach: boolean
+    readonly canBindSocket: boolean
     readonly onDetails: (row: DiscoveryRow) => void
     readonly onDetach: (row: DiscoveryRow) => void
+    readonly onBindSocket: (row: DiscoveryRow) => void
 }
 export interface DiscoveryCellProps {
     readonly row: DiscoveryRow
@@ -111,7 +125,12 @@ export interface DockerDiscoveryLogicResult {
         canRetry: boolean
         showRetry: boolean
         connection: DiscoveryConnectionContext | null
-        confirmation: DiscoveryConfirmation | null
+        confirmation: {
+            readonly title: string
+            readonly description: string
+            readonly label: string
+            readonly destructive?: boolean
+        } | null
         guide: boolean
         guideMode: DiscoveryGuideMode
         details: DiscoveryRow | null
@@ -130,6 +149,7 @@ export interface DockerDiscoveryLogicResult {
         closeDetails(): void
         askEnable(): void
         askDetach(row: DiscoveryRow): void
+        askBindSocket(row: DiscoveryRow): void
         closeConfirmation(open: boolean): void
         confirm(): Promise<void>
         disable(): void

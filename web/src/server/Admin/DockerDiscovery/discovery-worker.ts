@@ -11,6 +11,7 @@ import { subscribeToDiscoveryChanges } from '@/server/WebSockets/discoveryChange
 import { markDiscoveryReconciliation } from '@/server/WebSockets/committedChanges.ts'
 import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
 import { reconcileDiscoveryInTransaction } from './discovery-reconcile.server.ts'
+import { discoverySyncEnabled } from './discovery-plan.ts'
 import { appendAuditEventInTransactionService } from '@/server/Audit/audit.service.ts'
 import {
     createDiscoveryObserver,
@@ -54,7 +55,7 @@ async function recordDiscoveryFailure(): Promise<void> {
         await transaction.execute(sql`set local lock_timeout = '5s'`)
         await lockProxyRuntimeSettings(transaction)
         const registry = await readDiscoveryRegistry(transaction)
-        if (!registry.enabled || registry.error === 'reconcile_failed') return
+        if (!discoverySyncEnabled(registry) || registry.error === 'reconcile_failed') return
         registry.error = 'reconcile_failed'
         registry.revision += 1
         await writeDiscoveryRegistry(transaction, registry)
@@ -116,7 +117,7 @@ export function createDockerDiscoveryWorker() {
             if (signal.aborted) throw new DiscoverySuperseded()
             return {
                 revision: registry.revision,
-                enabled: registry.enabled,
+                enabled: discoverySyncEnabled(registry),
                 pending: changed || registry.runtimeStatus === 'pending',
                 ...progress,
             }
@@ -143,7 +144,8 @@ export function createDockerDiscoveryWorker() {
                     )
                     await lockProxyRuntimeSettings(transaction)
                     const registry = await readDiscoveryRegistry(transaction)
-                    if (registry.revision !== result.revision) return
+                    if (registry.revision !== result.revision || !discoverySyncEnabled(registry))
+                        return
                     registry.runtimeStatus = 'applied'
                     registry.revision += 1
                     await writeDiscoveryRegistry(transaction, registry)
@@ -174,11 +176,11 @@ export function createDockerDiscoveryWorker() {
 
     return createDiscoveryObserver({
         enabled: async () =>
-            (
+            discoverySyncEnabled(
                 await getBackgroundDatabase('discovery').transaction(readDiscoveryRegistry, {
                     accessMode: 'read only',
-                })
-            ).enabled,
+                }),
+            ),
         read: (signal) =>
             observeWorkerOperation(
                 'docker_discovery',

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import {
     accessPolicies,
+    appRuntimeOwnedProxyHosts,
     certificates,
     certificateDomains,
     hostDomains,
@@ -36,6 +37,7 @@ function fixture() {
     }
     const stored = new Map<unknown, unknown[]>([
         [proxyHosts, [first, second]],
+        [appRuntimeOwnedProxyHosts, [{ id: second.id }]],
         [hostDomains, domains],
         [
             certificates,
@@ -95,6 +97,8 @@ test('groups host aliases and shared certificate names without losing redirect o
         discoverySnapshot(candidates),
     )
     expect(inventory.hosts[0]!.domains).toEqual(['alias.example.com', 'app.example.com'])
+    expect(inventory.hosts[0]?.appManaged).toBeUndefined()
+    expect(inventory.hosts[1]?.appManaged).toBe(true)
     expect(inventory.hosts[1]!.domains).toEqual(['other.example.com'])
     expect(inventory.domains).toEqual(before)
     expect(inventory.rejections).toEqual({ ['d'.repeat(64)]: 'reference_invalid' })

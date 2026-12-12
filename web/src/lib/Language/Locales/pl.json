@@ -3752,6 +3752,7 @@
                 "disable": "Wstrzymaj synchronizację",
                 "retry": "Ponów synchronizację",
                 "detach": "Odłącz od wykrywania",
+                "bindSocket": "Powiąż z gniazdem",
                 "disconnect": "Wyłącz połączenie",
                 "details": "Szczegóły źródła",
                 "copy": "Kopiuj przykład"
@@ -3791,6 +3792,7 @@
                 "disabled": "Synchronizacja wstrzymana. Zapisane hosty zostają zachowane.",
                 "disconnected": "Połączenie wyłączone. Zapisane hosty zostają zachowane.",
                 "detached": "Host odłączony. Można nim teraz zarządzać ręcznie.",
+                "socketBound": "Gniazdo powiązane. Sprawdź podgląd i ponownie włącz synchronizację.",
                 "retrying": "Zlecono ponowne skanowanie i synchronizację.",
                 "changed": "Źródło uległo zmianie. Sprawdź aktualnych kandydatów i spróbuj ponownie.",
                 "testRequired": "Przetestuj aktualny punkt końcowy i potwierdź przywrócone połączenie przed zapisem.",
@@ -3800,7 +3802,9 @@
             "confirm": {
                 "enableTitle": "Włączyć automatyczną synchronizację?",
                 "enableDescription": "Zostanie utworzonych {{create}} hostów i zaktualizowanych {{update}}. Przyszłe prawidłowe zmiany etykiet będą synchronizowane automatycznie; ręczne hosty pozostają chronione.",
+                "bindSocketDescription": "Docker Discovery powiąże {{source}} z {{endpoint}}. Zapisany host używa domen {{saved}}. Kontener proponuje domeny {{proposed}}. Automatyczne aktualizacje pozostaną wstrzymane. Po powiązaniu sprawdź podgląd i ponownie włącz synchronizację.",
                 "detachTitle": "Odłączyć tego hosta?",
+                "bindSocketTitle": "Powiązać źródło z tym gniazdem Dockera?",
                 "detachDescription": "{{name}} zachowa konfigurację i certyfikat. Będzie można edytować go ręcznie, a to źródło nie utworzy go ponownie ani nie zaktualizuje."
             },
             "table": {
@@ -3835,6 +3839,8 @@
             "details": {
                 "container": "ID kontenera",
                 "tlsName": "Tożsamość TLS serwera docelowego",
+                "legacyBindingKey": "Poprzedni klucz powiązania",
+                "hostId": "Identyfikator hosta",
                 "managedHint": "Etykiety Docker zarządzają domenami, celami, certyfikatami, zasadami i ustawieniami TLS celu. Odłącz hosta przed edycją tych pól. Nadal można go włączyć, wyłączyć i zmieniać zaawansowane ustawienia HTTP.",
                 "certificate": "Certyfikaty",
                 "accessPolicy": "Zasady dostępu"
@@ -3878,6 +3884,8 @@
                 "invalid_upstream_tls_name": "Cele HTTPS wymagają prawidłowego rentnerproxy.upstream-tls-server-name.",
                 "unsupported_orchestrator": "Źródła Swarm i Kubernetes nie są obsługiwane.",
                 "host_missing": "Wcześniej zarządzany host już nie istnieje.",
+                "socket_review_required": "Poprzednie gniazdo Dockera jest nieznane. Automatyczne aktualizacje tego źródła są wstrzymane.",
+                "ownership_conflict": "Zapisane źródło nie ma wyłącznej kontroli nad tym hostem.",
                 "owner_limit": "Osiągnięto limit zarządzanych źródeł.",
                 "authorization_required": "Uprawnienia użytkownika włączającego funkcję uległy zmianie. Sprawdź i włącz ponownie.",
                 "reconcile_failed": "Synchronizacja nie powiodła się. Sprawdź źródło i środowisko proxy.",

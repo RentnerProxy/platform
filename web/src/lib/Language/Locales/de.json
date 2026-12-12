@@ -3400,6 +3400,7 @@
                 "disable": "Synchronisierung pausieren",
                 "retry": "Synchronisierung erneut versuchen",
                 "detach": "Von Discovery trennen",
+                "bindSocket": "Mit Socket verknüpfen",
                 "disconnect": "Verbindung deaktivieren",
                 "details": "Quelldetails",
                 "copy": "Beispiel kopieren"
@@ -3439,6 +3440,7 @@
                 "disabled": "Synchronisierung pausiert. Gespeicherte Hosts bleiben erhalten.",
                 "disconnected": "Verbindung deaktiviert. Gespeicherte Hosts bleiben erhalten.",
                 "detached": "Host getrennt. Er kann jetzt manuell verwaltet werden.",
+                "socketBound": "Socket verknüpft. Prüfe die Vorschau und aktiviere die Synchronisierung erneut.",
                 "retrying": "Erneute Erkennung und Synchronisierung angefordert.",
                 "changed": "Die Quelle wurde geändert. Prüfe die aktuellen Kandidaten und versuche es erneut.",
                 "testRequired": "Teste den aktuellen Endpunkt und bestätige gegebenenfalls die wiederhergestellte Verbindung vor dem Speichern.",
@@ -3448,7 +3450,9 @@
             "confirm": {
                 "enableTitle": "Automatische Synchronisierung aktivieren?",
                 "enableDescription": "{{create}} Hosts werden angelegt und {{update}} aktualisiert. Weitere gültige Label-Änderungen werden automatisch synchronisiert; manuelle Hosts bleiben geschützt.",
+                "bindSocketDescription": "Docker Discovery ordnet {{source}} dem Socket {{endpoint}} zu. Der gespeicherte Host verwendet {{saved}}. Der Container schlägt {{proposed}} vor. Die automatische Aktualisierung bleibt pausiert. Prüfe danach die Vorschau und aktiviere die Synchronisierung erneut.",
                 "detachTitle": "Diesen Host trennen?",
+                "bindSocketTitle": "Quelle mit diesem Docker-Socket verknüpfen?",
                 "detachDescription": "{{name}} behält seine Konfiguration und sein Zertifikat. Er wird manuell bearbeitbar; diese Quelle legt ihn nicht erneut an und aktualisiert ihn nicht mehr."
             },
             "table": {
@@ -3483,6 +3487,8 @@
             "details": {
                 "container": "Container-ID",
                 "tlsName": "TLS-Identität des Ziels",
+                "legacyBindingKey": "Bisheriger Zuordnungsschlüssel",
+                "hostId": "Host-ID",
                 "managedHint": "Docker-Labels verwalten Domains, Ziele, Zertifikats- und Regelzuordnungen sowie TLS-Einstellungen des Ziels. Trenne den Host vor dem Bearbeiten dieser Felder. Aktivieren, Deaktivieren und erweiterte HTTP-Einstellungen bleiben verfügbar.",
                 "certificate": "Zertifikate",
                 "accessPolicy": "Zugriffsrichtlinien"
@@ -3526,6 +3532,8 @@
                 "invalid_upstream_tls_name": "HTTPS-Ziele benötigen einen gültigen DNS-Namen in rentnerproxy.upstream-tls-server-name.",
                 "unsupported_orchestrator": "Swarm- und Kubernetes-Quellen werden nicht unterstützt.",
                 "host_missing": "Der zuvor verwaltete Host existiert nicht mehr.",
+                "socket_review_required": "Der bisherige Docker-Socket ist unbekannt. Die automatische Aktualisierung dieser Quelle ist pausiert.",
+                "ownership_conflict": "Die gespeicherte Quelle hat keine alleinige Kontrolle über diesen Host.",
                 "owner_limit": "Das Limit verwalteter Discovery-Quellen wurde erreicht.",
                 "authorization_required": "Die Rechte des aktivierenden Benutzers wurden geändert. Prüfe die Quellen und aktiviere erneut.",
                 "reconcile_failed": "Synchronisierung fehlgeschlagen. Prüfe Quelle und Proxy-Laufzeit.",

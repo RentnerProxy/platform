@@ -10,6 +10,7 @@ import {
 } from '@/config/docker-discovery.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type {
+    DiscoveryAction,
     DiscoveryOverview,
     DiscoveryRow,
 } from '@/lib/DockerDiscovery/Types/management.types.ts'
@@ -157,6 +158,41 @@ export default function useDockerDiscoveryLogic({
         setConfirmation(null)
         toast.info(t('admin.dockerDiscovery.messages.changed'), { title: t('toast.titles.info') })
     }
+    let confirmationDialog: DockerDiscoveryLogicResult['state']['confirmation'] = null
+    switch (confirmation?.kind) {
+        case 'enable':
+            confirmationDialog = {
+                title: t('admin.dockerDiscovery.confirm.enableTitle'),
+                description: t('admin.dockerDiscovery.confirm.enableDescription', {
+                    create: confirmation.create,
+                    update: confirmation.update,
+                }),
+                label: t('admin.dockerDiscovery.actions.enable'),
+            }
+            break
+        case 'detach':
+            confirmationDialog = {
+                title: t('admin.dockerDiscovery.confirm.detachTitle'),
+                description: t('admin.dockerDiscovery.confirm.detachDescription', {
+                    name: confirmation.name,
+                }),
+                label: t('admin.dockerDiscovery.actions.detach'),
+                destructive: true,
+            }
+            break
+        case 'bind_socket':
+            confirmationDialog = {
+                title: t('admin.dockerDiscovery.confirm.bindSocketTitle'),
+                description: t('admin.dockerDiscovery.confirm.bindSocketDescription', {
+                    endpoint: confirmation.endpoint,
+                    source: confirmation.sourceId,
+                    saved: confirmation.savedDomains.join(', ') || '—',
+                    proposed: confirmation.proposedDomains.join(', ') || '—',
+                }),
+                label: t('admin.dockerDiscovery.actions.bindSocket'),
+            }
+            break
+    }
     const saveConnection: DiscoveryConnectionProps['onSave'] = async (input) => {
         const current = latest()
         if (
@@ -198,7 +234,7 @@ export default function useDockerDiscoveryLogic({
                 overview?.management.error !== 'authorization_required',
             ),
             connection,
-            confirmation,
+            confirmation: confirmationDialog,
             guide,
             guideMode,
             details,
@@ -279,6 +315,32 @@ export default function useDockerDiscoveryLogic({
                         name: row.domains[0] ?? row.sourceId,
                     })
             },
+            askBindSocket: (row: DiscoveryRow) => {
+                const endpoint = snapshot?.configuration.settings.endpoint
+                if (
+                    locked ||
+                    !canActivate ||
+                    !overview ||
+                    !endpoint?.startsWith('unix://') ||
+                    row.state !== 'conflicted' ||
+                    !row.socketBinding ||
+                    !row.hostId ||
+                    !row.containerId
+                )
+                    return
+                setConfirmation({
+                    kind: 'bind_socket',
+                    revision: overview.management.revision,
+                    previewToken: overview.previewToken,
+                    key: row.key,
+                    endpoint,
+                    containerId: row.containerId,
+                    hostId: row.hostId,
+                    sourceId: row.sourceId,
+                    savedDomains: [...row.socketBinding.domains],
+                    proposedDomains: [...row.domains],
+                })
+            },
             closeConfirmation: (open: boolean) => {
                 if (!open && !pending.current) setConfirmation(null)
             },
@@ -287,29 +349,59 @@ export default function useDockerDiscoveryLogic({
                 if (!confirmation || locked || !current) return
                 if (
                     current.management.revision !== confirmation.revision ||
-                    (confirmation.kind === 'enable' &&
+                    ('previewToken' in confirmation &&
                         current.previewToken !== confirmation.previewToken)
                 ) {
                     changed()
                     return
                 }
-                await run(
-                    () =>
-                        api.change(
-                            confirmation.kind === 'enable'
-                                ? {
-                                      expectedRevision: confirmation.revision,
-                                      action: 'enable',
-                                      previewToken: confirmation.previewToken,
-                                  }
-                                : {
-                                      expectedRevision: confirmation.revision,
-                                      action: 'detach',
-                                      key: confirmation.key,
-                                  },
-                        ),
-                    `admin.dockerDiscovery.messages.${confirmation.kind === 'enable' ? 'enabled' : 'detached'}`,
-                )
+                let action: DiscoveryAction
+                let message: string
+                const expectedRevision = confirmation.revision
+                switch (confirmation.kind) {
+                    case 'enable':
+                        if (!canActivate) return
+                        action = {
+                            expectedRevision,
+                            action: 'enable',
+                            previewToken: confirmation.previewToken,
+                        }
+                        message = 'admin.dockerDiscovery.messages.enabled'
+                        break
+                    case 'detach':
+                        if (!canDetach) return
+                        action = { expectedRevision, action: 'detach', key: confirmation.key }
+                        message = 'admin.dockerDiscovery.messages.detached'
+                        break
+                    case 'bind_socket': {
+                        if (!canActivate) return
+                        const eligible = current.rows.some(
+                            (row) =>
+                                row.key === confirmation.key &&
+                                row.containerId === confirmation.containerId &&
+                                row.hostId === confirmation.hostId &&
+                                row.state === 'conflicted' &&
+                                Boolean(row.socketBinding),
+                        )
+                        if (
+                            !eligible ||
+                            current.snapshot?.configuration.settings.endpoint !==
+                                confirmation.endpoint
+                        ) {
+                            changed()
+                            return
+                        }
+                        action = {
+                            expectedRevision,
+                            action: 'bind_socket',
+                            key: confirmation.key,
+                            previewToken: confirmation.previewToken,
+                        }
+                        message = 'admin.dockerDiscovery.messages.socketBound'
+                        break
+                    }
+                }
+                await run(() => api.change(action), message)
                 setConfirmation(null)
             },
             disable: () => {

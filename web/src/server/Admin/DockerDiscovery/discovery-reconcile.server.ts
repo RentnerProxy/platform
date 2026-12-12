@@ -18,6 +18,7 @@ import {
     discoveryEndpointHash,
     discoveryHash,
     discoverySourceKey,
+    discoverySyncEnabled,
 } from './discovery-plan.ts'
 import { runDiscoveryBatch } from './discovery-batch.ts'
 import { readDiscoveryInventory } from './discovery-inventory.server.ts'
@@ -61,10 +62,11 @@ export async function reconcileDiscoveryInTransaction(
     progress: { afterKey: string | null; attempted?: number; total?: number } = { afterKey: null },
 ) {
     if (
-        !registry.enabled ||
+        !discoverySyncEnabled(registry) ||
         !registry.actorUserId ||
         snapshot?.status !== 'ready' ||
         snapshot.stale ||
+        snapshot.error ||
         snapshot.configuration.revision !== registry.connectorRevision ||
         !snapshot.configuration.settings.enabled ||
         !snapshot.configuration.settings.endpoint ||
@@ -190,8 +192,12 @@ export async function reconcileDiscoveryInTransaction(
     progress.total = plan.changes.length
     registry.results = batch.results
     for (const owner of registry.owners) {
+        if (
+            owner.state === 'detached' ||
+            owner.key !== discoverySourceKey(endpoint, owner.sourceId)
+        )
+            continue
         const row = plan.rows.find((entry) => entry.key === owner.key)
-        if (owner.state === 'detached') continue
         if (row?.state === 'orphaned') owner.state = 'orphaned'
         else if (row && row.state !== 'unavailable') {
             owner.state = 'managed'
