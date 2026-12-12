@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, mock, spyOn } from 'bun:test'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import {
     appRuntimeInstallations,
     legacyFeatureHandoffParts,
@@ -24,7 +24,10 @@ import { dockerDiscoveryController } from '@/server/Controller/docker-discovery.
 import * as proxy from '@/server/Controller/proxy.server.ts'
 import * as limiter from '@/server/Valkey/rate-limiter.service.ts'
 import { readProxyRuntimeSnapshot } from '@/server/ProxyRuntime/proxy-runtime-data.ts'
-import { lockProxyRuntimeSettings } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
+import {
+    lockProxyRuntimeSettings,
+    PROXY_RUNTIME_SETTINGS_KEY,
+} from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import * as runtime from '@/server/ProxyRuntime/proxy-runtime.service.ts'
 import { discoveryEndpointHash } from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
 import { exportDiscoveryBindings } from '@/server/Admin/DockerDiscovery/discovery-handoff.server.ts'
@@ -50,7 +53,7 @@ import {
 import { createLegacyFeatureWorkerGate } from '@/server/LegacyHandoff/worker-admission.server.ts'
 import { signalLegacyFeatureOwnership } from '@/server/LegacyHandoff/ownership-signal.server.ts'
 
-const registryKey = 'docker_discovery_management_v1'
+const settingsKeys = ['docker_discovery_management_v1', PROXY_RUNTIME_SETTINGS_KEY]
 const domain = 'docker-discovery'
 const installationId = crypto.randomUUID()
 const endpoint = 'http://docker-proxy:2375'
@@ -71,7 +74,10 @@ beforeAll(async () => {
         .from(legacyFeatureHandoffs)
         .where(eq(legacyFeatureHandoffs.domain, domain))
     if (existing.length) throw new Error('Discovery handoff tests require an isolated database')
-    saved = await database.select().from(systemSettings).where(eq(systemSettings.key, registryKey))
+    saved = await database
+        .select()
+        .from(systemSettings)
+        .where(inArray(systemSettings.key, settingsKeys))
     initialized = true
 })
 afterEach(async () => {
@@ -96,7 +102,7 @@ afterEach(async () => {
         await transaction
             .delete(appRuntimeInstallations)
             .where(eq(appRuntimeInstallations.id, installationId))
-        await transaction.delete(systemSettings).where(eq(systemSettings.key, registryKey))
+        await transaction.delete(systemSettings).where(inArray(systemSettings.key, settingsKeys))
         if (saved.length) await transaction.insert(systemSettings).values(saved)
     })
     await cleanupBackendCoverage()
