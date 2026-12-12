@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-test "$(go env GOVERSION)" = go1.27.4
+test "$(go env GOVERSION)" = go1.27.5
 GOWORK=off go build -o /tmp/verify-buildinfo /tmp/verify-buildinfo.go
 cd /opt/rentnerproxy-caddy-modules
 GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" go mod download

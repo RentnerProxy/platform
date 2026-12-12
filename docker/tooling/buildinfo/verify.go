@@ -42,7 +42,7 @@ func validate(profile string, info *debug.BuildInfo) error {
 	settings := map[string]string{"CGO_ENABLED": "0"}
 	switch profile {
 	case "caddy":
-		compiler = "go1.27.4"
+		compiler = "go1.27.5"
 		expected = map[string]string{
 			caddyModule:                                  "v2.11.9",
 			"github.com/go-jose/go-jose/v4":              "v4.1.9",
@@ -52,7 +52,7 @@ func validate(profile string, info *debug.BuildInfo) error {
 			"github.com/mholt/caddy-l4":                  "v0.1.3-0.20261029145729-f607ccea1b7d",
 		}
 	case "crowdsec":
-		compiler = "go1.27.4"
+		compiler = "go1.27.5"
 		expected = map[string]string{
 			"google.golang.org/grpc": "v1.85.0",
 			"golang.org/x/crypto":    "v0.59.0",

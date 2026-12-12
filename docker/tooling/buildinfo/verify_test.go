@@ -12,7 +12,7 @@ import (
 // fixture returns an otherwise-valid build record for the selected binary so a
 // test can isolate the compiler, dependency or build-setting policy it mutates.
 func fixture(profile string) *debug.BuildInfo {
-	info := &debug.BuildInfo{GoVersion: "go1.27.4"}
+	info := &debug.BuildInfo{GoVersion: "go1.27.5"}
 	if profile == "caddy" {
 		info.Deps = []*debug.Module{
 			{Path: "golang.org/x/net", Version: "v0.59.0", Replace: &debug.Module{Path: "golang.org/x/net", Version: "v0.62.0"}},
@@ -44,10 +44,10 @@ func TestCompilerPolicy(t *testing.T) {
 		version string
 		valid   bool
 	}{
-		{"caddy", "go1.27.4", true},
-		{"caddy", "go1.27.3", false},
-		{"crowdsec", "go1.27.4", true},
-		{"crowdsec", "go1.27.3", false},
+		{"caddy", "go1.27.5", true},
+		{"caddy", "go1.27.4", false},
+		{"crowdsec", "go1.27.5", true},
+		{"crowdsec", "go1.27.4", false},
 	} {
 		t.Run(tc.profile+"/"+tc.version, func(t *testing.T) {
 			info := fixture(tc.profile)
