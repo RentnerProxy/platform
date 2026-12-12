@@ -21,7 +21,6 @@ import useQueryRecovery from '@/shared/Live/Hooks/useQueryRecovery.ts'
 import type {
     DockerDiscoveryPageProps,
     DiscoveryConfirmation,
-    DiscoveryConnectionContext,
     DiscoveryConnectionProps,
     DockerDiscoveryLogicResult,
     DiscoveryGuideMode,
@@ -38,10 +37,11 @@ export default function useDockerDiscoveryLogic({
     const hasViewPermission =
         permissions.includes(PERMISSIONS.DOCKER_DISCOVERY_VIEW) &&
         permissions.includes(PERMISSIONS.PROXY_HOSTS_VIEW)
-    const canActivate = DOCKER_DISCOVERY_RECONCILE_PERMISSIONS.every((permission) =>
+    const hasReconcilePermissions = DOCKER_DISCOVERY_RECONCILE_PERMISSIONS.every((permission) =>
         permissions.includes(permission),
     )
-    const [connection, setConnection] = useState<DiscoveryConnectionContext | null>(null)
+    const [connection, setConnection] =
+        useState<DockerDiscoveryLogicResult['state']['connection']>(null)
     const [confirmation, setConfirmation] = useState<DiscoveryConfirmation | null>(null)
     const [selection, setSelection] = useState<DiscoveryRow | null>(null)
     const [guide, setGuide] = useState(false)
@@ -69,7 +69,6 @@ export default function useDockerDiscoveryLogic({
             query.error?.message === 'errors.authentication_required')
     const canView = hasViewPermission && !appAccessDenied
     const canManage = canView && permissions.includes(PERMISSIONS.DOCKER_DISCOVERY_MANAGE)
-    const canDetach = canManage && permissions.includes(PERMISSIONS.PROXY_HOSTS_UPDATE)
     useQueryRecovery(query, hasViewPermission)
     useLiveInvalidation({
         topic: 'docker-discovery',
@@ -88,6 +87,30 @@ export default function useDockerDiscoveryLogic({
     }, [controllerUnavailable, t])
     const overview = canView && (scope === undefined || !query.isError) ? query.data : undefined
     const snapshot = overview?.snapshot
+    const ownership = overview?.management.ownership
+    const canChange = canManage && ownership !== 'handoff'
+    const canConfigure = canChange && (overview?.management.canConfigure ?? ownership !== 'app')
+    const canActivate = canConfigure && hasReconcilePermissions
+    const canDetach = canChange && permissions.includes(PERMISSIONS.PROXY_HOSTS_UPDATE)
+    const canDisable =
+        canChange &&
+        (overview?.management.synchronizationRequested ?? overview?.management.enabled) === true
+    const canDisconnect = canChange && snapshot?.configuration.settings.enabled === true
+    const showConnection = canConfigure || canDisable || canDisconnect
+    const canOpenConnection = (canConfigure && Boolean(snapshot)) || canDisable || canDisconnect
+    // Never reopen a stale editor or confirmation when an export is aborted.
+    if (ownership === 'handoff' && (connection || confirmation)) {
+        setConnection(null)
+        setConfirmation(null)
+    }
+    const ownershipNotice =
+        ownership === 'handoff'
+            ? 'admin.dockerDiscovery.ownership.handoff'
+            : ownership === 'app'
+              ? overview?.management.canConfigure
+                  ? 'admin.dockerDiscovery.ownership.app'
+                  : 'admin.dockerDiscovery.ownership.appRestricted'
+              : null
     const endpointUnavailable = canView && snapshot?.status === 'unavailable'
     useEffect(() => {
         if (endpointUnavailable) {
@@ -112,7 +135,14 @@ export default function useDockerDiscoveryLogic({
         snapshot?.configuration.revision !== overview.management.connectorRevision ||
         snapshot?.status === 'paused' ||
         overview.management.error === 'authorization_required'
-    const locked = busy || !available
+    const locked = busy || !overview || query.isError || ownership === 'handoff'
+    const canEnable = canActivate && snapshot?.status === 'ready' && !snapshot.stale
+    const canRetry = Boolean(
+        canConfigure &&
+        (!overview?.management.enabled || canActivate) &&
+        snapshot?.configuration.settings.enabled &&
+        overview?.management.error !== 'authorization_required',
+    )
     const details =
         overview?.rows.find(
             (row) => row.key === selection?.key && row.containerId === selection.containerId,
@@ -126,7 +156,7 @@ export default function useDockerDiscoveryLogic({
         }
     }, [hasViewPermission, queryClient, queryKey, runAction])
     async function run(operation: () => Promise<unknown>, message: string): Promise<boolean> {
-        if (pending.current || !canManage) return false
+        if (pending.current || locked || !canChange) return false
         pending.current = true
         setBusy(true)
         try {
@@ -194,6 +224,7 @@ export default function useDockerDiscoveryLogic({
             break
     }
     const saveConnection: DiscoveryConnectionProps['onSave'] = async (input) => {
+        if (!canConfigure) return false
         const current = latest()
         if (
             !current?.snapshot ||
@@ -212,7 +243,11 @@ export default function useDockerDiscoveryLogic({
     return {
         state: {
             canView,
-            canManage,
+            canChange,
+            canConfigure,
+            showConnection,
+            canOpenConnection,
+            ownershipNotice,
             canActivate,
             canDetach,
             overview,
@@ -226,13 +261,10 @@ export default function useDockerDiscoveryLogic({
                   ? 'unavailable'
                   : (snapshot?.status ?? 'disabled'),
             needsActivation,
-            canEnable: canActivate && snapshot?.status === 'ready' && !snapshot.stale,
-            canRetry: Boolean(
-                canManage &&
-                (!overview?.management.enabled || canActivate) &&
-                snapshot?.configuration.settings.enabled &&
-                overview?.management.error !== 'authorization_required',
-            ),
+            canEnable,
+            canDisable,
+            canDisconnect,
+            canRetry,
             connection,
             confirmation: confirmationDialog,
             guide,
@@ -250,13 +282,17 @@ export default function useDockerDiscoveryLogic({
         },
         handler: {
             openConnection: () => {
-                if (!locked && canManage && snapshot)
-                    setConnection({
-                        connected: snapshot.configuration.settings.enabled,
-                        endpoint: snapshot.configuration.settings.endpoint ?? '',
-                        connectorRevision: snapshot.configuration.revision,
-                        restorePaused: snapshot.status === 'paused',
-                    })
+                if (locked || !canOpenConnection) return
+                setConnection({
+                    context:
+                        canConfigure && snapshot
+                            ? {
+                                  endpoint: snapshot.configuration.settings.endpoint ?? '',
+                                  connectorRevision: snapshot.configuration.revision,
+                                  restorePaused: snapshot.status === 'paused',
+                              }
+                            : null,
+                })
             },
             closeConnection: () => {
                 if (!pending.current) setConnection(null)
@@ -264,7 +300,7 @@ export default function useDockerDiscoveryLogic({
             saveConnection,
             disconnect: async () => {
                 const current = latest()
-                if (!current || locked) return false
+                if (!current || locked || !canDisconnect) return false
                 const saved = await run(
                     () =>
                         api.change({
@@ -298,7 +334,7 @@ export default function useDockerDiscoveryLogic({
             showDetails: (row: DiscoveryRow) => setSelection(row),
             closeDetails: () => setSelection(null),
             askEnable: () => {
-                if (!locked && canActivate && overview)
+                if (!locked && canEnable && overview)
                     setConfirmation({
                         kind: 'enable',
                         revision: overview.management.revision,
@@ -360,7 +396,7 @@ export default function useDockerDiscoveryLogic({
                 const expectedRevision = confirmation.revision
                 switch (confirmation.kind) {
                     case 'enable':
-                        if (!canActivate) return
+                        if (!canEnable) return
                         action = {
                             expectedRevision,
                             action: 'enable',
@@ -406,7 +442,7 @@ export default function useDockerDiscoveryLogic({
             },
             disable: () => {
                 const current = latest()
-                if (!locked && current)
+                if (!locked && canDisable && current)
                     runAction(() =>
                         run(
                             () =>
@@ -420,7 +456,7 @@ export default function useDockerDiscoveryLogic({
             },
             retry: () => {
                 const current = latest()
-                if (!locked && current)
+                if (!locked && canRetry && current)
                     runAction(() =>
                         run(
                             () =>

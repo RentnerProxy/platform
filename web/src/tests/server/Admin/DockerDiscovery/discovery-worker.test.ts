@@ -37,7 +37,7 @@ test('controller observation has independent failure recovery and treats empty w
             readDiscoveryRegistry: async () => ({ enabled: false, revision: 1, runtimeStatus: 'applied' }),
             writeDiscoveryRegistry: async () => {},
         }))
-        mock.module('./server/Admin/DockerDiscovery/discovery-reconcile.server.ts', () => ({ reconcileDiscoveryInTransaction: async () => false }))
+        mock.module('./server/Admin/DockerDiscovery/discovery-reconcile.server.ts', () => ({ reconcileDiscoveryInTransaction: async () => false, acknowledgeDiscoveryApply: async () => {} }))
         mock.module('./server/Audit/audit.service.ts', () => ({ appendAuditEventInTransactionService: async () => {} }))
         mock.module('./server/Admin/DockerDiscovery/discovery-observer.ts', () => ({
             DiscoverySuperseded: class extends Error {},

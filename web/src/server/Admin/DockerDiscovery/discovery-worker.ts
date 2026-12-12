@@ -10,7 +10,10 @@ import { subscribeToDiscoveryChanges } from '@/server/WebSockets/discoveryChange
 import { markDiscoveryReconciliation } from '@/server/WebSockets/committedChanges.ts'
 import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
 import { lockDiscoveryWriter, platformOwnsDiscovery } from './discovery-ownership.server.ts'
-import { reconcileDiscoveryInTransaction } from './discovery-reconcile.server.ts'
+import {
+    acknowledgeDiscoveryApply,
+    reconcileDiscoveryInTransaction,
+} from './discovery-reconcile.server.ts'
 import { discoverySyncEnabled } from './discovery-plan.ts'
 import { appendAuditEventInTransactionService } from '@/server/Audit/audit.service.ts'
 import {
@@ -149,21 +152,7 @@ export function createDockerDiscoveryWorker() {
                         sql`select set_config('lock_timeout', '5s', true), set_config('statement_timeout', '5s', true), set_config('transaction_timeout', '5s', true)`,
                     )
                     if (!(await lockDiscoveryWriter(transaction))) return
-                    const registry = await readDiscoveryRegistry(transaction)
-                    if (registry.revision !== result.revision || !discoverySyncEnabled(registry))
-                        return
-                    registry.runtimeStatus = 'applied'
-                    registry.revision += 1
-                    await writeDiscoveryRegistry(transaction, registry)
-                    await appendAuditEventInTransactionService(transaction, {
-                        actorUserId: registry.actorUserId,
-                        actorKind: 'user',
-                        action: 'apply',
-                        resource: 'proxy-runtime',
-                        targetId: null,
-                        result: 'success',
-                        metadata: { runtimeStatus: 'applied' },
-                    })
+                    await acknowledgeDiscoveryApply(transaction, result.revision)
                 }),
             )
         }

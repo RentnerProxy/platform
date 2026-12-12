@@ -65,7 +65,7 @@ export const getDiscoveryOverviewHandler = createServerFn({ method: 'GET' })
         setResponseHeader('Cache-Control', 'private, no-store')
         try {
             await requireDiscoveryAppPage(data)
-            return await getDiscoveryOverviewService()
+            return await getDiscoveryOverviewService(data)
         } catch (error) {
             throwLocalizedQueryError(error, 'admin.dockerDiscovery.errors.controller_unavailable')
         }
@@ -73,15 +73,15 @@ export const getDiscoveryOverviewHandler = createServerFn({ method: 'GET' })
 export const connectDiscoveryHandler = createServerFn({ method: 'POST' })
     .validator(discoveryConnectSchema.extend(appPageInput))
     .handler(({ data: { appPage, ...data } }) =>
-        discoveryAction(appPage, () => connectDiscoveryService(data)),
+        discoveryAction(appPage, () => connectDiscoveryService(data, appPage)),
     )
 export const inspectDiscoveryHandler = createServerFn({ method: 'POST' })
     .validator(discoveryInspectSchema.extend(appPageInput))
     .handler(({ data: { appPage, ...data } }) =>
-        discoveryAction(appPage, () => inspectDiscoveryService(data)),
+        discoveryAction(appPage, () => inspectDiscoveryService(data, appPage)),
     )
 export const changeDiscoveryHandler = createServerFn({ method: 'POST' })
     .validator(discoveryActionSchema.safeExtend(appPageInput))
     .handler(({ data: { appPage, ...data } }) =>
-        discoveryAction(appPage, () => changeDiscoveryService(data)),
+        discoveryAction(appPage, () => changeDiscoveryService(data, appPage)),
     )

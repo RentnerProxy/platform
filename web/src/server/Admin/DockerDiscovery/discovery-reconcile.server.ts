@@ -20,9 +20,10 @@ import {
     discoverySourceKey,
     discoverySyncEnabled,
 } from './discovery-plan.ts'
+import type { DiscoveryPlan } from './Types/discovery-plan.types.ts'
 import { runDiscoveryBatch } from './discovery-batch.ts'
 import { readDiscoveryInventory } from './discovery-inventory.server.ts'
-import { writeDiscoveryRegistry } from './discovery-storage.server.ts'
+import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
 import { appendAuditEventInTransactionService } from '@/server/Audit/audit.service.ts'
 import { readProxyRuntimeSnapshot } from '@/server/ProxyRuntime/proxy-runtime-data.ts'
 import { ProxyRuntimeSnapshotError } from '@/server/ProxyRuntime/proxy-runtime-snapshot.ts'
@@ -54,12 +55,68 @@ export async function requireDiscoveryReconcilePermissions(
         )
 }
 
+/** Recompute the validated changes and registry maintenance from one controller view. */
+export async function prepareDiscoveryCycle(
+    transaction: AuthTransaction,
+    registry: DiscoveryRegistry,
+    snapshot: DockerDiscoverySnapshot,
+) {
+    const inventory = await readDiscoveryInventory(transaction, snapshot)
+    const plan = createDiscoveryPlan(snapshot, registry, inventory)
+    const endpoint = snapshot.configuration.settings.endpoint!
+    const present = new Set(
+        snapshot.candidates.map((candidate) =>
+            discoverySourceKey(
+                endpoint,
+                candidate.sourceId ?? `container:${candidate.containerId}`,
+            ),
+        ),
+    )
+    const settled = new Set(plan.settled)
+    const previous = new Map(
+        registry.results
+            .filter((result) => present.has(result.key) && !settled.has(result.key))
+            .map((result) => [result.key, result]),
+    )
+    for (const candidate of snapshot.candidates) {
+        const rejection = inventory.rejections?.[candidate.containerId]
+        if (rejection) {
+            const key = discoverySourceKey(
+                endpoint,
+                candidate.sourceId ?? `container:${candidate.containerId}`,
+            )
+            previous.set(key, { key, error: rejection })
+        }
+    }
+    const owners = registry.owners.map((owner) => ({ ...owner }))
+    for (const owner of owners) {
+        if (
+            owner.state === 'detached' ||
+            owner.key !== discoverySourceKey(endpoint, owner.sourceId)
+        )
+            continue
+        const row = plan.rows.find((entry) => entry.key === owner.key)
+        if (row?.state === 'orphaned') owner.state = 'orphaned'
+        else if (row && row.state !== 'unavailable') {
+            owner.state = 'managed'
+            if (row.containerId) owner.containerId = row.containerId
+        }
+    }
+    const results = [...previous.values()].toSorted((a, b) => a.key.localeCompare(b.key))
+    const pending =
+        registry.runtimeStatus === 'pending' ||
+        registry.error !== null ||
+        discoveryHash([owners, results]) !== discoveryHash([registry.owners, registry.results])
+    return { plan, owners, results, pending }
+}
+
 /** Synchronizes eligible sources; absent/stopped/unavailable sources never delete or disable hosts. */
 export async function reconcileDiscoveryInTransaction(
     transaction: AuthTransaction,
     registry: DiscoveryRegistry,
     snapshot: DockerDiscoverySnapshot | null,
     progress: { afterKey: string | null; attempted?: number; total?: number } = { afterKey: null },
+    select?: (cycle: Awaited<ReturnType<typeof prepareDiscoveryCycle>>) => DiscoveryPlan['changes'],
 ) {
     if (
         !discoverySyncEnabled(registry) ||
@@ -86,13 +143,15 @@ export async function reconcileDiscoveryInTransaction(
         }
         return false
     }
+    const cycle = await prepareDiscoveryCycle(transaction, registry, snapshot)
+    const changes = select ? select(cycle) : cycle.plan.changes
     registry.error = null
-    const inventory = await readDiscoveryInventory(transaction, snapshot)
-    const plan = createDiscoveryPlan(snapshot, registry, inventory)
-    if (plan.changes.length > 0) {
+    for (const [index, owner] of registry.owners.entries())
+        Object.assign(owner, cycle.owners[index])
+    if (changes.length > 0) {
         // Savepoints retain earlier candidates' audit locks. Acquire every later
         // monitoring/notification lock first, under the caller's runtime-settings lock.
-        if (plan.changes.some((change) => change.host)) {
+        if (changes.some((change) => change.host)) {
             // Host invalidation waits for a running monitoring handoff; take that lock first.
             await shareLegacyFeatureDomain(transaction, 'monitoring')
             await lockMonitoring(transaction)
@@ -100,36 +159,11 @@ export async function reconcileDiscoveryInTransaction(
         await lockNotificationConfiguration(transaction)
         await lockNotificationRuntime(transaction)
     }
-    const endpoint = snapshot.configuration.settings.endpoint
-    const present = new Set(
-        snapshot.candidates.map((candidate) =>
-            discoverySourceKey(
-                endpoint,
-                candidate.sourceId ?? `container:${candidate.containerId}`,
-            ),
-        ),
-    )
-    const settled = new Set(plan.settled)
-    const previous = new Map(
-        registry.results
-            .filter((result) => present.has(result.key) && !settled.has(result.key))
-            .map((result) => [result.key, result]),
-    )
-    for (const candidate of snapshot.candidates) {
-        const rejection = inventory.rejections?.[candidate.containerId]
-        if (rejection) {
-            const key = discoverySourceKey(
-                endpoint,
-                candidate.sourceId ?? `container:${candidate.containerId}`,
-            )
-            previous.set(key, { key, error: rejection })
-        }
-    }
     let changedHosts = false
     const batch = await runDiscoveryBatch(
-        plan.changes,
-        [...previous.values()],
-        progress.afterKey,
+        changes,
+        cycle.results,
+        select ? undefined : progress.afterKey,
         async (change) => {
             if (!change.candidate.sourceId) return 'reconcile_failed'
             if (!change.host && registry.owners.length >= 1024) {
@@ -189,21 +223,8 @@ export async function reconcileDiscoveryInTransaction(
     )
     progress.afterKey = batch.afterKey
     progress.attempted = batch.attempted
-    progress.total = plan.changes.length
+    progress.total = changes.length
     registry.results = batch.results
-    for (const owner of registry.owners) {
-        if (
-            owner.state === 'detached' ||
-            owner.key !== discoverySourceKey(endpoint, owner.sourceId)
-        )
-            continue
-        const row = plan.rows.find((entry) => entry.key === owner.key)
-        if (row?.state === 'orphaned') owner.state = 'orphaned'
-        else if (row && row.state !== 'unavailable') {
-            owner.state = 'managed'
-            if (row.containerId) owner.containerId = row.containerId
-        }
-    }
     if (changedHosts) registry.runtimeStatus = 'pending'
     if (before !== discoveryHash(registry)) {
         registry.revision += 1
@@ -219,4 +240,27 @@ export async function reconcileDiscoveryInTransaction(
         })
     }
     return changedHosts
+}
+
+/** Caller holds the domain authority and settings locks, after the external apply. */
+export async function acknowledgeDiscoveryApply(transaction: AuthTransaction, revision: number) {
+    const registry = await readDiscoveryRegistry(transaction)
+    if (
+        registry.revision !== revision ||
+        !discoverySyncEnabled(registry) ||
+        registry.runtimeStatus !== 'pending'
+    )
+        return
+    registry.runtimeStatus = 'applied'
+    registry.revision += 1
+    await writeDiscoveryRegistry(transaction, registry)
+    await appendAuditEventInTransactionService(transaction, {
+        actorUserId: registry.actorUserId,
+        actorKind: 'user',
+        action: 'apply',
+        resource: 'proxy-runtime',
+        targetId: null,
+        result: 'success',
+        metadata: { runtimeStatus: 'applied' },
+    })
 }

@@ -4,6 +4,8 @@ export type AppRuntimeOperation =
     | 'context'
     | 'authorization'
     | 'dockerInventory'
+    | 'discoveryPlan'
+    | 'discoveryApply'
     | 'listHosts'
     | 'updateHost'
     | 'probe'

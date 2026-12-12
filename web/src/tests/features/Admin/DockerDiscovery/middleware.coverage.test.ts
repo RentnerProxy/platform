@@ -44,7 +44,7 @@ describe('Docker discovery boundary', () => {
                 success: true,
                 value: { revision: 1 },
             })
-            expect(boundary.argumentsFor(service)).toEqual([[input]])
+            expect(boundary.argumentsFor(service)).toEqual([[input, undefined]])
             expect(boundary.headers.get('Cache-Control')).toBe('private, no-store')
             boundary.failures.set(service, new Error('private Docker endpoint detail'))
             expect(await boundary.invoke(handler, input)).toEqual({
@@ -76,7 +76,7 @@ describe('Docker discovery boundary', () => {
                 success: true,
                 value: { revision: 1 },
             })
-            expect(boundary.argumentsFor(service)).toEqual([[input]])
+            expect(boundary.argumentsFor(service)).toEqual([[input, appPage]])
         },
     )
 
@@ -96,6 +96,7 @@ describe('Docker discovery boundary', () => {
         expect(await boundary.invoke(handlers.getDiscoveryOverviewHandler, appPage)).toEqual({
             enabled: false,
         })
+        expect(boundary.argumentsFor('getDiscoveryOverviewService')).toEqual([[appPage]])
     })
 
     test.each([

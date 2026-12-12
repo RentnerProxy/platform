@@ -14,6 +14,7 @@ import type {
     DiscoveryOverview,
     DiscoveryRegistry,
 } from '@/lib/DockerDiscovery/Types/management.types.ts'
+import type { AppUiPlatformBinding } from '@/lib/AppUi/contract.ts'
 import { requirePermissionService } from '@/server/Auth/Access/authorization.service.ts'
 import { requirePermissionInTransaction } from '@/server/Auth/Access/rbac.service.ts'
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
@@ -24,7 +25,11 @@ import {
     recordAuditEventBestEffortService,
 } from '@/server/Audit/audit.service.ts'
 import { readDiscoveryRegistry, writeDiscoveryRegistry } from './discovery-storage.server.ts'
-import { lockDiscoveryWriter, platformOwnsDiscovery } from './discovery-ownership.server.ts'
+import {
+    lockDiscoveryManagement,
+    readDiscoveryOwner,
+    readDiscoveryProvider,
+} from './discovery-ownership.server.ts'
 import {
     createDiscoveryPlan,
     discoveryEndpointHash,
@@ -66,23 +71,41 @@ async function auditMutationFailure<T>(
 }
 function overviewManagement(
     registry: DiscoveryRegistry,
-    platformOwned: boolean,
+    ownership: NonNullable<DiscoveryOverview['management']['ownership']>,
+    active: boolean,
+    canConfigure: boolean,
 ): DiscoveryOverview['management'] {
     return {
         version: registry.version,
         revision: registry.revision,
-        enabled: platformOwned && discoverySyncEnabled(registry),
+        ownership,
+        canConfigure,
+        enabled: active && discoverySyncEnabled(registry),
+        synchronizationRequested: ownership !== 'handoff' && registry.enabled,
         connectorRevision: registry.connectorRevision,
         runtimeStatus: registry.runtimeStatus,
         error: registry.error,
     }
 }
 /** Returns candidate plans, never secrets, host private configuration or the delegated actor. */
-export async function getDiscoveryOverviewService(): Promise<DiscoveryOverview> {
+export async function getDiscoveryOverviewService(
+    appPage?: AppUiPlatformBinding,
+): Promise<DiscoveryOverview> {
     await authorize()
     const snapshot = await dockerDiscoveryController.status().catch(() => null)
     return getAuthDatabase().transaction(
         async (transaction) => {
+            const owner = await readDiscoveryOwner(transaction)
+            const provider =
+                owner.owner === 'app'
+                    ? await readDiscoveryProvider(transaction, owner.installationId)
+                    : null
+            const active = owner.owner === 'platform' || provider !== null
+            const canConfigure =
+                owner.owner === 'platform' ||
+                (provider !== null &&
+                    provider.identity.installationId === appPage?.installationId &&
+                    provider.identity.generation === appPage.generation)
             const registry = await readDiscoveryRegistry(transaction)
             const plan = createDiscoveryPlan(
                 snapshot,
@@ -91,7 +114,7 @@ export async function getDiscoveryOverviewService(): Promise<DiscoveryOverview> 
             )
             return {
                 snapshot,
-                management: overviewManagement(registry, await platformOwnsDiscovery(transaction)),
+                management: overviewManagement(registry, owner.owner, active, canConfigure),
                 rows: plan.rows,
                 previewToken: plan.previewToken,
                 changes: {
@@ -100,23 +123,40 @@ export async function getDiscoveryOverviewService(): Promise<DiscoveryOverview> 
                 },
             }
         },
-        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+        { isolationLevel: 'repeatable read' },
     )
 }
-export async function inspectDiscoveryService(input: DiscoveryInspect) {
+export async function inspectDiscoveryService(
+    input: DiscoveryInspect,
+    appPage?: AppUiPlatformBinding,
+) {
     const actor = await authorize(true)
     const parsed = discoveryInspectSchema.safeParse(input)
     if (!parsed.success) throw new DockerDiscoveryError('invalid_input')
+    await getAuthDatabase().transaction(async (transaction) => {
+        if (!(await lockDiscoveryManagement(transaction, appPage)))
+            throw new DockerDiscoveryError('conflict')
+        await requirePermissionInTransaction(
+            transaction,
+            actor.id,
+            PERMISSIONS.DOCKER_DISCOVERY_MANAGE,
+        )
+    })
+    // This connectivity test cannot change the approved endpoint. Release every SQL lock
+    // before waiting for a potentially slow or unreachable daemon.
     return dockerDiscoveryController.inspect({ ...parsed.data, actorUserId: actor.id })
 }
 /** Connection saves pause host synchronization, so changing endpoints always requires a new review. */
-export async function connectDiscoveryService(input: DiscoveryConnect) {
+export async function connectDiscoveryService(
+    input: DiscoveryConnect,
+    appPage?: AppUiPlatformBinding,
+) {
     const actor = await authorize(true)
     const parsed = discoveryConnectSchema.safeParse(input)
     if (!parsed.success) throw new DockerDiscoveryError('invalid_input')
     return auditMutationFailure(actor.id, () =>
         getAuthDatabase().transaction(async (transaction) => {
-            if (!(await lockDiscoveryWriter(transaction)))
+            if (!(await lockDiscoveryManagement(transaction, appPage)))
                 throw new DockerDiscoveryError('conflict')
             await requirePermissionInTransaction(
                 transaction,
@@ -154,13 +194,18 @@ export async function connectDiscoveryService(input: DiscoveryConnect) {
     )
 }
 /** Revision-checked activation/detachment; management acknowledgments contain no source metadata. */
-export async function changeDiscoveryService(input: DiscoveryAction) {
+export async function changeDiscoveryService(
+    input: DiscoveryAction,
+    appPage?: AppUiPlatformBinding,
+) {
     const actor = await authorize(true)
     const parsed = discoveryActionSchema.safeParse(input)
     if (!parsed.success) throw new DockerDiscoveryError('invalid_input')
+    const { action } = parsed.data
+    const safetyAction = action === 'disable' || action === 'detach' || action === 'disconnect'
     const acknowledgment = await auditMutationFailure(actor.id, () =>
         getAuthDatabase().transaction(async (transaction) => {
-            if (!(await lockDiscoveryWriter(transaction)))
+            if (!(await lockDiscoveryManagement(transaction, appPage, safetyAction)))
                 throw new DockerDiscoveryError('conflict')
             await requirePermissionInTransaction(
                 transaction,
@@ -230,6 +275,7 @@ export async function changeDiscoveryService(input: DiscoveryAction) {
                 }
                 case 'disable':
                     registry.enabled = false
+                    registry.actorUserId = null
                     registry.error = null
                     break
                 case 'disconnect': {

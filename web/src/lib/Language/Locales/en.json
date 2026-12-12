@@ -81,6 +81,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} does not run on the target release. Update it to a compatible version or uninstall it before updating.",
                 "feature-retired-without-app": "The target release no longer includes the built-in {{feature}} feature. Install one of these apps and complete its handoff first: {{apps}}.",
+                "feature-broker-incompatible": "The target version lacks the app interface for {{feature}}. Choose a version that supports this interface.",
                 "feature-handoff-pending": "The target release no longer includes the built-in {{feature}} feature, and its settings have not been handed off to the installed app. Complete the handoff first; if this version cannot hand it off, update through an intermediate release that can."
             },
             "featuresTitle": "Built-in features",
@@ -3376,6 +3377,11 @@
             "downloadFailed": "The report could not be downloaded. Check your permissions and try again."
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "The Docker Discovery app is taking over. Configuration and host management changes are paused.",
+                "app": "The Docker Discovery app owns synchronization. Review the current sources before enabling it.",
+                "appRestricted": "Open the Docker Discovery app to configure the connection or enable synchronization. You can still pause synchronization, detach hosts or disconnect here."
+            },
             "errors": {
                 "invalid_input": "Enter a valid Docker discovery configuration.",
                 "conflict": "The source changed. Review the current candidates and try again.",

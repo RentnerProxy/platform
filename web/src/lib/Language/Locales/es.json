@@ -83,6 +83,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} no funciona con la versión de destino. Actualízala a una versión compatible o desinstálala antes de actualizar.",
                 "feature-retired-without-app": "La versión de destino ya no incluye la función integrada {{feature}}. Instala primero una de estas apps y completa su traspaso: {{apps}}.",
+                "feature-broker-incompatible": "La versión de destino no incluye la interfaz de la aplicación para {{feature}}. Elige una versión compatible con esta interfaz.",
                 "feature-handoff-pending": "La versión de destino ya no incluye la función integrada {{feature}} y su configuración aún no se ha traspasado a la app instalada. Completa primero el traspaso; si esta versión no puede traspasarla, actualiza mediante una versión intermedia que sí pueda."
             },
             "featuresTitle": "Funciones integradas",
@@ -3700,6 +3701,11 @@
             }
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "La aplicación Docker Discovery está asumiendo la gestión. Los cambios en la configuración y en la gestión de hosts están en pausa.",
+                "app": "La aplicación Docker Discovery gestiona la sincronización. Revisa los orígenes actuales antes de activarla.",
+                "appRestricted": "Abre la aplicación Docker Discovery para configurar la conexión o activar la sincronización. Aquí aún puedes pausar la sincronización, desvincular hosts o desconectar."
+            },
             "errors": {
                 "invalid_input": "Introduce una configuración de detección de Docker válida.",
                 "conflict": "El origen ha cambiado. Revisa los candidatos actuales e inténtalo de nuevo.",

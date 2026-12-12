@@ -25,7 +25,6 @@ export interface DockerDiscoveryPageProps {
     readonly liveEnabled?: boolean
 }
 export interface DiscoveryConnectionContext {
-    readonly connected: boolean
     readonly connectorRevision: number
     readonly endpoint: string
     readonly restorePaused: boolean
@@ -35,13 +34,16 @@ interface DiscoveryConnectionRuntime {
     readonly endpoint: string
     readonly locked: boolean
     readonly needsActivation: boolean
+    readonly canConfigure: boolean
     readonly canEnable: boolean
+    readonly canDisable: boolean
+    readonly canDisconnect: boolean
     readonly canRetry: boolean
     readonly showRetry: boolean
     readonly appliedStatus: DiscoveryOverview['management']['runtimeStatus'] | null
 }
 export interface DiscoveryConnectionProps {
-    readonly context: DiscoveryConnectionContext
+    readonly context: DiscoveryConnectionContext | null
     readonly runtime: DiscoveryConnectionRuntime
     readonly api: DiscoveryApi
     readonly pending: boolean
@@ -111,7 +113,11 @@ export interface DiscoveryGuideProps {
 export interface DockerDiscoveryLogicResult {
     state: {
         canView: boolean
-        canManage: boolean
+        canChange: boolean
+        canConfigure: boolean
+        showConnection: boolean
+        canOpenConnection: boolean
+        ownershipNotice: string | null
         canActivate: boolean
         canDetach: boolean
         overview: DiscoveryOverview | undefined
@@ -122,9 +128,11 @@ export interface DockerDiscoveryLogicResult {
         connectorStatus: DockerDiscoverySnapshot['status']
         needsActivation: boolean
         canEnable: boolean
+        canDisable: boolean
+        canDisconnect: boolean
         canRetry: boolean
         showRetry: boolean
-        connection: DiscoveryConnectionContext | null
+        connection: { readonly context: DiscoveryConnectionContext | null } | null
         confirmation: {
             readonly title: string
             readonly description: string
@@ -176,13 +184,14 @@ export interface DiscoveryConnectionLogicResult<TForm> {
         pending: boolean
         testing: boolean
         canSave: boolean
-        canToggleSynchronization: boolean
+        canEnableSynchronization: boolean
     }
     handler: {
         test(): Promise<void>
         close(): void
         disconnect(): void
-        toggleSynchronization(): void
+        enable(): void
+        disable(): void
         retry(): void
         submit(event: FormEvent<HTMLFormElement>): void
     }

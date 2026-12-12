@@ -94,6 +94,7 @@ export type UpgradePreviewIssue =
           readonly apps: readonly string[]
       }
     | { readonly kind: 'feature-handoff-pending'; readonly domain: BuiltInFeatureDomain }
+    | { readonly kind: 'feature-broker-incompatible'; readonly domain: BuiltInFeatureDomain }
 
 export type ApplicationUpgradePreview =
     | { readonly status: 'forbidden' | 'unavailable' }

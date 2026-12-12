@@ -20,9 +20,8 @@ export interface LocalBuiltInFeature {
 /**
  * Combine the target's feature plan with local ownership and the Rust target check.
  *
- * Blocking: an installed app the target would not run, and a feature the target retires while
- * platform may still hold its state (configured, referenced or not inspectable). That state needs
- * an installed providing app and a committed handoff before the image changes.
+ * Block incompatible apps, unsupported brokers for handed-off features, and retired features
+ * whose configured, referenced or uninspectable state still needs a handoff.
  */
 export function evaluateUpgradePreview(
     transitions: readonly BuiltInFeatureTransition[],
@@ -43,6 +42,13 @@ export function evaluateUpgradePreview(
     const features = transitions.map((transition): UpgradePreviewFeature => {
         const state = local.find((feature) => feature.domain === transition.domain)
         const owner = state?.ownership.owner ?? 'platform'
+        // Domain ownership survives uninstall. The target still needs the private broker.
+        if (
+            transition.domain === 'docker-discovery' &&
+            owner !== 'platform' &&
+            !transition.apps.includes('rentnerproxy.docker-discovery')
+        )
+            issues.push({ kind: 'feature-broker-incompatible', domain: transition.domain })
         const providers =
             apps?.flatMap((app) =>
                 app.target !== 'incompatible' && app.providers?.includes(transition.domain)

@@ -82,6 +82,7 @@ function fixture(initial = discoveryOverview()) {
                     revision: overview.management.revision + 1,
                     enabled: false,
                     connectorRevision: input.connectorRevision + 1,
+                    synchronizationRequested: false,
                 },
                 snapshot: {
                     ...overview.snapshot!,
@@ -104,7 +105,11 @@ function fixture(initial = discoveryOverview()) {
             if (input.action === 'enable' || input.action === 'disable')
                 overview = {
                     ...overview,
-                    management: { ...overview.management, enabled: input.action === 'enable' },
+                    management: {
+                        ...overview.management,
+                        enabled: input.action === 'enable',
+                        synchronizationRequested: input.action === 'enable',
+                    },
                 }
             if (input.action === 'detach')
                 overview = {
@@ -116,7 +121,11 @@ function fixture(initial = discoveryOverview()) {
             if (input.action === 'bind_socket')
                 overview = {
                     ...overview,
-                    management: { ...overview.management, enabled: false },
+                    management: {
+                        ...overview.management,
+                        enabled: false,
+                        synchronizationRequested: false,
+                    },
                     rows: overview.rows.map((row) => {
                         if (row.key !== input.key) return row
                         const { socketBinding: _socketBinding, ...linked } = row
@@ -126,7 +135,11 @@ function fixture(initial = discoveryOverview()) {
             if (input.action === 'disconnect')
                 overview = {
                     ...overview,
-                    management: { ...overview.management, enabled: false },
+                    management: {
+                        ...overview.management,
+                        enabled: false,
+                        synchronizationRequested: false,
+                    },
                     snapshot: {
                         ...overview.snapshot!,
                         status: 'disabled',
@@ -876,6 +889,191 @@ describe('Docker discovery management UI', () => {
         await click(button('Connection'))
         expect(document.body.textContent).toContain('Disconnected')
         expect(document.body.textContent).toContain('app.example.com')
+    })
+    test('waits for a controller snapshot before opening the connection editor', async () => {
+        const initial = discoveryOverview()
+        const f = fixture({ ...initial, snapshot: null })
+        await render(f.api)
+        expect(button('Connection').disabled).toBe(true)
+        await click(button('Connection'))
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+        await live(
+            {
+                ...initial,
+                snapshot: {
+                    ...initial.snapshot!,
+                    configuration: { ...initial.snapshot!.configuration, revision: 4 },
+                },
+            },
+            f.set,
+        )
+        await click(button('Connection'))
+        await click(button('Test connection', topDialog()))
+        await waitFor(() => !button('Save changes', topDialog()).disabled)
+        await submit()
+        await waitFor(() => !document.querySelector('[role="dialog"]'))
+        expect(f.api.connect).toHaveBeenCalledWith(
+            expect.objectContaining({ connectorRevision: 4 }),
+        )
+    })
+    test('offers pause without an editable connection when the controller snapshot is absent', async () => {
+        const initial = discoveryOverview()
+        const f = fixture({
+            ...initial,
+            snapshot: null,
+            management: { ...initial.management, synchronizationRequested: true },
+        })
+        await render(f.api)
+        await click(button('Connection'))
+        const dialog = topDialog()
+        expect(dialog.querySelector('input[name="endpoint"]')).toBeNull()
+        expect(dialog.textContent).not.toContain('Test connection')
+        expect(dialog.textContent).not.toContain('Save changes')
+        await click(button('Pause synchronization', dialog))
+        await waitFor(() => !dialog.textContent?.includes('Pause synchronization'))
+        expect(f.api.change).toHaveBeenCalledWith({ expectedRevision: 0, action: 'disable' })
+        expect(f.api.connect).not.toHaveBeenCalled()
+    })
+    test('discards a pending detach when a handoff starts and is aborted', async () => {
+        const initial = discoveryOverview()
+        const managed = {
+            ...initial,
+            rows: [
+                {
+                    ...initial.rows[0]!,
+                    hostId: DISCOVERY_HOST,
+                    state: 'orphaned' as const,
+                    target: null,
+                },
+            ],
+        }
+        const f = fixture(managed)
+        await render(f.api)
+        await action('Detach from discovery')
+        expect(topDialog().textContent).toContain('keeps its configuration and certificate')
+        await live(
+            {
+                ...managed,
+                management: { ...managed.management, ownership: 'handoff', canConfigure: false },
+            },
+            f.set,
+        )
+        await waitFor(() => !document.querySelector('[role="dialog"]'))
+        await live(managed, f.set)
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+        expect(f.api.change).not.toHaveBeenCalled()
+    })
+    test('closes an edited connection during handoff and does not reopen it after abort', async () => {
+        const initial = discoveryOverview()
+        const f = fixture(initial)
+        await render(f.api)
+        await click(button('Connection'))
+        await fill(
+            topDialog().querySelector<HTMLInputElement>('input[name="endpoint"]')!,
+            'http://draft-docker:2375',
+        )
+        await live(
+            {
+                ...initial,
+                management: { ...initial.management, ownership: 'handoff', canConfigure: false },
+            },
+            f.set,
+        )
+        await waitFor(() => !document.querySelector('[role="dialog"]'))
+
+        await live(
+            {
+                ...initial,
+                management: { ...initial.management, ownership: 'platform', canConfigure: true },
+                snapshot: {
+                    ...initial.snapshot!,
+                    configuration: {
+                        ...initial.snapshot!.configuration,
+                        revision: 2,
+                        settings: { enabled: true, endpoint: 'http://current-docker:2375' },
+                    },
+                },
+            },
+            f.set,
+        )
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+        await click(button('Connection'))
+        expect(topDialog().querySelector<HTMLInputElement>('input[name="endpoint"]')?.value).toBe(
+            'http://current-docker:2375',
+        )
+        expect(f.api.connect).not.toHaveBeenCalled()
+    })
+    test('keeps safety controls available after takeover when the app is down', async () => {
+        const initial = unixBindingOverview()
+        const f = fixture({
+            ...initial,
+            management: {
+                ...initial.management,
+                ownership: 'app',
+                canConfigure: false,
+                enabled: false,
+                synchronizationRequested: true,
+            },
+        })
+        await render(f.api)
+        expect(document.body.textContent).toContain('Open the Docker Discovery app')
+        await click(button('Connection'))
+        const dialog = topDialog()
+        expect(dialog.textContent).not.toContain('Test connection')
+        expect(dialog.textContent).not.toContain('Save changes')
+        expect(dialog.textContent).not.toContain('Enable synchronization')
+        expect(dialog.textContent).not.toContain('Retry synchronization')
+        await click(button('Pause synchronization', dialog))
+        await waitFor(() => !dialog.textContent?.includes('Pause synchronization'))
+        expect(f.api.change).toHaveBeenLastCalledWith({ expectedRevision: 0, action: 'disable' })
+        await click(button('Disable connection', dialog))
+        await waitFor(() => !document.querySelector('[role="dialog"]'))
+        expect(f.api.change).toHaveBeenLastCalledWith({ expectedRevision: 1, action: 'disconnect' })
+        await openActions()
+        expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Link to socket')
+        const detach = [...document.querySelectorAll('[role="menuitem"]')].find(
+            (item) => item.textContent?.trim() === 'Detach from discovery',
+        )
+        expect(detach).toBeDefined()
+        await click(detach!)
+        await click(button('Detach from discovery', topDialog()))
+        expect(f.api.change).toHaveBeenLastCalledWith({
+            expectedRevision: 2,
+            action: 'detach',
+            key: initial.rows[0]!.key,
+        })
+    })
+    test('shows only read controls during export and restores configuration on the active app page', async () => {
+        const initial = unixBindingOverview()
+        const f = fixture({
+            ...initial,
+            management: { ...initial.management, ownership: 'handoff', canConfigure: false },
+        })
+        await render({ ...f.api, scope: 'hosted-discovery-view' })
+        expect(document.body.textContent).toContain('The Docker Discovery app is taking over')
+        expect(document.body.textContent).not.toContain('Connection')
+        await openActions()
+        expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Link to socket')
+        expect(document.querySelector('[role="menu"]')?.textContent).not.toContain(
+            'Detach from discovery',
+        )
+        f.set({
+            ...initial,
+            management: { ...initial.management, ownership: 'app', canConfigure: true },
+        })
+        await act(async () => {
+            await client.invalidateQueries({ queryKey: DOCKER_DISCOVERY_QUERY_KEY })
+        })
+        await waitFor(() =>
+            Boolean(
+                document.body.textContent?.includes('Docker Discovery app owns synchronization'),
+            ),
+        )
+        await click(button('Connection'))
+        expect(button('Test connection', topDialog())).toBeDefined()
+        expect(button('Enable synchronization', topDialog()).disabled).toBe(false)
+        expect(f.api.change).not.toHaveBeenCalled()
     })
     test('reports a failed read once and recovers through cache updates without a reload button', async () => {
         const f = fixture()

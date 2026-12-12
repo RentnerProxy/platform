@@ -81,6 +81,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} läuft nicht mit dem Ziel-Release. Aktualisiere die App auf eine kompatible Version oder deinstalliere sie vor dem Update.",
                 "feature-retired-without-app": "Das Ziel-Release enthält die integrierte Funktion {{feature}} nicht mehr. Installiere zuerst eine dieser Apps und schließe die Übergabe ab: {{apps}}.",
+                "feature-broker-incompatible": "Für {{feature}} fehlt in der Zielversion die Schnittstelle zur App. Wähle eine Version, die diese Schnittstelle unterstützt.",
                 "feature-handoff-pending": "Das Ziel-Release enthält die integrierte Funktion {{feature}} nicht mehr, und ihre Einstellungen wurden noch nicht an die installierte App übergeben. Schließe zuerst die Übergabe ab; kann diese Version sie nicht übergeben, aktualisiere über ein Zwischen-Release, das es kann."
             },
             "featuresTitle": "Integrierte Funktionen",
@@ -3376,6 +3377,11 @@
             "downloadFailed": "Der Bericht konnte nicht heruntergeladen werden. Prüfe deine Berechtigungen und versuche es erneut."
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "Die Docker-Discovery-App übernimmt die Verwaltung. Änderungen an der Konfiguration und der Hostverwaltung sind vorübergehend gesperrt.",
+                "app": "Die Docker-Discovery-App verwaltet die Synchronisierung. Prüfe die aktuellen Quellen, bevor du sie aktivierst.",
+                "appRestricted": "Öffne die Docker-Discovery-App, um die Verbindung einzurichten oder die Synchronisierung zu aktivieren. Hier kannst du die Synchronisierung weiterhin pausieren, Hosts aus der Verwaltung lösen oder die Verbindung trennen."
+            },
             "errors": {
                 "invalid_input": "Gib eine gültige Docker-Discovery-Konfiguration ein.",
                 "conflict": "Die Quelle wurde geändert. Prüfe die aktuellen Kandidaten und versuche es erneut.",

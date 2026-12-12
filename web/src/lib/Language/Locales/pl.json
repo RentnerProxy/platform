@@ -85,6 +85,7 @@
             "issues": {
                 "app-incompatible": "{{app}} {{version}} nie działa z wydaniem docelowym. Przed aktualizacją zaktualizuj ją do zgodnej wersji lub ją odinstaluj.",
                 "feature-retired-without-app": "Wydanie docelowe nie zawiera już wbudowanej funkcji {{feature}}. Najpierw zainstaluj jedną z tych aplikacji i dokończ przekazanie: {{apps}}.",
+                "feature-broker-incompatible": "Wersja docelowa nie zawiera interfejsu aplikacji dla funkcji {{feature}}. Wybierz wersję obsługującą ten interfejs.",
                 "feature-handoff-pending": "Wydanie docelowe nie zawiera już wbudowanej funkcji {{feature}}, a jej ustawienia nie zostały jeszcze przekazane zainstalowanej aplikacji. Najpierw dokończ przekazanie; jeśli ta wersja nie potrafi go wykonać, zaktualizuj przez wydanie pośrednie, które to potrafi."
             },
             "featuresTitle": "Funkcje wbudowane",
@@ -3728,6 +3729,11 @@
             }
         },
         "dockerDiscovery": {
+            "ownership": {
+                "handoff": "Aplikacja Docker Discovery przejmuje zarządzanie. Zmiany konfiguracji i zarządzania hostami zostały wstrzymane.",
+                "app": "Aplikacja Docker Discovery zarządza synchronizacją. Sprawdź bieżące źródła przed jej włączeniem.",
+                "appRestricted": "Otwórz aplikację Docker Discovery, aby skonfigurować połączenie lub włączyć synchronizację. Tutaj nadal możesz wstrzymać synchronizację, odłączyć hosty od zarządzania lub rozłączyć połączenie."
+            },
             "errors": {
                 "invalid_input": "Wprowadź prawidłową konfigurację wykrywania Dockera.",
                 "conflict": "Źródło uległo zmianie. Sprawdź aktualnych kandydatów i spróbuj ponownie.",

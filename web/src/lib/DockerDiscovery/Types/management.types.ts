@@ -40,7 +40,11 @@ export interface DiscoveryOverview {
     readonly management: Omit<
         DiscoveryRegistry,
         'owners' | 'actorUserId' | 'endpointHash' | 'results'
-    >
+    > & {
+        readonly ownership?: 'platform' | 'handoff' | 'app'
+        readonly canConfigure?: boolean
+        readonly synchronizationRequested?: boolean
+    }
     readonly rows: readonly DiscoveryRow[]
     readonly previewToken: string
 }

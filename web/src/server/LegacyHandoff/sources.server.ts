@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only'
 
 import { hostMonitoringHandoffSource } from '@/server/HostMonitoring/host-monitoring.handoff.server.ts'
+import { discoveryHandoffSource } from '@/server/Admin/DockerDiscovery/discovery-handoff.server.ts'
 import type { LegacyFeatureHandoffSources } from './Types/legacy-handoff-api.types.ts'
 
 /**
@@ -9,4 +10,5 @@ import type { LegacyFeatureHandoffSources } from './Types/legacy-handoff-api.typ
  */
 export const legacyFeatureHandoffSources: LegacyFeatureHandoffSources = Object.freeze({
     monitoring: hostMonitoringHandoffSource,
+    'docker-discovery': discoveryHandoffSource,
 })
