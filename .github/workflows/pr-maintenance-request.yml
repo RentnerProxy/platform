@@ -1,0 +1,20 @@
+name: PR Maintenance Request
+
+on:
+    pull_request:
+        branches:
+            - main
+        types: [opened, reopened, synchronize, ready_for_review, edited, labeled, unlabeled]
+
+# Only the completion event matters. Do not fetch PR code, create tokens or pass
+# artifacts to the privileged workflow, which reads current PR state from GitHub.
+permissions: {}
+
+jobs:
+    request:
+        name: Request maintenance from main
+        if: vars.PR_AUTOMATION_CLIENT_ID != ''
+        runs-on: ubuntu-latest
+        timeout-minutes: 1
+        steps:
+            - run: echo 'PR maintenance requested.'
