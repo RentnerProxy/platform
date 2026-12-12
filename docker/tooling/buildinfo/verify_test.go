@@ -15,8 +15,8 @@ func fixture(profile string) *debug.BuildInfo {
 	info := &debug.BuildInfo{GoVersion: "go1.27.4"}
 	if profile == "caddy" {
 		info.Deps = []*debug.Module{
-			{Path: "golang.org/x/net", Version: "v0.59.0", Replace: &debug.Module{Path: "golang.org/x/net", Version: "v0.62.0"}},
-			{Path: "github.com/crowdsecurity/crowdsec", Version: "v1.8.2"},
+			{Path: "golang.org/x/net", Version: "v0.59.0", Replace: &debug.Module{Path: "golang.org/x/net", Version: "v0.63.0"}},
+			{Path: "github.com/crowdsecurity/crowdsec", Version: "v1.8.3"},
 			{Path: "github.com/hslatman/caddy-crowdsec-bouncer", Version: "v0.14.2-0.20261030164527-4a6ce1d3094d"},
 			{Path: "github.com/mholt/caddy-l4", Version: "v0.1.3-0.20261029145729-f607ccea1b7d"},
 			{Path: caddyModule, Version: "v2.11.9", Replace: &debug.Module{Path: caddySource}},
@@ -30,7 +30,7 @@ func fixture(profile string) *debug.BuildInfo {
 			{Path: "golang.org/x/crypto", Version: "v0.59.0"},
 			{Path: "golang.org/x/net", Version: "v0.63.0"},
 			{Path: "golang.org/x/time", Version: "v0.16.0", Replace: &debug.Module{Path: "github.com/crowdsecurity/time", Version: "v0.13.0-crowdsec.20250912"}},
-			{Path: "github.com/corazawaf/coraza/v3", Version: "v3.8.1", Replace: &debug.Module{Path: "github.com/crowdsecurity/coraza/v3", Version: "v3.8.0-crowdsec.20261002"}},
+			{Path: "github.com/corazawaf/coraza/v3", Version: "v3.8.1", Replace: &debug.Module{Path: "github.com/crowdsecurity/coraza/v3", Version: "v3.8.1-crowdsec.20261110"}},
 		}
 		info.Settings = []debug.BuildSetting{{Key: "CGO_ENABLED", Value: "1"}, {Key: "-tags", Value: crowdsecTags}}
 	}
@@ -150,14 +150,14 @@ func TestCaddyJOSEPolicy(t *testing.T) {
 
 func TestCaddyReplacementPolicy(t *testing.T) {
 	info := fixture("caddy")
-	info.Deps[0].Version = "v0.62.0"
+	info.Deps[0].Version = "v0.63.0"
 	info.Deps[0].Replace = nil
 	info.Deps = append(info.Deps, &debug.Module{Path: "foreign/module", Replace: &debug.Module{Path: "foreign/module", Version: "v1.0.0"}})
 	if err := validate("caddy", info); err != nil {
 		t.Fatal(err)
 	}
 	for _, replacement := range []*debug.Module{
-		{Path: "local/fork", Version: "v0.62.0"},
+		{Path: "local/fork", Version: "v0.63.0"},
 		{Path: "golang.org/x/net", Version: "(devel)"},
 		{Path: "/tmp/wrong-cache-source"},
 	} {

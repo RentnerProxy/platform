@@ -308,7 +308,8 @@ RUN chmod 0555 /usr/local/bin/rentnerproxy-production \
     && /usr/bin/caddy list-modules | grep -Fx http.handlers.rentnerproxy_response_cache \
     && /usr/bin/caddy list-modules | grep -Fx http.handlers.rentnerproxy_upstream \
     && /usr/bin/caddy list-modules | grep -Fx admin.api.rentnerproxy \
-    && /usr/local/bin/crowdsec -version | grep -F 'version: v1.8.2-3d369d64eb3e9ba770ed39aedc83ffd3170aef4c' \
+    && /usr/local/bin/crowdsec -version | grep -Fx 'version: v1.8.3-8a7a177463d6e2a4505eed6e83a624c68319edd7' \
+    && /usr/local/bin/cscli version | grep -Fx 'version: v1.8.3-8a7a177463d6e2a4505eed6e83a624c68319edd7' \
     && { [ -z "$(getcap /usr/bin/caddy)" ] || setcap -r /usr/bin/caddy; } \
     && test -z "$(getcap /usr/bin/caddy)" \
     && /bin/sh /tmp/verify-platform.sh "$TARGETOS" "$TARGETARCH" \
