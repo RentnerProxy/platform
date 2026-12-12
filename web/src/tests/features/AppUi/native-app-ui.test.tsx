@@ -31,6 +31,7 @@ const example = {
     ],
 }
 const view = nativeAppPresentationSchema.parse(example)
+const sessionId = 'test-session'
 const app: AppUiSummary = {
     appId: 'example.app',
     installationId: 'example-installation',
@@ -74,7 +75,7 @@ await mock.module('@rentnerkev/toasts', () => ({
     toast: { success: mock(() => {}), error: mock(() => {}) },
 }))
 await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
-    useAppUi: () => ({ sessionId: 'test-session', cancelDialog: () => {} }),
+    useAppUi: () => ({ sessionId, cancelDialog: () => {} }),
 }))
 await mock.module('@/features/AppUi/middleware.ts', () => ({
     openAppUiHandler: open,
@@ -172,18 +173,30 @@ test('renders app forms and tables in the host and reuses the view across routes
     }
 })
 
-test('removes a refused native page when the inventory changes', async () => {
-    const { container, render, unmount } = mountApp()
+test('removes a refused native page from an already loaded presentation', async () => {
+    const { container, render, unmount, client } = mountApp()
+    client.setQueryData(
+        [
+            'native-app-ui',
+            sessionId,
+            app.installationId,
+            app.generation,
+            app.permissionKeys.toSorted(),
+            'presentation',
+        ],
+        { ...openedApp.native, frameToken: openedApp.frameToken },
+    )
+    const labels = () =>
+        [...container.querySelectorAll('nav button')].map((button) => button.textContent)
     try {
         await render('overview')
-        await waitFor(() => container.querySelectorAll('nav button').length === 2)
+        expect(labels()).toEqual(['Overview', 'Details'])
         expect(container.querySelector('table')).not.toBeNull()
 
         await render('overview', app.generation, ['details'])
-        expect(
-            [...container.querySelectorAll('nav button')].map((button) => button.textContent),
-        ).toEqual(['Overview'])
+        expect(labels()).toEqual(['Overview'])
         expect(container.querySelector('table')).toBeNull()
+        expect(open).not.toHaveBeenCalled()
     } finally {
         await unmount()
     }
