@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { requestHttp3Client } from '../../../../scripts/smoke/http3/client.ts'
 import type { ApplianceCrowdsecContext } from './Types/scenarios.types.ts'
+import { waitForLoopbackListeners } from './listeners.ts'
 
 export async function verifyApplianceCrowdsec(context: ApplianceCrowdsecContext) {
     const internalHttpStatus = async (path = '/appliance-real-path'): Promise<number> =>
@@ -95,16 +96,15 @@ export async function verifyApplianceCrowdsec(context: ApplianceCrowdsecContext)
     )
     context.passed('managed community opt-in and opt-out retain local enforcement')
     assert.deepEqual(await context.crowdSecEngineUids(context.recreatedId), ['10003'])
-    const managedProcNet = await context.command([
-        'docker',
-        'exec',
-        context.recreatedId,
-        'sh',
-        '-c',
-        'cat /proc/net/tcp /proc/net/tcp6',
-    ])
-    context.assertLoopbackListeners(managedProcNet, 18080)
-    context.assertLoopbackListeners(managedProcNet, 6060)
+    // The local API can be ready before the agent starts its metrics listener.
+    await waitForLoopbackListeners(
+        () =>
+            context.command(
+                ['docker', 'exec', context.recreatedId, 'cat', '/proc/net/tcp', '/proc/net/tcp6'],
+                5_000,
+            ),
+        [18080, 6060],
+    )
     assert.equal(
         await context.command([
             'docker',

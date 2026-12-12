@@ -1,5 +1,6 @@
 import { createBeta2AutomationFixture } from '../fixtures/beta2-automation-state.ts'
 import { crowdSecEngineUidProbe } from './crowdsec-processes.ts'
+import { assertLoopbackListeners, listenerAddresses } from './listeners.ts'
 import { runSmokeProcess } from '../../../../scripts/smoke/process.ts'
 import { waitForSmoke } from '../../../../scripts/smoke/wait.ts'
 import type { CrowdSecMode, CrowdSecRuntimeStatus } from '../Types/appliance-compose-smoke.types.ts'
@@ -338,31 +339,6 @@ function decryptCrowdSecApiKey(
     return Buffer.concat([decipher.update(ciphertext.subarray(0, -16)), decipher.final()]).toString(
         'utf8',
     )
-}
-
-function listenerAddresses(procNet: string, port: number): string[] {
-    const portHex = port.toString(16).toUpperCase().padStart(4, '0')
-    return procNet
-        .split(/\r?\n/u)
-        .map((line) => line.trim().split(/\s+/u))
-        .filter((fields) => fields.length >= 4 && fields[3] === '0A')
-        .map((fields) => fields[1]!.split(':'))
-        .filter(([, localPort]) => localPort === portHex)
-        .map(([address]) => address!)
-}
-
-function assertLoopbackListeners(procNet: string, port: number): void {
-    const listeners = listenerAddresses(procNet, port)
-
-    assert.ok(listeners.length > 0, 'expected a listener on loopback port ' + port)
-    for (const address of listeners) {
-        assert.ok(
-            address === '0100007F' ||
-                address === '0000000000000000FFFF00000100007F' ||
-                address === '00000000000000000000000001000000',
-            'non-loopback listener found on port ' + port,
-        )
-    }
 }
 
 export async function createApplianceSmokeContext() {
