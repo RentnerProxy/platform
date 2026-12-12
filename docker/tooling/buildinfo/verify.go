@@ -42,17 +42,17 @@ func validate(profile string, info *debug.BuildInfo) error {
 	settings := map[string]string{"CGO_ENABLED": "0"}
 	switch profile {
 	case "caddy":
-		compiler = "go1.27.4"
+		compiler = "go1.27.5"
 		expected = map[string]string{
 			caddyModule:                                  "v2.11.9",
 			"github.com/go-jose/go-jose/v4":              "v4.1.9",
-			"golang.org/x/net":                           "v0.62.0",
-			"github.com/crowdsecurity/crowdsec":          "v1.8.2",
+			"golang.org/x/net":                           "v0.63.0",
+			"github.com/crowdsecurity/crowdsec":          "v1.8.3",
 			"github.com/hslatman/caddy-crowdsec-bouncer": "v0.14.2-0.20261030164527-4a6ce1d3094d",
 			"github.com/mholt/caddy-l4":                  "v0.1.3-0.20261029145729-f607ccea1b7d",
 		}
 	case "crowdsec":
-		compiler = "go1.27.4"
+		compiler = "go1.27.5"
 		expected = map[string]string{
 			"google.golang.org/grpc": "v1.85.0",
 			"golang.org/x/crypto":    "v0.59.0",
@@ -138,7 +138,7 @@ func allowedReplacement(profile, path string, replacement *debug.Module) bool {
 	case "golang.org/x/time":
 		return replacement.Path == "github.com/crowdsecurity/time" && replacement.Version == "v0.13.0-crowdsec.20250912"
 	case "github.com/corazawaf/coraza/v3":
-		return replacement.Path == "github.com/crowdsecurity/coraza/v3" && replacement.Version == "v3.8.0-crowdsec.20261002"
+		return replacement.Path == "github.com/crowdsecurity/coraza/v3" && replacement.Version == "v3.8.1-crowdsec.20261110"
 	}
 	return false
 }

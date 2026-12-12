@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-test "$(go env GOVERSION)" = go1.27.4
+test "$(go env GOVERSION)" = go1.27.5
 GOWORK=off go build -o /tmp/verify-buildinfo /tmp/verify-buildinfo.go
 cd /opt/rentnerproxy-caddy-modules
 GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" go mod download
@@ -22,12 +22,12 @@ GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" xcaddy build "${CADDY_VERSION:?Cadd
         --with github.com/hslatman/caddy-crowdsec-bouncer/http@${CADDY_CROWDSEC_BOUNCER_VERSION:?Caddy builder must pin the upstream CrowdSec module} \
         --with github.com/RentnerProxy/platform/core/caddy-modules=/opt/rentnerproxy-caddy-modules \
         --replace github.com/mholt/caddy-l4=github.com/mholt/caddy-l4@${CADDY_LAYER4_VERSION:?Caddy builder must pin the upstream Layer 4 module} \
-        --replace github.com/crowdsecurity/crowdsec=github.com/crowdsecurity/crowdsec@v1.8.2 \
-        --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
-        --replace golang.org/x/crypto=golang.org/x/crypto@v0.58.0 \
-        --replace golang.org/x/sys=golang.org/x/sys@v0.49.0 \
-        --replace golang.org/x/term=golang.org/x/term@v0.47.0 \
-        --replace golang.org/x/text=golang.org/x/text@v0.43.0
+        --replace github.com/crowdsecurity/crowdsec=github.com/crowdsecurity/crowdsec@v1.8.3 \
+        --replace golang.org/x/net=golang.org/x/net@v0.63.0 \
+        --replace golang.org/x/crypto=golang.org/x/crypto@v0.59.0 \
+        --replace golang.org/x/sys=golang.org/x/sys@v0.50.0 \
+        --replace golang.org/x/term=golang.org/x/term@v0.48.0 \
+        --replace golang.org/x/text=golang.org/x/text@v0.44.0
 go version -m /usr/bin/caddy > /tmp/caddy-buildinfo.txt
 /tmp/verify-buildinfo caddy /usr/bin/caddy
 caddy_version="$(/usr/bin/caddy version)"

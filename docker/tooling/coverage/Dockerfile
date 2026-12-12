@@ -2,7 +2,7 @@
 
 FROM mirror.gcr.io/oven/bun:1.4.5 AS bun
 
-FROM mirror.gcr.io/library/rust:1.100.0-alpine3.24 AS controller-dependencies
+FROM mirror.gcr.io/library/rust:1.100.1-alpine3.24 AS controller-dependencies
 WORKDIR /build
 RUN apk add --no-cache build-base cmake perl
 COPY core/Cargo.toml core/Cargo.lock ./

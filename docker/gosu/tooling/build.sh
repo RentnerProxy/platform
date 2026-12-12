@@ -12,7 +12,8 @@ export GOPROXY=https://proxy.golang.org
 export GOSUMDB=sum.golang.org
 export GOFLAGS=-mod=readonly
 export CGO_ENABLED=0
-test "$(go env GOVERSION)" = go1.27.4
+go_version=go1.27.5
+test "$(go env GOVERSION)" = "$go_version"
 test "$(go env GOOS)" = linux
 target_platform="$(go env GOOS)/$(go env GOARCH)"
 case "$target_platform" in linux/amd64|linux/arm64) ;; *) echo 'Unsupported gosu platform' >&2; exit 1 ;; esac
@@ -38,13 +39,13 @@ mkdir -p "$output_root"
 go build -trimpath -buildvcs=false -o "$output_root/gosu" .
 sha256sum --check --strict "$work_root/locks.sha256"
 go version -m "$output_root/gosu" > "$output_root/buildinfo.txt"
-grep -Eq '^.*: go1\.27\.4$' "$output_root/buildinfo.txt"
+grep -Fxq "$output_root/gosu: $go_version" "$output_root/buildinfo.txt"
 awk -v version="$user_dependency_version" '
     $1 == "dep" && $2 == "github.com/moby/sys/user" && $3 == version { matches++ }
     END { exit matches != 1 }
 ' "$output_root/buildinfo.txt"
 grep -Eq 'build[[:space:]]+CGO_ENABLED=0$' "$output_root/buildinfo.txt"
-test "$("$output_root/gosu" --version)" = "1.20 (go1.27.4 on $target_platform; gc)"
+test "$("$output_root/gosu" --version)" = "1.20 ($go_version on $target_platform; gc)"
 test "$("$output_root/gosu" nobody id -u)" = 65534
 test "$("$output_root/gosu" 10001:10002 id -u)" = 10001
 test "$("$output_root/gosu" 10001:10002 id -g)" = 10002

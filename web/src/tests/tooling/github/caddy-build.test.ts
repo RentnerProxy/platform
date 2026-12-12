@@ -112,10 +112,10 @@ describe('upstream Caddy binary security metadata', () => {
             expect(image).toContain(
                 'docker/licenses/CaddyCrowdSecBouncer-NOTICE /usr/share/licenses/caddy-crowdsec-bouncer/NOTICE',
             )
-            expect(image).toContain('golang:1.27.4-alpine AS caddy-go-toolchain')
+            expect(image).toContain('golang:1.27.5-alpine AS caddy-go-toolchain')
         }
         for (const contract of [
-            'test "$(go env GOVERSION)" = go1.27.4',
+            'test "$(go env GOVERSION)" = go1.27.5',
             '--with github.com/hslatman/caddy-crowdsec-bouncer/http@${CADDY_CROWDSEC_BOUNCER_VERSION:?Caddy builder must pin the upstream CrowdSec module}',
             'go mod verify',
             '/bin/sh /tmp/prepare-caddy-source.sh',
@@ -124,12 +124,12 @@ describe('upstream Caddy binary security metadata', () => {
             'go test -mod=readonly ./...',
             '--with github.com/RentnerProxy/platform/core/caddy-modules=/opt/rentnerproxy-caddy-modules',
             '--replace github.com/mholt/caddy-l4=github.com/mholt/caddy-l4@${CADDY_LAYER4_VERSION:?Caddy builder must pin the upstream Layer 4 module}',
-            '--replace github.com/crowdsecurity/crowdsec=github.com/crowdsecurity/crowdsec@v1.8.2',
-            '--replace golang.org/x/net=golang.org/x/net@v0.62.0',
-            '--replace golang.org/x/crypto=golang.org/x/crypto@v0.58.0',
-            '--replace golang.org/x/sys=golang.org/x/sys@v0.49.0',
-            '--replace golang.org/x/term=golang.org/x/term@v0.47.0',
-            '--replace golang.org/x/text=golang.org/x/text@v0.43.0',
+            '--replace github.com/crowdsecurity/crowdsec=github.com/crowdsecurity/crowdsec@v1.8.3',
+            '--replace golang.org/x/net=golang.org/x/net@v0.63.0',
+            '--replace golang.org/x/crypto=golang.org/x/crypto@v0.59.0',
+            '--replace golang.org/x/sys=golang.org/x/sys@v0.50.0',
+            '--replace golang.org/x/term=golang.org/x/term@v0.48.0',
+            '--replace golang.org/x/text=golang.org/x/text@v0.44.0',
             '/tmp/verify-buildinfo caddy /usr/bin/caddy',
             'test "${caddy_version%% *}" = "$CADDY_VERSION"',
         ])

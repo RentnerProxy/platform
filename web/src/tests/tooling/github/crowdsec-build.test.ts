@@ -31,9 +31,9 @@ async function runShell(script: string, ...args: string[]) {
 describe('pinned pristine CrowdSec appliance rebuild', () => {
     test('binds immutable official source, authenticated frozen locks and native upstream build', async () => {
         const script = await readFile(join(buildRoot, 'build.sh'), 'utf8')
-        expect(script).toContain('source_commit=3d369d64eb3e9ba770ed39aedc83ffd3170aef4c')
+        expect(script).toContain('source_commit=8a7a177463d6e2a4505eed6e83a624c68319edd7')
         expect(script).toContain(
-            'source_sha256=e44843e4addce3c8e9fa61a0ac40c9ff42d97290802605b61b8c363934a28392',
+            'source_sha256=e87d849920a3e17d99270e86fd6236851b249fbf2dffeded24970545f70a8d17',
         )
         expect(script).toContain('re2_version=2023-03-01')
         expect(script).toContain(
@@ -47,12 +47,12 @@ describe('pinned pristine CrowdSec appliance rebuild', () => {
             'export GOSUMDB=sum.golang.org',
             'export GOFLAGS=-mod=readonly',
             'export CGO_ENABLED=1',
-            'test "$(go env GOVERSION)" = go1.27.4',
+            'test "$(go env GOVERSION)" = go1.27.5',
             'pkg-config --exists re2',
             'test "$(pkg-config --variable=libdir re2)" = /usr/local/lib',
             'test "$(pkg-config --variable=includedir re2)" = /usr/local/include',
             'go mod verify',
-            'make build BUILD_VERSION=v1.8.2',
+            'make build BUILD_VERSION=v1.8.3',
             'BUILD_PROFILE=default EXCLUDE=db_postgres PLUGINS= BUILD_SQLITE=mattn BUILD_RE2_WASM=0 BUILD_STATIC=1',
             'make -C "$work_root/re2" install',
             'ldd "$binary_path"',
@@ -80,9 +80,21 @@ describe('pinned pristine CrowdSec appliance rebuild', () => {
         )
         expect(existsSync(join(buildRoot, 'patch-postgres.sh'))).toBe(false)
 
+        const image = await readFile(resolve(buildRoot, '../../../production/Dockerfile'), 'utf8')
+        expect(image).toContain('FROM ghcr.io/crowdsecurity/crowdsec:v1.8.3 AS crowdsec-assets')
+        const buildVersion = 'version: v1.8.3-8a7a177463d6e2a4505eed6e83a624c68319edd7'
+        expect(image).toContain(`/usr/local/bin/crowdsec -version | grep -Fx '${buildVersion}'`)
+        expect(image).toContain(`/usr/local/bin/cscli version | grep -Fx '${buildVersion}'`)
+        const startup = await readFile(
+            resolve(import.meta.dir, '../../../../../.github/scripts/ci/appliance/startup.ts'),
+            'utf8',
+        )
+        expect(startup).toContain(buildVersion)
+
         const mod = await readFile(join(buildRoot, 'go.mod'), 'utf8')
         const sums = await readFile(join(buildRoot, 'go.sum'), 'utf8')
         for (const [module, version] of [
+            ['github.com/crowdsecurity/coraza/v3', 'v3.8.1-crowdsec.20261110'],
             ['google.golang.org/grpc', 'v1.85.0'],
             ['golang.org/x/crypto', 'v0.59.0'],
             ['golang.org/x/net', 'v0.63.0'],
@@ -106,7 +118,7 @@ describe('pinned pristine CrowdSec appliance rebuild', () => {
         expect(mod).toContain('github.com/mattn/go-sqlite3')
         expect(mod.match(/^replace .+$/gm)).toEqual([
             'replace golang.org/x/time => github.com/crowdsecurity/time v0.13.0-crowdsec.20250912',
-            'replace github.com/corazawaf/coraza/v3 => github.com/crowdsecurity/coraza/v3 v3.8.0-crowdsec.20261002',
+            'replace github.com/corazawaf/coraza/v3 => github.com/crowdsecurity/coraza/v3 v3.8.1-crowdsec.20261110',
         ])
         expect(workspace.match(/^replace .+$/gm)).toEqual(mod.match(/^replace .+$/gm))
         const managedConfigs = await Promise.all(
