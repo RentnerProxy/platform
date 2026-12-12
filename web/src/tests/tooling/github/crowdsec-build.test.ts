@@ -85,6 +85,11 @@ describe('pinned pristine CrowdSec appliance rebuild', () => {
         const buildVersion = 'version: v1.8.3-8a7a177463d6e2a4505eed6e83a624c68319edd7'
         expect(image).toContain(`/usr/local/bin/crowdsec -version | grep -Fx '${buildVersion}'`)
         expect(image).toContain(`/usr/local/bin/cscli version | grep -Fx '${buildVersion}'`)
+        const startup = await readFile(
+            resolve(import.meta.dir, '../../../../../.github/scripts/ci/appliance/startup.ts'),
+            'utf8',
+        )
+        expect(startup).toContain(buildVersion)
 
         const mod = await readFile(join(buildRoot, 'go.mod'), 'utf8')
         const sums = await readFile(join(buildRoot, 'go.sum'), 'utf8')
