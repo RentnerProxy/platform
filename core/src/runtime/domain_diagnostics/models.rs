@@ -89,12 +89,19 @@ pub(crate) enum Code {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+enum SkipReason {
+    TargetRestricted,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Stage {
     pub(crate) status: Status,
     pub(crate) code: Code,
     pub(crate) duration_ms: u32,
     pub(crate) addresses: Vec<String>,
     pub(crate) http_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<SkipReason>,
 }
 impl Stage {
     pub(super) fn new(status: Status, code: Code) -> Self {
@@ -104,10 +111,17 @@ impl Stage {
             duration_ms: 0,
             addresses: Vec::new(),
             http_status: None,
+            reason: None,
         }
     }
     pub(super) fn skipped() -> Self {
         Self::new(Status::Unknown, Code::Skipped)
+    }
+    pub(super) fn target_restricted() -> Self {
+        Self {
+            reason: Some(SkipReason::TargetRestricted),
+            ..Self::skipped()
+        }
     }
     pub(super) fn elapsed(mut self, start: tokio::time::Instant) -> Self {
         self.duration_ms = start.elapsed().as_millis().min(12_000) as u32;

@@ -1905,6 +1905,10 @@ async fn app_upstreams_require_nonlocal_unicast_addresses() {
         assert_eq!(validate_app_upstream(host).await, Some(false), "{host}");
     }
     let peer = "10.77.88.99".parse().unwrap();
+    assert_eq!(
+        app_upstream::access("backend.internal", &[]),
+        app_upstream::Access::Indeterminate
+    );
     assert!(app_upstream::allowed("backend.internal", &[peer]));
     assert!(!app_upstream::allowed(
         "backend.internal",
@@ -2111,7 +2115,12 @@ async fn exhausted_app_bucket_is_rate_limited_over_http_and_releases_everything(
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["stages"]["upstream"]["code"], "upstream_unreachable");
+    let upstream = &body["stages"]["upstream"];
+    assert_eq!(upstream["code"], "skipped");
+    assert_eq!(upstream["reason"], "targetRestricted");
+    assert_eq!(upstream["status"], "unknown");
+    assert_eq!(upstream["httpStatus"], Value::Null);
+    assert_eq!(upstream["addresses"], json!([]));
     assert_eq!(fixture.runtime.app_admission.available_global(), 128);
     assert_eq!(fixture.runtime.monitoring_admission.available_permits(), 64);
     assert!(
