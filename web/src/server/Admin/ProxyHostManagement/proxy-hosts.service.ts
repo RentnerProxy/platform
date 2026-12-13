@@ -1,5 +1,6 @@
 import { readResponseCacheSettingsMap } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import type { ProxyHostMutationSummary } from './Types/proxy-hosts.types.ts'
+import { readOwnedProxyHostPools } from './proxy-host-pool-ownership.server.ts'
 import { proxyHostSummaryColumns } from './proxy-hosts.storage.server.ts'
 import '@tanstack/react-start/server-only'
 import { tagsForHost } from '@/lib/HostTags/hostTags.ts'
@@ -140,6 +141,8 @@ export async function readProxyHostSummariesInTransaction(
         }
     }
 
+    // A rollback may have removed the pool without clearing its management claim.
+    const poolOwners = await readOwnedProxyHostPools(transaction, hostIds)
     const httpSettings = await readProxyHostHttpSettingsMap(transaction, hostIds)
     const responseCacheSettings = await readResponseCacheSettingsMap(transaction, hostIds)
     const registry = await readDiscoveryRegistry(transaction)
@@ -153,6 +156,7 @@ export async function readProxyHostSummariesInTransaction(
         result.push({
             ...summary,
             domains: summary.domains.toSorted(),
+            ...(poolOwners.has(summary.id) && { poolManaged: true as const }),
             responseCompression: httpSettings.get(summary.id)?.responseCompression ?? null,
             browserCache: httpSettings.get(summary.id)?.browserCache,
             ...(responseCacheSettings.has(summary.id)

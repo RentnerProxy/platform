@@ -2119,6 +2119,7 @@
                 "invalid_status_transition": "El host proxy ya está en ese estado. Actualiza la lista e inténtalo de nuevo.",
                 "invalid_input": "Revisa los valores del host proxy e inténtalo de nuevo.",
                 "discovery_managed": "Este host se administra mediante etiquetas de Docker. Desvincúlalo de Docker Discovery antes de editarlo o eliminarlo.",
+                "pool_app_managed": "Devuelve el grupo a Platform en Editar host antes de cambiar destinos o eliminar el host.",
                 "monitoring_handoff_open": "La monitorización de este host se está transfiriendo a una app. Elimina el host cuando termine la transferencia."
             },
             "validation": {
@@ -2318,6 +2319,15 @@
                 "invalid": "Usa 1–16 prefijos únicos como /assets/ y una duración de 1 a 3600 segundos."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Revisa la comprobación de estado activa en el editor de hosts de la plataforma antes de añadir o sustituir destinos. Puedes seguir reordenando o quitando destinos existentes aquí.",
+                "claimNotice": "Load Balancer gestionará este grupo. Devuélvelo a Platform en Editar host antes de desinstalar la aplicación.",
+                "claimSave": "Asumir el control y guardar",
+                "managedNotice": "Load Balancer gestiona este grupo. Puedes devolverlo aunque la aplicación esté detenida.",
+                "returnNotice": "¿Devolver el grupo de {{domains}} a Platform? Los destinos y la distribución del tráfico no cambiarán.",
+                "returnAction": "Devolver grupo a Platform",
+                "returnDirty": "Guarda o descarta los cambios del host antes de devolver el grupo a Platform.",
+                "returnConfirm": "Confirmar devolución",
+                "returned": "Platform vuelve a gestionar este grupo. Vuelve a abrir el host después de guardar los cambios.",
                 "title": "Destinos de origen",
                 "policy": "Selección de destinos",
                 "single": "Un solo destino",

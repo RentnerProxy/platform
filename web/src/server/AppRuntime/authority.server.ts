@@ -300,7 +300,7 @@ export async function lockAppRuntimeActor(transaction: AuthTransaction, userId: 
     return { user, roleIds }
 }
 
-async function resolveAppRuntimeSession(transaction: AuthTransaction, sessionId: string) {
+async function resolveLockedUserSession(transaction: AuthTransaction, sessionId: string) {
     const [sessionOwner] = await transaction
         .select({ userId: sessions.userId })
         .from(sessions)
@@ -319,7 +319,7 @@ async function resolveAppRuntimeSession(transaction: AuthTransaction, sessionId:
 
     const actor = await resolveActiveUserAccessInTransaction(transaction, session.userId)
     if (
-        !actor?.permissions.includes(PERMISSIONS.APP_ACCESS) ||
+        !actor ||
         (user.oidcProviderId !== null && !session.oidcProof) ||
         (session.oidcProof !== null &&
             !(await isOidcSessionValidInTransaction(
@@ -333,6 +333,25 @@ async function resolveAppRuntimeSession(transaction: AuthTransaction, sessionId:
         throw new AppRuntimeAuthorityError('unauthorized')
 
     return { actor, roleIds, session }
+}
+
+async function resolveAppRuntimeSession(transaction: AuthTransaction, sessionId: string) {
+    const subject = await resolveLockedUserSession(transaction, sessionId)
+    if (!subject.actor.permissions.includes(PERMISSIONS.APP_ACCESS))
+        throw new AppRuntimeAuthorityError('unauthorized')
+    return subject
+}
+
+// Native host recovery must keep working after the operator loses app access.
+// Do not expose role IDs or an app principal to the recovery action.
+export async function readHostRecoveryActorInTransaction(
+    transaction: AuthTransaction,
+    sessionId: string,
+) {
+    if (!uuidPattern.test(sessionId)) throw new AppRuntimeAuthorityError('unauthorized')
+    await lockAppRuntimeUserPolicy(transaction)
+    const { actor, session } = await resolveLockedUserSession(transaction, sessionId)
+    return { actor, session }
 }
 
 async function readAppPermissions(

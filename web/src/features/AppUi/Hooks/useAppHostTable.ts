@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 
 import { APP_HOST_TABLE } from '@/config/app-extensions.config.ts'
 import type { AppUiHostCell } from '@/lib/AppUi/contract.ts'
+import { HOST_POOL_EDITOR } from '@/lib/AppUi/host-pool-editor.ts'
 import { nativeText } from '@/lib/AppUi/native-presentation.ts'
 import type { ProxyHostSummary } from '@/lib/Admin/ProxyHostManagement/Types/proxy-hosts.types.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
@@ -88,6 +89,16 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
             for (const id of tables.get(app.installationId)?.ownedHostIds ?? [])
                 ownerNames.set(id, app.name)
         }
+        const managedHostIds = new Set(
+            hosts
+                .filter(({ appManaged, discovery }) => appManaged || discovery)
+                .map(({ id }) => id),
+        )
+        const poolEditorInstallations = new Set(
+            apps
+                .filter(({ appId }) => appId === HOST_POOL_EDITOR.appId)
+                .map(({ installationId }) => installationId),
+        )
         const actions = apps.flatMap((app) =>
             app.hostActions.map((action): AppHostTableAction => ({
                 key: `${app.installationId}:${action.id}`,
@@ -138,10 +149,16 @@ export default function useAppHostTable(hosts: readonly ProxyHostSummary[]): App
                 return cell ? format(cell) : { state: 'noData' }
             },
             actionsFor(hostId) {
-                return actions.filter((action) =>
-                    tables.get(action.installationId)?.coveredHostIds.includes(hostId),
+                return actions.filter(
+                    ({ actionId, installationId }) =>
+                        tables.get(installationId)?.coveredHostIds.includes(hostId) &&
+                        !(
+                            actionId === HOST_POOL_EDITOR.actionId &&
+                            poolEditorInstallations.has(installationId) &&
+                            managedHostIds.has(hostId)
+                        ),
                 )
             },
         }
-    }, [apps, locale, hostTables, isError, isPending, timeFormatter])
+    }, [apps, hosts, locale, hostTables, isError, isPending, timeFormatter])
 }

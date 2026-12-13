@@ -31,6 +31,8 @@ export interface ProxyHostSummary {
     readonly discovery?: { readonly state: 'managed' | 'orphaned' } | null
     /** Ownership on the platform. This listing never includes a private installation ID. */
     readonly appManaged?: true
+    /** Only the upstream pool is managed by Load Balancer. */
+    readonly poolManaged?: true
     readonly certificateJob?: CertificateJobSummary | null
     readonly id: string
     readonly domains: Array<string>

@@ -51,7 +51,7 @@ import { localizedActionFailure, throwLocalizedQueryError } from '@/server/Auth/
 import {
     createProxyHostInputSchema,
     proxyHostIdInputSchema,
-    updateProxyHostInputSchema,
+    updateProxyHostFormInputSchema,
 } from './validation.ts'
 
 function proxyHostActionFailure(error: unknown, fallback: string): AuthActionFailureResult {
@@ -61,6 +61,13 @@ function proxyHostActionFailure(error: unknown, fallback: string): AuthActionFai
         return { success: false, message: `admin.certificates.errors.${error.code}` }
     }
     if (error instanceof ProxyHostDomainError) {
+        if (error.code === 'configuration_conflict') {
+            setResponseStatus(409)
+            return {
+                success: false,
+                message: 'admin.proxyHosts.config.errors.configuration_conflict',
+            }
+        }
         setResponseStatus(
             error.code === 'proxy_host_not_found'
                 ? 404
@@ -151,7 +158,7 @@ export const createProxyHostHandler = createServerFn({ method: 'POST' })
     })
 
 export const updateProxyHostHandler = createServerFn({ method: 'POST' })
-    .validator(updateProxyHostInputSchema)
+    .validator(updateProxyHostFormInputSchema)
     .handler(async ({ data }): Promise<ProxyHostActionResult> => {
         try {
             await requirePermissionService(PERMISSIONS.PROXY_HOSTS_UPDATE)

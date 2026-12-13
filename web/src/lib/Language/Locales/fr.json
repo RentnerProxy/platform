@@ -2119,6 +2119,7 @@
                 "invalid_status_transition": "L’hôte proxy est déjà dans cet état. Actualisez la liste et réessayez.",
                 "invalid_input": "Vérifiez les valeurs de l’hôte proxy et réessayez.",
                 "discovery_managed": "Cet hôte est géré par les labels Docker. Détachez-le de Docker Discovery avant de le modifier ou de le supprimer.",
+                "pool_app_managed": "Rendez le groupe à Platform dans Modifier l’hôte avant de modifier les cibles ou de supprimer l’hôte.",
                 "monitoring_handoff_open": "La surveillance de cet hôte est en cours de transfert vers une app. Supprimez l’hôte une fois le transfert terminé."
             },
             "validation": {
@@ -2318,6 +2319,15 @@
                 "invalid": "Utilisez 1 à 16 préfixes uniques tels que /assets/ et une durée de 1 à 3600 secondes."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Vérifiez le contrôle de santé actif dans l’éditeur d’hôtes de la plateforme avant d’ajouter ou de remplacer des destinations. Vous pouvez toujours réordonner ou supprimer les destinations existantes ici.",
+                "claimNotice": "Load Balancer gérera ce groupe. Rendez-le à Platform dans Modifier l’hôte avant de désinstaller l’application.",
+                "claimSave": "Prendre en charge et enregistrer",
+                "managedNotice": "Load Balancer gère ce groupe. Vous pouvez le rendre même si l’application est arrêtée.",
+                "returnNotice": "Rendre la gestion du groupe de {{domains}} à Platform ? Les cibles et la répartition du trafic resteront identiques.",
+                "returnAction": "Rendre le groupe à Platform",
+                "returnDirty": "Enregistrez ou annulez les modifications de l’hôte avant de rendre le groupe à Platform.",
+                "returnConfirm": "Confirmer le transfert",
+                "returned": "Platform gère de nouveau ce groupe. Rouvrez l’hôte après avoir enregistré vos modifications.",
                 "title": "Cibles en amont",
                 "policy": "Sélection des cibles",
                 "single": "Cible unique",

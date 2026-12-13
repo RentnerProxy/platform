@@ -10,6 +10,7 @@ import AppUiFrame from '@/features/AppUi/AppUiFrame.tsx'
 import { useAppUiSlot } from '@/features/AppUi/AppUiProvider.tsx'
 import useProxyHostFormModalLogic from './Hooks/useProxyHostFormModalLogic.ts'
 import type { ProxyHostFormModalProps } from './Types/proxy-host-form.types.ts'
+import HostPoolManagementNotice from './Components/HostPoolManagementNotice.tsx'
 import ProxyHostSetupGuide from './Components/ProxyHostSetupGuide.tsx'
 import ProxyHostFormFields from './Components/ProxyHostFormFields.tsx'
 import ProxyHostFormModalFooter from './Components/ProxyHostFormModalFooter.tsx'
@@ -123,7 +124,38 @@ export default function ProxyHostFormModal(props: ProxyHostFormModalProps) {
                         handleNextGuideStep={handler.handleNextGuideStep}
                         handlePreviousGuideStep={handler.handlePreviousGuideStep}
                     />
+                    {hostId && props.proxyHost?.poolManaged && state.activeTab === 'general' ? (
+                        <form.Subscribe selector={(current) => current.isDirty}>
+                            {(dirty) => (
+                                <certificateRequestForm.Subscribe
+                                    selector={(current) => current.isDirty}
+                                >
+                                    {(certificateDirty) =>
+                                        dirty || certificateDirty || state.requestNewCertificate ? (
+                                            <output>
+                                                {t('admin.proxyHosts.upstreamPool.returnDirty')}
+                                            </output>
+                                        ) : (
+                                            <HostPoolManagementNotice
+                                                key={hostId}
+                                                hostId={hostId}
+                                                disabled={state.isPending}
+                                                onReturned={() => {
+                                                    if (
+                                                        !form.state.isDirty &&
+                                                        !certificateRequestForm.state.isDirty
+                                                    )
+                                                        props.onSuccess()
+                                                }}
+                                            />
+                                        )
+                                    }
+                                </certificateRequestForm.Subscribe>
+                            )}
+                        </form.Subscribe>
+                    ) : null}
                     <ProxyHostFormFields
+                        poolManaged={props.mode === 'edit' && props.proxyHost?.poolManaged}
                         certificateRequestForm={certificateRequestForm}
                         {...state}
                         form={form}

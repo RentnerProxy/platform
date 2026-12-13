@@ -31,6 +31,7 @@ import type {
     UpdateProxyHostInput,
 } from '@/features/Admin/ProxyHostManagement/Types/validation.types.ts'
 import { ProxyHostDomainError } from './proxy-hosts.errors.ts'
+import { assertProxyHostPoolEditable } from './proxy-host-pool-ownership.server.ts'
 import { normalizeUpstreamTlsSettings } from './upstream-tls.service.ts'
 import { assertDiscoveryHostEditable } from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
 import { validateTrustedCaAssignmentInTransaction } from '@/server/Admin/TrustedCaManagement/trusted-cas.service.ts'
@@ -331,6 +332,7 @@ export async function updateProxyHostInTransaction(
     actor: ProxyHostMutationActor,
     input: UpdateProxyHostInput,
     discoveryKey?: string,
+    poolInstallationId?: string,
 ): Promise<ProxyHostSummary> {
     const parsedInput = parseUpdateProxyHostInput(input)
     const domains = parsedInput.domains.toSorted()
@@ -351,6 +353,15 @@ export async function updateProxyHostInTransaction(
         throw new ProxyHostDomainError('proxy_host_not_found', 'Proxy host was not found.')
     }
 
+    if (
+        parsedInput.expectedUpdatedAt !== undefined &&
+        Date.parse(parsedInput.expectedUpdatedAt) !== proxyHost.updatedAt.getTime()
+    ) {
+        throw new ProxyHostDomainError(
+            'configuration_conflict',
+            'The host changed after the form was opened.',
+        )
+    }
     if (parsedInput.enabled !== proxyHost.enabled) {
         await authorizeProxyHostMutation(
             transaction,
@@ -370,6 +381,15 @@ export async function updateProxyHostInTransaction(
         : null
     const upstreamPool =
         parsedInput.upstreamPool === undefined ? existingUpstreamPool : parsedInput.upstreamPool
+    const poolChanged = JSON.stringify(upstreamPool) !== JSON.stringify(existingUpstreamPool)
+    if (
+        poolChanged ||
+        parsedInput.forwardHost !== proxyHost.forwardHost ||
+        parsedInput.forwardPort !== proxyHost.forwardPort ||
+        parsedInput.forwardScheme !== proxyHost.forwardScheme ||
+        poolInstallationId !== undefined
+    )
+        await assertProxyHostPoolEditable(transaction, proxyHost.id, poolInstallationId)
     const firstMember = upstreamPool?.members[0]
     if (
         firstMember &&
@@ -413,7 +433,7 @@ export async function updateProxyHostInTransaction(
         parsedInput.forwardScheme !== proxyHost.forwardScheme ||
         parsedInput.forwardHost !== proxyHost.forwardHost ||
         parsedInput.forwardPort !== proxyHost.forwardPort ||
-        JSON.stringify(upstreamPool) !== JSON.stringify(existingUpstreamPool) ||
+        poolChanged ||
         JSON.stringify(previousDomains.map(({ domain }) => domain).toSorted()) !==
             JSON.stringify(domains) ||
         (parsedInput.forwardScheme === 'https' &&
@@ -574,6 +594,7 @@ export async function deleteProxyHostInTransaction(
     await authorizeProxyHostMutation(transaction, actor, PERMISSIONS.PROXY_HOSTS_DELETE)
     const host = await loadProxyHostForUpdate(transaction, proxyHostId)
     if (!host) throw new ProxyHostDomainError('proxy_host_not_found', 'Proxy host was not found.')
+    await assertProxyHostPoolEditable(transaction, host.id)
     await writeProxyHostHttpSettings(transaction, host.id, {})
     await writeResponseCacheSettings(transaction, host.id, null)
     await assertDiscoveryHostEditable(transaction, host.id)

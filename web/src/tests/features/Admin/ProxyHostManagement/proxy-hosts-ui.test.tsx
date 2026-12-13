@@ -1979,6 +1979,7 @@ describe('proxy host upstream pools', () => {
         await waitFor(() => updateProxyHostHandlerMock.mock.calls.length === 1)
         expect(updateProxyHostHandlerMock).toHaveBeenCalledWith({
             data: expect.objectContaining({
+                expectedUpdatedAt: expect.any(String),
                 forwardHost: 'edited.internal',
                 forwardPort: 9092,
                 upstreamPool: {

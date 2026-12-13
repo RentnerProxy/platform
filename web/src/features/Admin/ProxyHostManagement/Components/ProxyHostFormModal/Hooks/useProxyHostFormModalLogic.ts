@@ -175,17 +175,22 @@ export default function useProxyHostFormModalLogic({
             }
             if (isCreate) return createProxyHostHandler({ data: submittedData })
             if (!proxyHost) throw new Error('admin.proxyHosts.errors.proxy_host_not_found')
+            const update = {
+                ...submittedData,
+                proxyHostId: proxyHost.id,
+                expectedUpdatedAt: proxyHost.updatedAt.toISOString(),
+            }
             if (request) {
                 return updateProxyHostWithCertificateHandler({
                     data: {
                         idempotencyKey: certificateJobIdempotencyKey,
-                        host: { ...submittedData, proxyHostId: proxyHost.id },
+                        host: update,
                         request,
                     },
                 })
             }
             return updateProxyHostHandler({
-                data: { ...submittedData, proxyHostId: proxyHost.id },
+                data: update,
             })
         },
         onSuccess: async (result) => {

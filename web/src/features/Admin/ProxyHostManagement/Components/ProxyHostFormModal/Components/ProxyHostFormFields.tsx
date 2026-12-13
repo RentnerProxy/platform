@@ -14,6 +14,7 @@ export default function ProxyHostFormFields(props: ProxyHostFormFieldsProps) {
         <>
             <ProxyHostFormPanel activeTab={activeTab} tab="general" formId={formId}>
                 <ProxyHostBaseFields
+                    poolManaged={props.poolManaged}
                     form={form}
                     formId={formId}
                     isPending={isPending}
