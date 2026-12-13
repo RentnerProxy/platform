@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { waitForSmoke } from '../../../../scripts/smoke/wait.ts'
+import type { z } from 'zod'
 import { PORTABLE_APP_BACKUP_VERSION } from '../../../../web/src/config/compatibility.config.ts'
 import {
     catalogInstallInputSchema,
@@ -22,9 +23,14 @@ import {
     grantDraftComplete,
 } from '../../../../web/src/lib/AppCatalog/grantApproval.ts'
 import {
+    monitoringDomain,
+    monitoringPort,
+    monitoringStandbyPort,
     pinnedMonitoringRelease,
+    readStoppedMonitoringState,
     seedLegacyMonitoring,
     verifyMonitoringHandoff,
+    verifyRestoredMonitoringHistory,
 } from './app-monitoring-handoff.ts'
 
 const appId = 'rentnerproxy.monitoring'
@@ -230,11 +236,57 @@ function approveMonitoring({ grants, permissionKeys }: CatalogSnapshot['entries'
     return grantApproval(draft)
 }
 
+async function executeMonitoringLifecycle(
+    container: string,
+    request: z.infer<typeof catalogLifecycleInputSchema>,
+) {
+    const response = await postAppUi(container, '/v1/catalog/lifecycle', request)
+    assert.equal(response.status, 202, request.action + ' ' + JSON.stringify(response.body))
+    assert.equal(catalogLifecycleSchema.parse(response.body).status, 'pending')
+    await waitFor('Monitoring lifecycle action ' + request.action, 120_000, async () => {
+        const { lifecycle } = await snapshot(container)
+        if (!lifecycle) return false
+        assert.equal(lifecycle.action, request.action)
+        assert.equal(lifecycle.installationId, request.installationId)
+        assert.notEqual(lifecycle.status, 'failed', JSON.stringify(lifecycle))
+        return lifecycle.status === 'succeeded'
+    })
+}
+
+function expectedRelease(installation: CatalogSnapshot['installations'][number]) {
+    const { generation, version, archiveSha256 } = installation
+    return { generation, version, archiveSha256 }
+}
+
+async function currentInstallation(container: string, installationId: string) {
+    const entry = (await snapshot(container)).installations.find(
+        (installation) => installation.installationId === installationId,
+    )
+    assert.ok(entry, 'the original installation identity is retained')
+    return entry
+}
+
+async function readyCatalog(container: string) {
+    let catalogState: CatalogSnapshot | undefined
+    await waitFor('the signed app catalog', 240_000, async () => {
+        catalogState = await snapshot(container)
+        return catalogState.state === 'ready'
+    })
+    assert.ok(catalogState)
+    return catalogState
+}
+
 async function updateMonitoring(
     container: string,
-    installation: CatalogSnapshot['installations'][number],
-    entries: CatalogSnapshot['entries'],
+    previous: CatalogSnapshot['installations'][number],
 ) {
+    const { entries, installations } = await readyCatalog(container)
+    const installation = installations.find(
+        (entry) => entry.installationId === previous.installationId,
+    )
+    assert.ok(installation)
+    assert.equal(installation.state, 'running')
+    assert.deepEqual(expectedRelease(installation), expectedRelease(previous))
     const { installationId, generation, version, archiveSha256, update: target } = installation
     assert.ok(target, 'the manager offers a compatible Monitoring update')
     const targetRelease = entries.find(
@@ -252,23 +304,234 @@ async function updateMonitoring(
         target,
         ...(installation.updateRequiresApproval && { approval: approveMonitoring(targetRelease) }),
     })
-    const response = await postAppUi(container, '/v1/catalog/lifecycle', request)
-    assert.equal(response.status, 202, JSON.stringify(response.body))
-    assert.equal(catalogLifecycleSchema.parse(response.body).status, 'pending')
-    await waitFor('the signed Monitoring update', 120_000, async () => {
-        const { lifecycle } = await snapshot(container)
-        if (!lifecycle) return false
-        assert.equal(lifecycle.action, 'update')
-        assert.equal(lifecycle.installationId, installationId)
-        assert.notEqual(lifecycle.status, 'failed', JSON.stringify(lifecycle))
-        return lifecycle.status === 'succeeded'
-    })
+    await executeMonitoringLifecycle(container, request)
     assert.deepEqual(await runningRelease(container, installationId), { appId, ...target })
     const updated = (await snapshot(container)).installations.find(
         (entry) => entry.installationId === installationId,
     )
     assert.ok(updated && updated.generation > generation, 'the update starts a new generation')
     return { target, updatedGeneration: updated.generation }
+}
+
+async function exerciseMonitoringLifecycle(
+    container: string,
+    installationId: string,
+    uid: number,
+    fixture: Awaited<ReturnType<typeof seedLegacyMonitoring>>,
+    verifyGeneration: Awaited<ReturnType<typeof verifyMonitoringHandoff>>,
+) {
+    const installation = await currentInstallation(container, installationId)
+    await executeMonitoringLifecycle(container, {
+        action: 'deactivate',
+        installationId,
+        expected: expectedRelease(installation),
+    })
+    const disabled = await currentInstallation(container, installationId)
+    assert.equal(disabled.state, 'disabled')
+    const sql = (database: string, statement: string) => psql(container, database, statement)
+    const stoppedState = () =>
+        readStoppedMonitoringState(sql, installationId, uid, fixture.policyId)
+    await sql(
+        'rp_app_' + uid,
+        `UPDATE app.host_check_policies SET next_check_at = clock_timestamp()
+         WHERE id = '${fixture.policyId}';`,
+    )
+    const saved = await stoppedState()
+    await verifyProxyAndDiagnostics(container, sql, fixture.hostId)
+    assert.equal(
+        await stoppedState(),
+        saved,
+        'proxy health and diagnostics run without Monitoring jobs',
+    )
+
+    await executeMonitoringLifecycle(container, {
+        action: 'uninstall',
+        installationId,
+        expected: expectedRelease(disabled),
+        confirmedProviderDependencies: ['monitoring'],
+    })
+    const removed = await currentInstallation(container, installationId)
+    assert.equal(removed.state, 'removed')
+    assert.equal(await stoppedState(), saved, 'uninstall retains the exact policy and observations')
+    assert.equal(
+        await proxyReply(container),
+        'monitoring-standby',
+        'proxy still serves after uninstall',
+    )
+
+    const { version, archiveSha256 } = installation
+    const listing = await readyCatalog(container)
+    const retained = listing.installations.find((entry) => entry.installationId === installationId)
+    assert.ok(retained)
+    assert.equal(retained.state, 'removed')
+    assert.deepEqual(expectedRelease(retained), expectedRelease(removed))
+    const release = listing.entries.find(
+        (entry) =>
+            entry.appId === appId &&
+            entry.version === version &&
+            entry.archiveSha256 === archiveSha256 &&
+            entry.availability === 'available',
+    )
+    assert.ok(release, 'the removed Monitoring release is available for reinstall')
+    await executeMonitoringLifecycle(container, {
+        action: 'reinstall',
+        installationId,
+        expected: expectedRelease(removed),
+        target: { version, archiveSha256 },
+        approval: approveMonitoring(release),
+    })
+    assert.deepEqual(await runningRelease(container, installationId), {
+        appId,
+        version,
+        archiveSha256,
+    })
+    const reinstalled = await currentInstallation(container, installationId)
+    assert.ok(reinstalled.generation > installation.generation)
+    await verifyGeneration(reinstalled.generation, true)
+}
+
+async function proxyReply(container: string) {
+    return docker([
+        'exec',
+        container,
+        'curl',
+        '--disable',
+        '--silent',
+        '--show-error',
+        '--max-time',
+        '3',
+        '--header',
+        'Host: ' + monitoringDomain,
+        'http://127.0.0.1:8080/',
+    ])
+}
+
+async function monitoringController(container: string, path: string, body?: unknown) {
+    return JSON.parse(
+        await docker([
+            'exec',
+            '--user',
+            '10001:10001',
+            container,
+            'bun',
+            '--no-env-file',
+            '-e',
+            `const token = (await Bun.file('/run/rentnerproxy/controller-token/value').text()).trim();
+            const headers = {authorization: 'Bearer ' + token, 'content-type': 'application/json'};
+            const body = ${JSON.stringify(body === undefined ? null : JSON.stringify(body))};
+            const response = await fetch('http://127.0.0.1:8081/internal/v1' + ${JSON.stringify(path)}, {
+                headers, signal: AbortSignal.timeout(6000),
+                ...(body === null ? {} : {method: 'POST', body}),
+            });
+            process.stdout.write(JSON.stringify({status: response.status, body: await response.json()}));`,
+        ]),
+    ) as { status: number; body: unknown }
+}
+
+async function verifyProxyAndDiagnostics(
+    container: string,
+    sql: (database: string, statement: string) => Promise<string>,
+    hostId: string,
+) {
+    // Serve two loopback backends inside the disposable appliance. Caddy alone switches backends
+    // when the primary's health endpoint fails. Compose teardown stops the fixture processes.
+    await docker([
+        'exec',
+        '--detach',
+        '--user',
+        webUser,
+        container,
+        'bun',
+        '--no-env-file',
+        '-e',
+        `let healthy = true;
+        Bun.serve({ hostname: '127.0.0.1', port: ${monitoringPort}, fetch(request) {
+            switch (new URL(request.url).pathname) {
+                case '/health': return new Response(null, {status: healthy ? 200 : 503});
+                case '/fail-primary': healthy = false; return new Response('failed');
+                default: return new Response('monitoring-primary');
+            }
+        } });
+        Bun.serve({ hostname: '127.0.0.1', port: ${monitoringStandbyPort}, fetch(request) {
+            return new URL(request.url).pathname === '/health' ? new Response(null) :
+                new Response('monitoring-standby');
+        } });`,
+    ])
+    const pool = {
+        policy: 'first',
+        members: [monitoringPort, monitoringStandbyPort].map((port) => ({
+            host: '127.0.0.1',
+            port,
+        })),
+        failover: {
+            active: {
+                path: '/health',
+                intervalSeconds: 5,
+                timeoutSeconds: 1,
+                fails: 2,
+                passes: 2,
+                expectedStatus: 200,
+            },
+        },
+    }
+    await sql(
+        'rentnerproxy',
+        `UPDATE rentnerproxy.proxy_hosts
+         SET upstream_pool = '${JSON.stringify(pool)}'::jsonb WHERE id = '${hostId}';`,
+    )
+    // The existing one-member route can already serve the primary, so wait for the full
+    // pool to reach the running controller before starting the failover check.
+    await waitFor('the active Monitoring fixture upstream pool', 95_000, async () => {
+        const { status, body } = await monitoringController(
+            container,
+            `/proxy/hosts/${hostId}/upstreams`,
+        )
+        return status === 200 && (body as { members?: unknown[] }).members?.length === 2
+    })
+    await waitFor(
+        'the primary proxy route with Monitoring disabled',
+        15_000,
+        async () => (await proxyReply(container)) === 'monitoring-primary',
+    )
+
+    const runtime = await monitoringController(container, '/proxy/status')
+    assert.equal(runtime.status, 200)
+    const { activeRevision } = runtime.body as { activeRevision: string }
+    assert.match(activeRevision, /^sha256:[a-f0-9]{64}$/u)
+    const diagnostic = await monitoringController(container, '/diagnostics/domain', {
+        hostType: 'proxy',
+        hostId,
+        domain: monitoringDomain,
+        expectedRevision: activeRevision,
+        upstreamOnly: true,
+        timeoutMs: 2000,
+    })
+    assert.equal(diagnostic.status, 200)
+    assert.partialDeepStrictEqual(diagnostic.body, {
+        stages: {
+            configuration: { code: 'configuration_active' },
+            upstream: { code: 'upstream_responded' },
+        },
+    })
+    assert.equal(
+        await docker([
+            'exec',
+            container,
+            'curl',
+            '--disable',
+            '--silent',
+            '--show-error',
+            '--max-time',
+            '3',
+            `http://127.0.0.1:${monitoringPort}/fail-primary`,
+        ]),
+        'failed',
+    )
+    await waitFor(
+        'Caddy failover while Monitoring is disabled',
+        30_000,
+        async () => (await proxyReply(container)) === 'monitoring-standby',
+    )
 }
 
 const psql = (container: string, database: string, sql: string) =>
@@ -326,18 +589,14 @@ try {
     // Install signed Monitoring from the live catalog using the normal grant approval contract.
     await source.compose(['up', '--detach'], 300_000)
     let container = await healthyAppliance(source)
-    let catalogState: CatalogSnapshot | undefined
-    await waitFor('the signed app catalog', 240_000, async () => {
-        catalogState = await snapshot(container)
-        return catalogState.state === 'ready'
-    })
+    const catalogState = await readyCatalog(container)
     const selectedRelease = handoffOnly
-        ? pinnedMonitoringRelease(catalogState!.entries, platform)
-        : newestRelease(catalogState!.entries)
+        ? pinnedMonitoringRelease(catalogState.entries, platform)
+        : newestRelease(catalogState.entries)
     const { version, archiveSha256 } = selectedRelease
     const release = { appId, version, archiveSha256 }
     const sourceSql = (database: string, statement: string) => psql(container, database, statement)
-    const legacy = handoffOnly ? await seedLegacyMonitoring(sourceSql) : null
+    const legacy = await seedLegacyMonitoring(sourceSql)
     // Choose the same dynamic grants the Owner can approve in the catalog.
     const request = catalogInstallInputSchema.parse({
         ...release,
@@ -361,28 +620,31 @@ try {
     )
     const uid = Number(/^rp_app_(\d+)$/u.exec(databases)?.[1])
     assert.ok(Number.isSafeInteger(uid), 'Monitoring has exactly one app database')
-    if (legacy) {
-        const liveCatalog = await snapshot(container)
-        const installation = liveCatalog.installations.find(
-            (entry) => entry.installationId === installationId,
-        )
-        assert.ok(installation)
-        const verifyUpdatedGeneration = await verifyMonitoringHandoff(
-            sourceSql,
-            (path, body) => postAppUi(container, path, body),
-            waitFor,
-            legacy,
-            installationId,
-            installation.generation,
-            uid,
-            publicOrigin,
-        )
-        const { target, updatedGeneration } = await updateMonitoring(
-            container,
-            installation,
-            liveCatalog.entries,
-        )
+    const liveCatalog = await snapshot(container)
+    const installation = liveCatalog.installations.find(
+        (entry) => entry.installationId === installationId,
+    )
+    assert.ok(installation)
+    const verifyUpdatedGeneration = await verifyMonitoringHandoff(
+        sourceSql,
+        (path, body) => postAppUi(container, path, body),
+        waitFor,
+        legacy,
+        installationId,
+        installation.generation,
+        uid,
+        publicOrigin,
+    )
+    if (handoffOnly) {
+        const { target, updatedGeneration } = await updateMonitoring(container, installation)
         await verifyUpdatedGeneration(updatedGeneration)
+        await exerciseMonitoringLifecycle(
+            container,
+            installationId,
+            uid,
+            legacy,
+            verifyUpdatedGeneration,
+        )
         await mkdir(output, { recursive: true })
         await writeFile(
             join(output, 'monitoring-handoff.json'),
@@ -396,6 +658,9 @@ try {
                     historyPreservedAfterUpdate: true,
                     exclusiveOwnership: true,
                     permissionsVerified: true,
+                    disabledAndRemovedDataPreserved: true,
+                    proxyDiagnosticsAndFailoverWhileDisabled: true,
+                    signedReinstallPreservedHistory: true,
                 },
                 null,
                 4,
@@ -414,6 +679,7 @@ try {
             installationId,
             uid,
             release,
+            legacy,
             output,
         )
     }
@@ -441,6 +707,7 @@ async function exerciseOfflineRestore(
     installationId: string,
     uid: number,
     release: Awaited<ReturnType<typeof runningRelease>>,
+    fixture: Awaited<ReturnType<typeof seedLegacyMonitoring>>,
     outputDirectory: string,
 ) {
     await psql(
@@ -450,6 +717,18 @@ async function exerciseOfflineRestore(
             'CREATE TABLE app.offline_restore_probe (id integer PRIMARY KEY, note text NOT NULL); ' +
             "INSERT INTO app.offline_restore_probe VALUES (1, 'captured');",
     )
+
+    const verifyOfflineHistory = async () => {
+        const { generation } = await currentInstallation(container, installationId)
+        await verifyRestoredMonitoringHistory(
+            (database, statement) => psql(container, database, statement),
+            (path, body) => postAppUi(container, path, body),
+            fixture,
+            installationId,
+            generation,
+            publicOrigin,
+        )
+    }
 
     // The operator backup quiesces the running appliance and restarts it.
     const backups = join(root, 'backups')
@@ -492,6 +771,7 @@ async function exerciseOfflineRestore(
     )
     assert.deepEqual(await runningRelease(container, installationId), release)
     assert.equal(await probeNotes(container, uid), 'captured')
+    await verifyOfflineHistory()
     console.log('Monitoring ' + release.version + ' restored and running without a network')
 
     // Restoring again replaces the installed app, its data and database in place.
@@ -503,6 +783,7 @@ async function exerciseOfflineRestore(
     container = await restore(offline, backup)
     assert.deepEqual(await runningRelease(container, installationId), release)
     assert.equal(await probeNotes(container, uid), 'captured')
+    await verifyOfflineHistory()
     console.log('Monitoring ' + release.version + ' replaced in place without a network')
 
     await mkdir(outputDirectory, { recursive: true })
@@ -515,6 +796,7 @@ async function exerciseOfflineRestore(
                 backupVersion: metadata.version,
                 restoredWithoutNetwork: true,
                 replacedInPlace: true,
+                restoredMonitoringHistoryServed: true,
                 laterWritesRemoved: true,
             },
             null,
