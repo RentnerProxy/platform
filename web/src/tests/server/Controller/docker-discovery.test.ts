@@ -10,6 +10,60 @@ const snapshot: DockerDiscoverySnapshot = {
     candidates: [],
 }
 
+test('only bounded, typed observation facts can leave the private Docker controller', async () => {
+    const signal = new AbortController().signal
+    const fact = {
+        containerId: 'a'.repeat(64),
+        source: { kind: 'label', value: 'proxy' },
+        domains: null,
+        scheme: 'http',
+        port: 'ambiguous',
+        network: 'missing_address',
+        target: null,
+        running: true,
+        paused: false,
+        restarting: false,
+        unsupportedLabel: true,
+        unsupportedOrchestrator: false,
+        certificate: 'invalid',
+        accessPolicy: 'valid',
+        tlsServerName: 'absent',
+    } as const
+    const value = {
+        cursor: { runtimeId: 'f'.repeat(32), generation: 1 },
+        configuration: {
+            version: 1 as const,
+            revision: 3,
+            settings: { enabled: true, endpoint: 'http://docker:2375' },
+        },
+        facts: [fact],
+    }
+    const controller = createDockerDiscoveryController(async (path, options) => {
+        expect(path).toBe('/internal/v1/discovery/docker/observations')
+        expect(options).toMatchObject({
+            privileged: true,
+            confidential: true,
+            responseLimit: 1048576,
+            signal,
+        })
+        return value
+    })
+    expect(await controller.observations(signal)).toEqual(value)
+    const invalid = [
+        [{ ...fact, labels: { password: 'synthetic' } }],
+        [{ ...fact, certificate: 'private' }],
+        [{ ...fact, source: { kind: 'name', value: '../secret' } }],
+        [{ ...fact, accessPolicy: undefined }],
+        Array.from({ length: 257 }, () => fact),
+    ]
+    await Promise.all(
+        invalid.map(async (facts) => {
+            const rejected = createDockerDiscoveryController(async () => ({ ...value, facts }))
+            await expect(rejected.observations(signal)).rejects.toThrow('controller_unavailable')
+        }),
+    )
+})
+
 test('endpoint inspection is a bounded confidential POST with strictly redacted candidates', async () => {
     const controller = createDockerDiscoveryController(async (path, options) => {
         expect(path).toBe('/internal/v1/discovery/docker/inspect')

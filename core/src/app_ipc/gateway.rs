@@ -621,7 +621,9 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
         (method, uri.path()),
         (
             HttpMethod::Get,
-            "/platform/v1/docker-inventory" | "/platform/v1/docker-discovery/plan"
+            "/platform/v1/docker-inventory"
+                | "/platform/v1/docker-discovery/plan"
+                | "/platform/v1/docker-discovery/observations"
         ) | (HttpMethod::Post, "/platform/v1/docker-discovery/apply")
     ) {
         return Ok(Operation {
@@ -644,11 +646,17 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
 fn discovery_control_only_accepts_the_exact_methods_and_paths() {
     let plan = "/platform/v1/docker-discovery/plan";
     let apply = "/platform/v1/docker-discovery/apply";
-    let read = Request::get(plan).body(()).unwrap();
-    assert!(matches!(
-        operation(&read),
-        Ok(Operation { json: false, .. })
-    ));
+    let observations = "/platform/v1/docker-discovery/observations";
+    for path in [plan, observations] {
+        let read = Request::get(path).body(()).unwrap();
+        assert!(matches!(
+            operation(&read),
+            Ok(Operation {
+                json: false,
+                events: false
+            })
+        ));
+    }
     let write = Request::post(apply).body(()).unwrap();
     assert!(matches!(
         operation(&write),
@@ -657,6 +665,9 @@ fn discovery_control_only_accepts_the_exact_methods_and_paths() {
     for request in [
         Request::get(apply),
         Request::post(plan),
+        Request::post(observations),
+        Request::get(format!("{observations}/")),
+        Request::get(format!("{observations}?cursor=other")),
         Request::post(format!("{apply}/")),
         Request::get(format!("{plan}?id=other")),
     ] {

@@ -12,6 +12,7 @@ import type {
     DockerDiscoverySaveRequest,
 } from './Types/docker-discovery.types.ts'
 import { controllerRequest } from './transport.server.ts'
+import { discoveryFactsSchema } from './docker-observations.ts'
 import type { DockerDiscoveryCursor } from '@/lib/DockerDiscovery/Types/docker-discovery.types.ts'
 
 function decode(value: unknown) {
@@ -54,6 +55,15 @@ export function createDockerDiscoveryController(
                     ...(signal ? { signal } : {}),
                 }),
             )
+        },
+        async observations(signal: AbortSignal) {
+            const value = await request('/internal/v1/discovery/docker/observations', {
+                ...options,
+                signal,
+            })
+            const parsed = discoveryFactsSchema.safeParse(value)
+            if (!parsed.success) throw new DockerDiscoveryError('controller_unavailable')
+            return parsed.data
         },
         async watch(cursor: DockerDiscoveryCursor | null, signal: AbortSignal) {
             const query =

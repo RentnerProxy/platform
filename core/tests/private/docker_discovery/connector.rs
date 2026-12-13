@@ -42,6 +42,7 @@ struct Fixture {
     missing_inspect: AtomicBool,
     fail_inspect: AtomicBool,
     response_mode: AtomicU8,
+    inspect_opt_out: AtomicBool,
 }
 async fn response(State(state): State<Arc<Fixture>>, request: Request) -> Response {
     let path = request.uri().path();
@@ -92,7 +93,13 @@ async fn response(State(state): State<Arc<Fixture>>, request: Request) -> Respon
         .iter()
         .find(|value| path == format!("/v1.47/containers/{}/json", value["Id"].as_str().unwrap()));
     match value {
-        Some(value) => axum::Json(value.clone()).into_response(),
+        Some(value) => {
+            let mut value = value.clone();
+            if state.inspect_opt_out.load(Ordering::SeqCst) && path.contains(&"d".repeat(64)) {
+                value["Config"]["Labels"][labels::ENABLE] = json!("false");
+            }
+            axum::Json(value).into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -239,21 +246,32 @@ async fn connector_uses_only_filtered_get_reads_and_sorts_complete_inventory() {
         .as_object_mut()
         .unwrap()
         .remove(labels::ENABLE);
-    *fixture.containers.lock().await = vec![container('b'), opted_out, container('a')];
+    *fixture.containers.lock().await =
+        vec![container('b'), opted_out, container('d'), container('a')];
+    fixture.inspect_opt_out.store(true, Ordering::SeqCst);
     let docker = client::Docker::new(&endpoint).unwrap();
-    let result = docker.inventory().await.unwrap();
-    assert_eq!(
+    let scan = docker.scan().await.unwrap();
+    let result = scan.candidates;
+    let facts = scan.facts.unwrap();
+    for ids in [
         result.iter().map(|v| &v.container_id).collect::<Vec<_>>(),
-        [&"a".repeat(64), &"b".repeat(64)]
-    );
+        facts.iter().map(|v| &v.container_id).collect::<Vec<_>>(),
+    ] {
+        assert_eq!(ids, [&"a".repeat(64), &"b".repeat(64)]);
+    }
     assert!(
         result
             .iter()
             .all(|v| v.issues == [models::Issue::DomainConflict])
     );
     let requests = fixture.requests.lock().await;
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert!(requests.iter().all(|(method, _)| method == "GET"));
+    assert!(
+        requests
+            .iter()
+            .any(|(_, path)| path.contains(&"d".repeat(64)))
+    );
     assert!(requests[0].1.contains("all=1&filters="));
     assert!(
         !requests
