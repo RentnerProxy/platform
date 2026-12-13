@@ -70,10 +70,16 @@ async function admit(
     }
 }
 
-async function observation(transaction: AuthTransaction, signal: AbortSignal) {
+async function observation(
+    transaction: AuthTransaction,
+    signal: AbortSignal,
+    includeFacts = false,
+) {
     const registry = await readDiscoveryRegistry(transaction)
     if (!discoverySyncEnabled(registry) || !registry.actorUserId) return null
-    const snapshot = await dockerDiscoveryController.status(signal)
+    const scan = includeFacts ? await dockerDiscoveryController.watch(null, signal) : null
+    const snapshot = scan ? scan.snapshot : await dockerDiscoveryController.status(signal)
+    if (!snapshot) throw new AppRuntimeAuthorityError('conflict')
     const endpoint = snapshot.configuration.settings.endpoint
     if (
         !endpoint ||
@@ -85,7 +91,22 @@ async function observation(transaction: AuthTransaction, signal: AbortSignal) {
         discoveryEndpointHash(endpoint) !== registry.endpointHash
     )
         return null
-    return { registry, snapshot, endpoint }
+    if (!scan) return { registry, snapshot, endpoint, facts: null }
+
+    // Both replies describe the same complete in-memory scan. Never mix a new
+    // connector, a stale inventory or an observation from a previous controller.
+    const { cursor, configuration, facts } = await dockerDiscoveryController.observations(signal)
+    if (
+        cursor.runtimeId !== scan.cursor.runtimeId ||
+        cursor.generation !== scan.cursor.generation ||
+        configuration.revision !== snapshot.configuration.revision ||
+        !configuration.settings.enabled ||
+        configuration.settings.endpoint !== endpoint ||
+        facts.length !== snapshot.candidates.length ||
+        facts.some((fact, index) => fact.containerId !== snapshot.candidates[index]?.containerId)
+    )
+        throw new AppRuntimeAuthorityError('conflict')
+    return { registry, snapshot, endpoint, facts }
 }
 
 /** Rehydrate the installation's complete binding ledger and only the eligible source identities. */
@@ -93,23 +114,41 @@ export async function discoveryPlanInTransaction(
     transaction: AuthTransaction,
     credentials: AppRuntimeCredentials,
     signal: AbortSignal,
+    view: 'plan' | 'observations' = 'plan',
 ) {
     const authority = await admit(transaction, credentials, false)
-    const current = await observation(transaction, signal)
+    const current = await observation(transaction, signal, view === 'observations')
     authority.assertLive()
     if (!current) return { state: 'paused', digest: authority.digest }
     const { registry, snapshot, endpoint } = current
     const { plan, pending } = await prepareDiscoveryCycle(transaction, registry, snapshot)
     authority.assertLive()
-    return {
-        state: 'active',
+    const binding = {
+        state: 'active' as const,
         digest: authority.digest,
         connectionId: APP_DOCKER_CONNECTION_ID,
         connectorRevision: snapshot.configuration.revision,
         endpointHash: registry.endpointHash,
-        endpointKind: endpoint.startsWith('unix:') ? 'unix' : 'origin',
         revision: registry.revision,
         previewToken: authority.token(plan.previewToken),
+    }
+    if (current.facts) {
+        // Tuples give both languages a single byte representation, independent of
+        // object field order. The provider cannot choose references or host fields.
+        const candidateDigest = discoveryHash(
+            snapshot.candidates.map(({ containerId, sourceId, domains, target, issues }) => [
+                containerId,
+                sourceId,
+                domains,
+                target && [target.scheme, target.address, target.port, target.network],
+                issues,
+            ]),
+        )
+        return { ...binding, version: 1, candidateDigest, facts: current.facts }
+    }
+    return {
+        ...binding,
+        endpointKind: endpoint.startsWith('unix:') ? 'unix' : 'origin',
         bindings: discoveryBindings(registry),
         candidates: plan.changes.map(({ key, candidate, host }) => ({
             key,

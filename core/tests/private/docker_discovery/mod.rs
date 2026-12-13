@@ -1,5 +1,6 @@
 mod changes;
 mod connector;
+mod observations;
 mod validation;
 
 use super::*;
@@ -31,6 +32,12 @@ fn container(id: char) -> Value {
 }
 fn candidate(value: Value) -> models::Candidate {
     labels::candidate(serde_json::from_value(value).unwrap()).unwrap()
+}
+fn legacy_scan(candidates: Vec<models::Candidate>) -> models::Scan {
+    models::Scan {
+        candidates,
+        facts: Ok(Vec::new()),
+    }
 }
 fn save(endpoint: Option<String>, enabled: bool, revision: u32) -> models::Save {
     models::Save {

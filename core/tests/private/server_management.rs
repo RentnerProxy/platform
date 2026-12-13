@@ -131,6 +131,7 @@ async fn management_routes_authenticate_before_parsing_or_reading_state() {
         ("POST", "/internal/v1/dns/connections/test"),
         ("POST", "/internal/v1/dns/connections/references/validate"),
         ("GET", "/internal/v1/discovery/docker/status"),
+        ("GET", "/internal/v1/discovery/docker/observations"),
         (
             "GET",
             "/internal/v1/discovery/docker/watch?generation=invalid",
@@ -162,6 +163,7 @@ async fn management_routes_authenticate_before_parsing_or_reading_state() {
         "/internal/v1/ddns/status",
         "/internal/v1/discovery/docker/status",
         "/internal/v1/discovery/docker/watch",
+        "/internal/v1/discovery/docker/observations",
         "/internal/v1/crowdsec/status",
         "/internal/v1/proxy/access-logs",
     ] {

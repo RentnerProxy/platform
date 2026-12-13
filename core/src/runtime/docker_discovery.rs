@@ -14,7 +14,7 @@ use std::{
     },
 };
 use tokio::{
-    sync::{Mutex, Notify, Semaphore, watch},
+    sync::{Mutex, MutexGuard, Notify, Semaphore, watch},
     task::JoinHandle,
 };
 
@@ -23,12 +23,17 @@ pub(crate) struct Discovery {
     path: PathBuf,
     io: Arc<Mutex<()>>,
     inspection: Mutex<()>,
-    snapshot: Mutex<Snapshot>,
+    snapshot: Mutex<Publication>,
     changes: watch::Sender<Option<models::Cursor>>,
     subscribers: Semaphore,
     wake: Arc<Notify>,
     stopping: AtomicBool,
     task: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct Publication {
+    snapshot: Snapshot,
+    facts: Result<Vec<models::Fact>, Error>,
 }
 
 impl Discovery {
@@ -61,7 +66,10 @@ impl Discovery {
             path,
             io: Arc::new(Mutex::new(())),
             inspection: Mutex::new(()),
-            snapshot: Mutex::new(Snapshot::default()),
+            snapshot: Mutex::new(Publication {
+                snapshot: Snapshot::default(),
+                facts: Err(Error::EndpointUnavailable),
+            }),
             changes: watch::channel(changes::new_cursor()).0,
             subscribers: Semaphore::new(2),
             wake: Arc::new(Notify::new()),
@@ -75,7 +83,36 @@ impl Discovery {
     }
 
     async fn observation(&self) -> Result<(Snapshot, Option<models::Cursor>), Error> {
-        let mut value = self.snapshot.lock().await;
+        let publication = self.current_publication().await?;
+        Ok((publication.snapshot.clone(), self.changes.borrow().clone()))
+    }
+
+    pub(crate) async fn observations(&self) -> Result<models::Observations, Error> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(Error::Stopping);
+        }
+        let publication = self.current_publication().await?;
+        let snapshot = &publication.snapshot;
+        if snapshot.status != Status::Ready
+            || snapshot.stale
+            || !snapshot.configuration.settings.enabled
+            || snapshot.error.is_some()
+        {
+            return Err(snapshot.error.unwrap_or(Error::EndpointUnavailable));
+        }
+        Ok(models::Observations {
+            cursor: self
+                .changes
+                .borrow()
+                .clone()
+                .ok_or(Error::StoreUnavailable)?,
+            configuration: snapshot.configuration.clone(),
+            facts: publication.facts.as_ref().map_err(|error| *error)?.clone(),
+        })
+    }
+
+    async fn current_publication(&self) -> Result<MutexGuard<'_, Publication>, Error> {
+        let mut publication = self.snapshot.lock().await;
         // Readers and publishers take snapshot before I/O so an old document read
         // cannot replace a newer inventory after waiting for snapshot admission.
         let (document, restored) = persistence::load(&self.path, &self.io).await?;
@@ -86,12 +123,14 @@ impl Discovery {
         } else {
             Status::Disabled
         };
-        if value.configuration != document || (restored && value.status != expected_status) {
-            *value = Snapshot::for_configuration(document, restored);
+        if publication.snapshot.configuration != document
+            || (restored && publication.snapshot.status != expected_status)
+        {
+            publication.snapshot = Snapshot::for_configuration(document, restored);
+            publication.facts = Err(Error::EndpointUnavailable);
             self.advance_generation();
         }
-        // Snapshot and cursor are read under the same lock used by publish.
-        Ok((value.clone(), self.changes.borrow().clone()))
+        Ok(publication)
     }
 
     pub(crate) async fn save(&self, request: Save) -> Result<Snapshot, Error> {
@@ -109,11 +148,11 @@ impl Discovery {
     async fn publish(
         &self,
         configuration: &Document,
-        candidates: Option<Vec<models::Candidate>>,
+        scan: Option<models::Scan>,
         error: Option<Error>,
     ) -> super::background::Outcome {
-        let succeeded = candidates.is_some() && error.is_none();
-        let mut snapshot = self.snapshot.lock().await;
+        let succeeded = scan.is_some() && error.is_none();
+        let mut publication = self.snapshot.lock().await;
         // A late response from a replaced endpoint must never become its successor's inventory.
         // Recheck persistence under the same snapshot -> I/O order as observation.
         let Ok((current, restored)) = persistence::load(&self.path, &self.io).await else {
@@ -122,20 +161,24 @@ impl Discovery {
         if &current != configuration || restored {
             return super::background::Outcome::Idle;
         }
+        let snapshot = &mut publication.snapshot;
         let previous = snapshot.clone();
         if snapshot.configuration != current {
             *snapshot = Snapshot::for_configuration(current, false);
         }
-        if let Some(candidates) = candidates {
-            snapshot.candidates = candidates;
+        let facts = if let Some(scan) = scan {
+            snapshot.candidates = scan.candidates;
             snapshot.stale = false;
             snapshot.status = Status::Ready;
+            scan.facts
         } else {
             snapshot.stale = true;
             snapshot.status = Status::Unavailable;
-        }
+            Err(Error::EndpointUnavailable)
+        };
         snapshot.error = error;
-        if *snapshot != previous {
+        if *snapshot != previous || publication.facts != facts {
+            publication.facts = facts;
             self.advance_generation();
         }
         if succeeded {

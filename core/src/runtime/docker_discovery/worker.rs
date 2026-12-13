@@ -113,7 +113,7 @@ impl Discovery {
         // Subscribe before listing, so events during a scan are retained by the bounded HTTP stream.
         let mut stream = docker.events().await?;
         let mut outcome = self
-            .publish(document, Some(docker.inventory().await?), None)
+            .publish(document, Some(docker.scan().await?), None)
             .await;
         let expires = Instant::now() + Duration::from_secs(60);
         let mut refresh = expires;
@@ -125,7 +125,7 @@ impl Discovery {
                 biased;
                 _ = sleep_until(refresh) => {
                     if Instant::now() >= expires { return Ok(outcome); }
-                    let published = self.publish(document, Some(docker.inventory().await?), None).await;
+                    let published = self.publish(document, Some(docker.scan().await?), None).await;
                     if !matches!(outcome, Outcome::Failure) { outcome = published; }
                     dirty = false;
                     refresh = expires;

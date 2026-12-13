@@ -225,6 +225,13 @@ pub(crate) fn app_with_state(state: AppState) -> Router {
             }),
         )
         .route(
+            "/internal/v1/discovery/docker/observations",
+            get({
+                let state = state.clone();
+                move || handlers::docker_discovery::observations(state.clone())
+            }),
+        )
+        .route(
             "/internal/v1/discovery/docker/status",
             get({
                 let state = state.clone();
