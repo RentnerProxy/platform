@@ -52,6 +52,7 @@ import type {
 import type { AppOperationResult } from './Types/operations.types.ts'
 
 const platformHostId = z.uuid().refine((value) => value === value.toLowerCase())
+export const appHostUpstreamQuery = z.strictObject({ hostId: platformHostId })
 
 export const readHosts = { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' } as const
 const probeHosts = { id: 'diagnostics.upstream.probe.v1', scope: 'proxyHosts' } as const
@@ -107,6 +108,47 @@ function listedHost(host: ProxyHostSummary, id: string, probeRevision: string): 
         domains: [...host.domains],
         upstream: upstreamSummary(host),
         probeRevision,
+    }
+}
+
+/** A host action uses the exact platform ID. No listing, alias lookup or secret-bearing fields. */
+export async function readAppHostUpstreamInTransaction(
+    transaction: AuthTransaction,
+    credentials: AppRuntimeCredentials,
+    hostId: string,
+) {
+    await setAppRuntimeTransactionTimeout(transaction)
+    const principal = await resolveAppRuntimePrincipalInTransaction(transaction, credentials)
+    requireAppRuntimeAuthorization(principal, readHosts, hostId)
+    const [row] = await transaction
+        .select({
+            ...proxyHostSummaryColumns,
+            domains: sql<string[]>`array(select d.domain from ${hostDomains} d
+                where d.proxy_host_id = "proxy_hosts"."id" order by d.domain)`,
+        })
+        .from(proxyHosts)
+        .where(eq(proxyHosts.id, hostId))
+        .limit(1)
+    if (principal.expiresAt.getTime() <= Date.now())
+        throw new AppRuntimeAuthorityError('unauthorized')
+    if (!row?.domains.length) throw new AppRuntimeAuthorityError('forbidden')
+    const summary = toProxyHostSummary(row, row.domains)
+    const { scheme, targets, pool } = upstreamSummary(summary)
+    return {
+        hostId,
+        enabled: summary.enabled,
+        revision: appProxyHostRevision(summary),
+        upstream: {
+            scheme,
+            targets,
+            // Health check paths may contain private query parameters.
+            pool: pool && {
+                policy: pool.policy,
+                activeHealth: Boolean(pool.failover?.active),
+                passiveHealth: Boolean(pool.failover?.passive),
+                retries: Boolean(pool.failover?.retries),
+            },
+        },
     }
 }
 

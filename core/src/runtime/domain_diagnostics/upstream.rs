@@ -120,7 +120,14 @@ pub(super) async fn probe(
         Stage::new(Status::NotApplicable, Code::HttpUpstream)
     };
     let permitted = if class == super::Class::App || host.app_owned {
-        super::app_upstream::allowed(&host.forward_host, addresses)
+        use super::app_upstream::{Access, access};
+        match access(&host.forward_host, addresses) {
+            Access::Allowed => true,
+            Access::Restricted if class == super::Class::App => {
+                return (Stage::target_restricted().elapsed(start), initial_tls);
+            }
+            Access::Restricted | Access::Indeterminate => false,
+        }
     } else {
         !addresses.is_empty()
             && addresses

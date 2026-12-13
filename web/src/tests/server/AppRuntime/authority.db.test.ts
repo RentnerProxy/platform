@@ -889,6 +889,10 @@ integrationTest(
                 allowed: true,
             })
             expect((await api('proxy-hosts/query', { limit: 0 })).status).toBe(400)
+            const hostId = crypto.randomUUID()
+            expect((await api('proxy-hosts/upstream', { hostId })).status).toBe(403)
+            expect((await api('proxy-hosts/upstream', { hostId, limit: 1 })).status).toBe(400)
+            expect((await api('proxy-hosts/upstream', { hostId: 'app-host' })).status).toBe(400)
             expect(await (await api('proxy-hosts/query', { limit: 20 })).json()).toEqual({
                 hosts: [],
             })

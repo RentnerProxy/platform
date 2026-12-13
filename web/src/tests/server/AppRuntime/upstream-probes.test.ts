@@ -60,6 +60,37 @@ const probed = fixtures.cases.filter(
 )
 
 describe('monitoring-class upstream probe results', () => {
+    test('only an explicit target restriction explains a skipped app probe', () => {
+        const fixture = probed.find(
+            (item) =>
+                item.diagnostics.stages.upstream.code === 'upstream_unreachable' &&
+                item.diagnostics.stages.tls.code !== 'tls_failed',
+        )!
+        const stages = structuredClone(fixture.diagnostics.stages)
+        const target = { hostId: randomUUID(), domain: 'app.example.net' }
+        stages.upstream.durationMs = 0
+        const failure = () => {
+            const result = upstreamProbeOutcome(
+                target,
+                'revision',
+                diagnosticsResult(stages).stages,
+            )
+            return result.outcome === 'probed' ? result.failure : null
+        }
+        expect(failure()).toEqual({ stage: 'upstream', code: 'upstream_unreachable' })
+        stages.upstream.reason = 'targetRestricted'
+        expect(failure).toThrow()
+        stages.upstream.code = 'skipped'
+        stages.upstream.status = 'unknown'
+        expect(failure()).toEqual({
+            stage: 'upstream',
+            code: 'skipped',
+            reason: 'targetRestricted',
+        })
+        delete stages.upstream.reason
+        expect(failure()).toEqual({ stage: 'upstream', code: 'skipped' })
+    })
+
     test('the shared fixtures cover every result the platform derives from stages', () => {
         expect(probed.length).toBeGreaterThanOrEqual(15)
     })
