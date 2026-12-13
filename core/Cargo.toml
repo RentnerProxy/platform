@@ -60,7 +60,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
     "fmt",
     "json",
 ] }
-rusqlite = { version = "0.43.0", default-features = false, features = [
+rusqlite = { version = "0.44.0", default-features = false, features = [
     "bundled",
     "limits",
     "hooks",
