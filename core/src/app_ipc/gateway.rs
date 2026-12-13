@@ -624,7 +624,10 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
             "/platform/v1/docker-inventory"
                 | "/platform/v1/docker-discovery/plan"
                 | "/platform/v1/docker-discovery/observations"
-        ) | (HttpMethod::Post, "/platform/v1/docker-discovery/apply")
+        ) | (
+            HttpMethod::Post,
+            "/platform/v1/docker-discovery/apply" | "/platform/v1/proxy-hosts/upstream"
+        )
     ) {
         return Ok(Operation {
             json: method == HttpMethod::Post,
@@ -639,6 +642,26 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
         json: descriptor.request.is_some(),
         events: descriptor.event.is_some(),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn host_upstream_only_accepts_a_json_post() {
+    let path = "/platform/v1/proxy-hosts/upstream";
+    assert!(matches!(
+        operation(&Request::post(path).body(()).unwrap()),
+        Ok(Operation {
+            json: true,
+            events: false
+        })
+    ));
+    for request in [
+        Request::get(path),
+        Request::post(format!("{path}/")),
+        Request::post(format!("{path}?hostId=other")),
+    ] {
+        assert!(operation(&request.body(()).unwrap()).is_err());
+    }
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ export type AppRuntimeOperation =
     | 'discoveryPlan'
     | 'discoveryApply'
     | 'listHosts'
+    | 'hostUpstream'
     | 'updateHost'
     | 'probe'
     | 'probeBatch'
