@@ -3,9 +3,12 @@ import { z } from 'zod'
 import { APP_DOCKER_CONNECTION_ID } from '@/config/docker-discovery.config.ts'
 import { PROXY_LIVE_TOPICS } from '@/config/realtime.config.ts'
 import { discoveryBindings } from '@/server/Admin/DockerDiscovery/discovery-handoff.server.ts'
+import { readDiscoveryInventory } from '@/server/Admin/DockerDiscovery/discovery-inventory.server.ts'
 import {
     discoveryEndpointHash,
     discoveryHash,
+    discoveryPreviewToken,
+    discoverySourceKey,
     discoverySyncEnabled,
 } from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
 import {
@@ -25,6 +28,8 @@ import { reconcileProxyConfigurationService } from '@/server/ProxyRuntime/proxy-
 import { publishApplicationChange } from '@/server/WebSockets/applicationChanges.ts'
 import { markDiscoveryReconciliation } from '@/server/WebSockets/committedChanges.ts'
 import { requireDiscoveryService } from './discovery-authority.server.ts'
+import { appRpcLimits } from './contract.ts'
+import { AppRuntimeProblem } from './problem.ts'
 import { lockAppRuntimeActor, lockAppRuntimeUserPolicy } from './authority.server.ts'
 import { AppRuntimeAuthorityError, type AppRuntimeCredentials } from './Types/authority.types.ts'
 
@@ -91,7 +96,7 @@ async function observation(
         discoveryEndpointHash(endpoint) !== registry.endpointHash
     )
         return null
-    if (!scan) return { registry, snapshot, endpoint, facts: null }
+    if (!scan) return { registry, snapshot, endpoint, facts: null, cursor: null }
 
     // Both replies describe the same complete in-memory scan. Never mix a new
     // connector, a stale inventory or an observation from a previous controller.
@@ -106,7 +111,61 @@ async function observation(
         facts.some((fact, index) => fact.containerId !== snapshot.candidates[index]?.containerId)
     )
         throw new AppRuntimeAuthorityError('conflict')
-    return { registry, snapshot, endpoint, facts }
+    return { registry, snapshot, endpoint, facts, cursor }
+}
+
+type Observation = NonNullable<Awaited<ReturnType<typeof observation>>>
+
+function scanToken(current: Observation, previewToken: string) {
+    return discoveryHash(['scan-v2', current.cursor, current.facts, previewToken])
+}
+
+/** The app determines source eligibility from observations. Only the write path plans mutations. */
+export async function discoveryScanInTransaction(
+    transaction: AuthTransaction,
+    credentials: AppRuntimeCredentials,
+    signal: AbortSignal,
+    view: 'scan' | 'bindings' = 'scan',
+) {
+    const authority = await admit(transaction, credentials, false)
+    const current = await observation(transaction, signal, true)
+    authority.assertLive()
+    if (!current) {
+        if (view === 'bindings') throw new AppRuntimeAuthorityError('conflict')
+        return { state: 'paused', digest: authority.digest }
+    }
+    const { registry, snapshot, endpoint, facts } = current
+    const inventory = await readDiscoveryInventory(transaction, snapshot)
+    const preview = discoveryPreviewToken(snapshot, registry, inventory)
+    const ledger = {
+        version: 2,
+        previewToken: authority.token(scanToken(current, preview)),
+        bindings: discoveryBindings(registry),
+    }
+    const scan = {
+        ...ledger,
+        state: 'active',
+        digest: authority.digest,
+        connectionId: APP_DOCKER_CONNECTION_ID,
+        connectorRevision: snapshot.configuration.revision,
+        endpointHash: registry.endpointHash,
+        endpointKind: endpoint.startsWith('unix:') ? 'unix' : 'origin',
+        revision: registry.revision,
+        facts,
+        pending: registry.runtimeStatus === 'pending' || registry.error !== null,
+    }
+    // Both parts are complete and independently authorized. A change between requests
+    // invalidates their common token. Truncation could hide an owner or a collision.
+    const response =
+        view === 'bindings'
+            ? ledger
+            : Buffer.byteLength(JSON.stringify(scan)) <= appRpcLimits.jsonBytes
+              ? scan
+              : { ...scan, bindings: 'separate' }
+    if (response !== scan && Buffer.byteLength(JSON.stringify(response)) > appRpcLimits.jsonBytes)
+        throw new AppRuntimeProblem(413, 'payloadTooLarge', 'Discovery scan exceeds the API limit.')
+    authority.assertLive()
+    return response
 }
 
 /** Rehydrate the installation's complete binding ledger and only the eligible source identities. */
@@ -168,6 +227,7 @@ export async function applyDiscoverySelection(
         deadline: AbortSignal,
         run: (transaction: AuthTransaction) => Promise<T>,
     ) => Promise<T>,
+    view: 'plan' | 'scan' = 'plan',
 ) {
     const result = await transact(signal, async (transaction) => {
         // Keep user/role changes out of the whole admitted batch, in the same order as
@@ -176,7 +236,7 @@ export async function applyDiscoverySelection(
         const { actorUserId } = await readDiscoveryRegistry(transaction)
         if (actorUserId) await lockAppRuntimeActor(transaction, actorUserId)
         const authority = await admit(transaction, credentials, true)
-        const current = await observation(transaction, signal)
+        const current = await observation(transaction, signal, view === 'scan')
         if (
             !current ||
             current.registry.actorUserId !== actorUserId ||
@@ -185,28 +245,52 @@ export async function applyDiscoverySelection(
             throw new AppRuntimeAuthorityError('conflict')
         const { registry, snapshot } = current
         const progress = { afterKey: null, attempted: 0 }
+        const changePositions: number[] = []
         await reconcileDiscoveryInTransaction(
             transaction,
             registry,
             snapshot,
             progress,
             ({ plan, pending }) => {
+                const preview =
+                    view === 'scan' ? scanToken(current, plan.previewToken) : plan.previewToken
                 if (
-                    authority.token(plan.previewToken) !== selection.previewToken ||
-                    (!selection.keys.length && !pending)
+                    authority.token(preview) !== selection.previewToken ||
+                    (view === 'plan' && !selection.keys.length && !pending)
                 )
                     throw new AppRuntimeAuthorityError('conflict')
                 const allowed = new Map(plan.changes.map((change) => [change.key, change]))
-                return selection.keys.map((key) => {
+                // A v2 selection may include an unchanged or protected source. It may never
+                // reference an arbitrary key or override the authorized host fields.
+                const observed =
+                    view === 'scan'
+                        ? new Set(
+                              snapshot.candidates.flatMap(({ sourceId }) =>
+                                  sourceId ? [discoverySourceKey(current.endpoint, sourceId)] : [],
+                              ),
+                          )
+                        : null
+                return selection.keys.flatMap((key, index) => {
+                    if (observed && !observed.has(key))
+                        throw new AppRuntimeAuthorityError('conflict')
                     const change = allowed.get(key)
+                    if (!change && observed) return []
                     if (!change) throw new AppRuntimeAuthorityError('conflict')
-                    return change
+                    changePositions.push(index)
+                    return [change]
                 })
             },
         )
         // A new scan can arrive while a batch waits on a host lock. Roll back the entire
         // transaction if the controller no longer stands behind the selected observations.
-        if (
+        if (view === 'scan' && (progress.attempted || registry.revision !== selection.revision)) {
+            const latest = await dockerDiscoveryController.watch(null, signal)
+            if (
+                discoveryHash(latest.cursor) !== discoveryHash(current.cursor) ||
+                discoveryHash(latest.snapshot) !== discoveryHash(snapshot)
+            )
+                throw new AppRuntimeAuthorityError('conflict')
+        } else if (
             progress.attempted &&
             discoveryHash(await dockerDiscoveryController.status(signal)) !==
                 discoveryHash(snapshot)
@@ -214,7 +298,11 @@ export async function applyDiscoverySelection(
             throw new AppRuntimeAuthorityError('conflict')
         authority.assertLive()
         return {
-            attempted: progress.attempted,
+            // Count the examined prefix, including no-ops before the next unattempted write.
+            attempted:
+                view === 'scan'
+                    ? (changePositions[progress.attempted] ?? selection.keys.length)
+                    : progress.attempted,
             revision: registry.revision,
             pending: registry.runtimeStatus === 'pending',
             denied: registry.error === 'authorization_required',

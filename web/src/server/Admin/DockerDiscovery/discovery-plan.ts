@@ -42,6 +42,24 @@ function candidateHostInput(
         trustedCaId: host?.trustedCaId ?? null,
     })
 }
+/** Bind both app-owned scans and legacy plans to the same host and connector inputs. */
+export function discoveryPreviewToken(
+    snapshot: DockerDiscoverySnapshot | null,
+    registry: DiscoveryRegistry,
+    inventory: DiscoveryInventory,
+) {
+    return discoveryHash({
+        configuration: snapshot?.configuration,
+        status: snapshot?.status,
+        stale: snapshot?.stale,
+        candidates: snapshot?.candidates,
+        registry,
+        hosts: inventory.hosts.map((host) => ({ ...host, certificateJob: undefined })),
+        occupied: inventory.domains,
+        rejections: inventory.rejections,
+    })
+}
+
 export function createDiscoveryPlan(
     snapshot: DockerDiscoverySnapshot | null,
     registry: DiscoveryRegistry,
@@ -218,15 +236,6 @@ export function createDiscoveryPlan(
         rows,
         changes,
         settled,
-        previewToken: discoveryHash({
-            configuration: snapshot?.configuration,
-            status: snapshot?.status,
-            stale: snapshot?.stale,
-            candidates: snapshot?.candidates,
-            registry,
-            hosts: inventory.hosts.map((host) => ({ ...host, certificateJob: undefined })),
-            occupied: inventory.domains,
-            rejections: inventory.rejections,
-        }),
+        previewToken: discoveryPreviewToken(snapshot, registry, inventory),
     }
 }

@@ -40,6 +40,7 @@ import { readGrantedAppDockerInventory } from './docker-inventory.server.ts'
 import {
     applyDiscoverySelection,
     discoveryPlanInTransaction,
+    discoveryScanInTransaction,
     discoverySelection,
 } from './discovery-control.server.ts'
 import { replayAppRuntimeEventsInTransaction } from './events.server.ts'
@@ -250,6 +251,19 @@ export function executeAppRuntimeCall(
                 return transact(async (transaction) =>
                     json(await discoveryPlanInTransaction(transaction, credentials, signal)),
                 )
+            case 'discoveryScanBindings':
+            case 'discoveryScan':
+                return transact(async (transaction) =>
+                    json(
+                        await discoveryScanInTransaction(
+                            transaction,
+                            credentials,
+                            signal,
+                            call.operation === 'discoveryScanBindings' ? 'bindings' : 'scan',
+                        ),
+                    ),
+                )
+            case 'discoveryReconcile':
             case 'discoveryApply':
                 return json(
                     await applyDiscoverySelection(
@@ -257,6 +271,7 @@ export function executeAppRuntimeCall(
                         parseAppInput(discoverySelection, body),
                         signal,
                         appRuntimeTransaction,
+                        call.operation === 'discoveryReconcile' ? 'scan' : 'plan',
                     ),
                 )
             case 'dockerInventory':
