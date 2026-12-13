@@ -1075,6 +1075,39 @@ describe('Docker discovery management UI', () => {
         expect(button('Enable synchronization', topDialog()).disabled).toBe(false)
         expect(f.api.change).not.toHaveBeenCalled()
     })
+    test('keeps retired built-in discovery read-only with safety actions for saved connections', async () => {
+        const initial = discoveryOverview()
+        const legacy = {
+            ...initial,
+            management: {
+                ...initial.management,
+                ownership: 'platform' as const,
+                canConfigure: false,
+                synchronizationRequested: true,
+                runtimeStatus: 'applied' as const,
+            },
+        }
+        const f = fixture(legacy)
+        await render(f.api)
+        await waitFor(() =>
+            Boolean(document.body.textContent?.includes('can resume after a rollback')),
+        )
+        await click(button('Connection'))
+        expect(button('Pause synchronization', topDialog())).toBeDefined()
+        expect(button('Disable connection', topDialog())).toBeDefined()
+        expect(topDialog().textContent).not.toContain('Test connection')
+        expect(topDialog().textContent).not.toContain('Enable synchronization')
+        expect(topDialog().textContent).not.toContain(
+            'The last saved proxy configuration is applied.',
+        )
+        await click(button('Pause synchronization', topDialog()))
+        expect(f.api.change).toHaveBeenCalledWith({ action: 'disable', expectedRevision: 0 })
+        await waitFor(() =>
+            Boolean(document.body.textContent?.includes('Existing bindings remain visible here.')),
+        )
+        expect(document.body.textContent).not.toContain('can resume after a rollback')
+    })
+
     test('reports a failed read once and recovers through cache updates without a reload button', async () => {
         const f = fixture()
         f.api.status = mock(async () => {
@@ -1086,7 +1119,11 @@ describe('Docker discovery management UI', () => {
             await client.refetchQueries({ queryKey: DOCKER_DISCOVERY_QUERY_KEY })
         })
         expect(feedback.filter((item) => item.kind === 'error')).toHaveLength(1)
-        expect(button('Connection').disabled).toBe(true)
+        expect(
+            [...document.querySelectorAll('button')].some(
+                (item) => item.textContent === 'Connection',
+            ),
+        ).toBe(false)
         await live(discoveryOverview(), f.set)
         expect(button('Connection').disabled).toBe(false)
         expect(document.body.textContent).toContain('app.example.com')

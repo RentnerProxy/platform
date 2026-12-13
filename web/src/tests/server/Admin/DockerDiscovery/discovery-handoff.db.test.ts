@@ -41,25 +41,17 @@ import {
 import { exportDiscoveryBindings } from '@/server/Admin/DockerDiscovery/discovery-handoff.server.ts'
 import {
     changeDiscoveryService,
-    connectDiscoveryService,
     getDiscoveryOverviewService,
 } from '@/server/Admin/DockerDiscovery/discovery-management.service.ts'
-import {
-    createDockerDiscoveryWorker,
-    createRestartableDiscoveryWorker,
-} from '@/server/Admin/DockerDiscovery/discovery-worker.ts'
-import { DiscoveryFinalizationError } from '@/server/Admin/DockerDiscovery/discovery-observer.ts'
+import { createProxyHostInTransaction } from '@/server/Admin/ProxyHostManagement/proxy-hosts.mutations.server.ts'
 import * as storage from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
 import type { DiscoveryRegistry } from '@/lib/DockerDiscovery/Types/management.types.ts'
 import type { LegacyFeatureHandoffSource } from '@/server/LegacyHandoff/Types/legacy-handoff.types.ts'
 import {
     abortLegacyFeatureHandoffInTransaction,
     beginLegacyFeatureHandoffInTransaction,
-    commitLegacyFeatureHandoffInTransaction,
     readLegacyFeatureHandoffPartInTransaction,
 } from '@/server/LegacyHandoff/journal.server.ts'
-import { createLegacyFeatureWorkerGate } from '@/server/LegacyHandoff/worker-admission.server.ts'
-import { signalLegacyFeatureOwnership } from '@/server/LegacyHandoff/ownership-signal.server.ts'
 import {
     APP_DOCKER_CONNECTION_ID,
     APP_DOCKER_INVENTORY_CAPABILITY,
@@ -565,343 +557,215 @@ integrationTest(
     'the installed app adopts the same host, applies selected changes and preserves detached sources after stop',
     async () => {
         const { send, identity, actor, candidate, enable, apply, observed } = await provider()
-        const worker = createDockerDiscoveryWorker()
-        try {
-            await worker.trigger()
-            const [owner] = (await read()).owners
-            if (!owner) throw new Error('Legacy worker did not create its host')
-            ownedHosts.push(owner.hostId)
-            const host = async () =>
-                (await database.select().from(proxyHosts).where(eq(proxyHosts.id, owner.hostId)))[0]
-            expect((await send(planPath)).status).toBe(403)
-            const exported = (await (
-                await send(handoffPath + '/begin', undefined, 'begin')
-            ).json()) as { digest: string }
-            expect(exported).toMatchObject({ state: 'exported', partCount: 2, offered: true })
-            const { digest } = exported
-            const header = await (
-                await send(handoffPath + '/parts', { digest, sequence: 0 })
-            ).json()
-            expect(header).toEqual({
-                sequence: 0,
-                part: {
-                    version: 1,
-                    connectionId: APP_DOCKER_CONNECTION_ID,
-                    connectorRevision: 1,
-                    endpointHash: discoveryEndpointHash(endpoint),
-                    enabled: true,
-                    revision: 2,
-                    ownerCount: 1,
-                },
+        const owner = await database.transaction(async (transaction) => {
+            await lockProxyRuntimeSettings(transaction)
+            const existing = await createProxyHostInTransaction(transaction, actor, {
+                domains: candidate.domains,
+                forwardHost: candidate.target!.address,
+                forwardPort: candidate.target!.port,
+                forwardScheme: candidate.target!.scheme,
+                enabled: true,
             })
-            expect((await send(planPath)).status).toBe(403)
-            expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
-            expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
-            expect(await read()).toMatchObject({
-                enabled: false,
-                actorUserId: null,
-                owners: [owner],
-            })
-            expect(await (await send(planPath)).json()).toEqual({ state: 'paused', digest })
-            await enable()
-            candidate.target!.port = 9000
-            await worker.trigger()
-            expect((await host())?.forwardPort).toBe(8080)
-            const plan = async () =>
-                (await (await send(planPath)).json()) as {
-                    revision: number
-                    previewToken: string
-                    candidates: { key: string }[]
-                    pending: boolean
-                }
-            const current = await plan()
-            expect(current).toMatchObject({
-                candidates: [{ key: owner.key, hostId: owner.hostId }],
-                digest,
-            })
-            expect(JSON.stringify(current)).not.toContain(endpoint)
-            expect(JSON.stringify(current)).not.toContain(actor)
-            const selection = {
-                revision: current.revision,
-                previewToken: current.previewToken,
-                keys: [owner.key],
+            const binding = {
+                key: discoverySourceKey(endpoint, candidate.sourceId!),
+                sourceId: candidate.sourceId!,
+                hostId: existing.id,
+                containerId: candidate.containerId,
+                domains: existing.domains,
+                state: 'managed' as const,
+                error: null,
             }
-            expect((await send(applyPath, { ...selection, hostId: owner.hostId })).status).toBe(400)
-            expect(
-                (await send(applyPath, { ...selection, keys: [owner.key, owner.key] })).status,
-            ).toBe(400)
-            expect((await send(applyPath, { ...selection, keys: ['a'.repeat(64)] })).status).toBe(
-                409,
-            )
-            observed.snapshot.stale = true
-            expect((await send(applyPath, selection)).status).toBe(409)
-            observed.snapshot.stale = false
-            candidate.target!.port = 9001
-            expect((await send(applyPath, selection)).status).toBe(409)
-            expect((await host())?.forwardPort).toBe(8080)
-            candidate.target!.port = 9000
-            spyOn(dockerDiscoveryController, 'status')
-                .mockResolvedValueOnce(observed.snapshot)
-                .mockResolvedValueOnce({ ...observed.snapshot, stale: true })
-            expect((await send(applyPath, selection)).status).toBe(409)
-            expect((await host())?.forwardPort).toBe(8080)
-            apply.mockResolvedValueOnce('pending')
-            expect(await (await send(applyPath, selection)).json()).toEqual({
-                attempted: 1,
-                pending: true,
+            const registry = await storage.readDiscoveryRegistry(transaction)
+            await storage.writeDiscoveryRegistry(transaction, {
+                ...registry,
+                owners: [binding],
+                revision: 2,
+                runtimeStatus: 'applied',
             })
-            expect((await send(applyPath, selection)).status).toBe(409)
-            expect((await host())?.forwardPort).toBe(9000)
-            const retry = await plan()
-            expect(retry).toMatchObject({ candidates: [], pending: true })
-            const settle = { revision: retry.revision, previewToken: retry.previewToken, keys: [] }
-            const disconnect = new AbortController()
-            const reconcile = runtime.reconcileProxyConfigurationService
-            apply.mockImplementationOnce(
-                Object.assign(
-                    async (): Promise<'applied'> => {
-                        disconnect.abort()
-                        return 'applied'
-                    },
-                    {
-                        start: reconcile.start,
-                        stop: reconcile.stop,
-                        checkDrift: reconcile.checkDrift,
-                    },
-                ),
-            )
-            const receipt = await executeAppRuntimeCall({
-                operation: 'discoveryApply',
-                credentials: { identity },
-                body: settle,
-                requestId: crypto.randomUUID(),
-                signal: disconnect.signal,
-                streamSignal: disconnect.signal,
-            })
-            expect(disconnect.signal.aborted).toBe(true)
-            expect(await receipt.json()).toEqual({ attempted: 0, pending: false })
-            expect(await read()).toMatchObject({ runtimeStatus: 'applied', owners: [owner] })
-            await database.transaction((tx) =>
-                revokeAppRuntimeGenerationInTransaction(tx, identity),
-            )
-            expect((await send(planPath)).status).toBe(401)
-            const revision = (await read()).revision
-            await asBackendActor(actor, () =>
-                changeDiscoveryService({
-                    action: 'detach',
-                    key: owner.key,
-                    expectedRevision: revision,
-                }),
-            )
-            expect((await read()).owners).toMatchObject([
-                { state: 'detached', hostId: owner.hostId },
-            ])
-            expect((await host())?.enabled).toBe(true)
-        } finally {
-            await worker.stop()
+            return binding
+        })
+        ownedHosts.push(owner.hostId)
+        const host = async () =>
+            (await database.select().from(proxyHosts).where(eq(proxyHosts.id, owner.hostId)))[0]
+        expect((await send(planPath)).status).toBe(403)
+        const exported = (await (
+            await send(handoffPath + '/begin', undefined, 'begin')
+        ).json()) as { digest: string }
+        expect(exported).toMatchObject({ state: 'exported', partCount: 2, offered: true })
+        const { digest } = exported
+        const header = await (await send(handoffPath + '/parts', { digest, sequence: 0 })).json()
+        expect(header).toEqual({
+            sequence: 0,
+            part: {
+                version: 1,
+                connectionId: APP_DOCKER_CONNECTION_ID,
+                connectorRevision: 1,
+                endpointHash: discoveryEndpointHash(endpoint),
+                enabled: true,
+                revision: 2,
+                ownerCount: 1,
+            },
+        })
+        expect((await send(planPath)).status).toBe(403)
+        expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
+        expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
+        expect(await read()).toMatchObject({
+            enabled: false,
+            actorUserId: null,
+            owners: [owner],
+        })
+        expect(await (await send(planPath)).json()).toEqual({ state: 'paused', digest })
+        await enable()
+        candidate.target!.port = 9000
+        expect((await host())?.forwardPort).toBe(8080)
+        const plan = async () =>
+            (await (await send(planPath)).json()) as {
+                revision: number
+                previewToken: string
+                candidates: { key: string }[]
+                pending: boolean
+            }
+        const current = await plan()
+        expect(current).toMatchObject({
+            candidates: [{ key: owner.key, hostId: owner.hostId }],
+            digest,
+        })
+        expect(JSON.stringify(current)).not.toContain(endpoint)
+        expect(JSON.stringify(current)).not.toContain(actor)
+        const selection = {
+            revision: current.revision,
+            previewToken: current.previewToken,
+            keys: [owner.key],
         }
+        expect((await send(applyPath, { ...selection, hostId: owner.hostId })).status).toBe(400)
+        expect((await send(applyPath, { ...selection, keys: [owner.key, owner.key] })).status).toBe(
+            400,
+        )
+        expect((await send(applyPath, { ...selection, keys: ['a'.repeat(64)] })).status).toBe(409)
+        observed.snapshot.stale = true
+        expect((await send(applyPath, selection)).status).toBe(409)
+        observed.snapshot.stale = false
+        candidate.target!.port = 9001
+        expect((await send(applyPath, selection)).status).toBe(409)
+        expect((await host())?.forwardPort).toBe(8080)
+        candidate.target!.port = 9000
+        spyOn(dockerDiscoveryController, 'status')
+            .mockResolvedValueOnce(observed.snapshot)
+            .mockResolvedValueOnce({ ...observed.snapshot, stale: true })
+        expect((await send(applyPath, selection)).status).toBe(409)
+        expect((await host())?.forwardPort).toBe(8080)
+        apply.mockResolvedValueOnce('pending')
+        expect(await (await send(applyPath, selection)).json()).toEqual({
+            attempted: 1,
+            pending: true,
+        })
+        expect((await send(applyPath, selection)).status).toBe(409)
+        expect((await host())?.forwardPort).toBe(9000)
+        const retry = await plan()
+        expect(retry).toMatchObject({ candidates: [], pending: true })
+        const settle = { revision: retry.revision, previewToken: retry.previewToken, keys: [] }
+        const disconnect = new AbortController()
+        const reconcile = runtime.reconcileProxyConfigurationService
+        apply.mockImplementationOnce(
+            Object.assign(
+                async (): Promise<'applied'> => {
+                    disconnect.abort()
+                    return 'applied'
+                },
+                {
+                    start: reconcile.start,
+                    stop: reconcile.stop,
+                    checkDrift: reconcile.checkDrift,
+                },
+            ),
+        )
+        const receipt = await executeAppRuntimeCall({
+            operation: 'discoveryApply',
+            credentials: { identity },
+            body: settle,
+            requestId: crypto.randomUUID(),
+            signal: disconnect.signal,
+            streamSignal: disconnect.signal,
+        })
+        expect(disconnect.signal.aborted).toBe(true)
+        expect(await receipt.json()).toEqual({ attempted: 0, pending: false })
+        expect(await read()).toMatchObject({ runtimeStatus: 'applied', owners: [owner] })
+        await database.transaction((tx) => revokeAppRuntimeGenerationInTransaction(tx, identity))
+        expect((await send(planPath)).status).toBe(401)
+        const revision = (await read()).revision
+        await asBackendActor(actor, () =>
+            changeDiscoveryService({
+                action: 'detach',
+                key: owner.key,
+                expectedRevision: revision,
+            }),
+        )
+        expect((await read()).owners).toMatchObject([{ state: 'detached', hostId: owner.hostId }])
+        expect((await host())?.enabled).toBe(true)
     },
     20_000,
 )
 
 integrationTest(
-    'an export or commit fences operator changes and a worker already collecting inventory',
+    'the retired page preserves a paused legacy registry through export and abort',
     async () => {
-        const { actor, registry, watch, save, apply, observed } = await setup()
-        const worker = createDockerDiscoveryWorker()
-        const check = async () => {
-            const overview = await asBackendActor(actor, getDiscoveryOverviewService)
-            expect(overview.management.enabled).toBe(false)
-            await expect(
-                asBackendActor(actor, () =>
-                    changeDiscoveryService({ expectedRevision: 0, action: 'retry' }),
-                ),
-            ).rejects.toMatchObject({ code: 'conflict' })
-            await expect(
-                asBackendActor(actor, () =>
-                    connectDiscoveryService({
-                        expectedRevision: 0,
-                        connectorRevision: 1,
-                        endpoint,
-                        acknowledgeRestore: false,
-                    }),
-                ),
-            ).rejects.toMatchObject({ code: 'conflict' })
-            await worker.trigger()
-            expect(watch).toHaveBeenCalledTimes(1)
-            expect(apply).not.toHaveBeenCalled()
-            expect(save).not.toHaveBeenCalled()
-            expect(await read()).toEqual(registry)
-        }
-        try {
-            watch.mockImplementationOnce(async () => {
-                await begin()
-                return { ...observed, snapshot: discoverySnapshot() }
-            })
-            await worker.trigger()
-            await check()
-            const offered = await begin()
-            if (offered.owner !== 'handoff') throw new Error('Expected export')
-            await database.transaction((tx) =>
-                commitLegacyFeatureHandoffInTransaction(tx, source, installationId, offered.digest),
-            )
-            await check()
-        } finally {
-            await worker.stop()
-        }
-    },
-)
-
-integrationTest('a pending runtime apply blocks the export until its durable receipt', async () => {
-    const { apply } = await setup({ runtimeStatus: 'pending' })
-    const reconcile = runtime.reconcileProxyConfigurationService
-    const worker = createDockerDiscoveryWorker()
-    const entered = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    apply.mockImplementation(
-        Object.assign(
-            async (): Promise<'applied'> => {
-                entered.resolve()
-                await release.promise
-                return 'applied'
-            },
-            { start: reconcile.start, stop: reconcile.stop, checkDrift: reconcile.checkDrift },
-        ),
-    )
-    const run = worker.trigger()
-    try {
-        await Promise.race([
-            entered.promise,
-            run.then(() => {
-                throw new Error('Apply did not run')
-            }),
-        ])
-        await expect(begin()).rejects.toMatchObject({ code: 'conflict' })
-        release.resolve()
-        await run
-        expect((await read()).runtimeStatus).toBe('applied')
-        expect(await begin()).toMatchObject({ owner: 'handoff' })
-    } finally {
-        release.resolve()
-        await worker.stop()
-    }
-})
-
-integrationTest(
-    'a pause during apply requires a matching stable revision and never resumes host writes',
-    async () => {
-        const { actor, apply, watch } = await setup({ runtimeStatus: 'pending' })
-        const worker = createDockerDiscoveryWorker()
-        const reconcile = runtime.reconcileProxyConfigurationService
-        apply.mockImplementation(
-            Object.assign(
-                async (): Promise<'applied'> => {
-                    await asBackendActor(actor, () =>
-                        changeDiscoveryService({ action: 'disable', expectedRevision: 0 }),
-                    )
-                    return 'applied'
-                },
-                { start: reconcile.start, stop: reconcile.stop, checkDrift: reconcile.checkDrift },
-            ),
-        )
-        try {
-            await worker.trigger()
-            const paused = await read()
-            expect(paused).toMatchObject({ enabled: false, runtimeStatus: 'pending', revision: 1 })
-            const desired = await database.transaction(readProxyRuntimeSnapshot)
-            const stable = spyOn(proxy, 'getStableProxyRuntimeStatus').mockResolvedValue(null)
-            await expect(begin()).rejects.toMatchObject({ code: 'conflict' })
-            stable.mockResolvedValue({
-                available: true,
-                running: true,
-                activeRevision: 'stale',
-                lastApplyAt: null,
-            })
-            await expect(begin()).rejects.toMatchObject({ code: 'conflict' })
-            stable.mockResolvedValue({
-                available: true,
-                running: true,
-                activeRevision: desired.revision,
-                lastApplyAt: null,
-            })
-            expect(await begin()).toMatchObject({ owner: 'handoff' })
-            await abort()
-            await worker.trigger()
-            expect(await read()).toEqual(paused)
-            expect(watch).toHaveBeenCalledTimes(1)
-            expect(apply).toHaveBeenCalledTimes(1)
-        } finally {
-            await worker.stop()
-        }
-    },
-)
-
-integrationTest(
-    'the gate holds pre-start triggers and restarts a drained observer after each abort',
-    async () => {
-        const { watch } = await setup()
-        const worker = createRestartableDiscoveryWorker()
-        const starts: Promise<void>[] = []
-        const gate = createLegacyFeatureWorkerGate(domain, {
-            start: () => {
-                starts.push(worker.start())
-            },
-            stop: () => worker.stop(),
+        const { actor, registry, save, apply } = await setup()
+        const overview = await asBackendActor(actor, getDiscoveryOverviewService)
+        expect(overview.management).toMatchObject({
+            ownership: 'platform',
+            enabled: false,
+            synchronizationRequested: true,
+            canConfigure: false,
         })
-        const refresh = async () => {
-            signalLegacyFeatureOwnership([domain])
-            await gate.start()
-        }
-        try {
-            await worker.trigger()
-            await begin()
-            await gate.start()
-            await worker.trigger()
-            expect(watch).not.toHaveBeenCalled()
-            await abort()
-            await refresh()
-            await starts[0]
-            expect(watch).toHaveBeenCalled()
-            await begin()
-            await refresh()
-            watch.mockClear()
-            await worker.trigger()
-            expect(watch).not.toHaveBeenCalled()
-            await abort()
-            await refresh()
-            await starts[1]
-            expect(starts).toHaveLength(2)
-            expect(watch).toHaveBeenCalled()
-        } finally {
-            await gate.stop()
-        }
+        await expect(
+            asBackendActor(actor, () =>
+                changeDiscoveryService({
+                    expectedRevision: 0,
+                    action: 'enable',
+                    previewToken: overview.previewToken,
+                }),
+            ),
+        ).rejects.toMatchObject({ code: 'conflict' })
+        expect(await begin()).toMatchObject({ owner: 'handoff' })
+        await expect(
+            asBackendActor(actor, () =>
+                changeDiscoveryService({ expectedRevision: 0, action: 'disable' }),
+            ),
+        ).rejects.toMatchObject({ code: 'conflict' })
+        await abort()
+        expect(await read()).toEqual(registry)
+        await asBackendActor(actor, () =>
+            changeDiscoveryService({ expectedRevision: 0, action: 'disable' }),
+        )
+        expect(await read()).toMatchObject({ enabled: false, actorUserId: null, revision: 1 })
+        expect(apply).not.toHaveBeenCalled()
+        expect(save).not.toHaveBeenCalled()
     },
 )
 
 integrationTest(
-    'a failed receipt survives a reported stop failure and a fresh observer replays it',
+    'a legacy pending receipt can transfer once the saved desired state is settled',
     async () => {
-        const { apply } = await setup({ runtimeStatus: 'pending' })
-        const original = storage.writeDiscoveryRegistry
-        const write = spyOn(storage, 'writeDiscoveryRegistry').mockImplementation(
-            async (transaction, registry) => {
-                if (registry.runtimeStatus === 'applied')
-                    throw new Error('Simulated receipt failure')
-                return original(transaction, registry)
-            },
-        )
-        const worker = createRestartableDiscoveryWorker()
-        try {
-            await worker.start()
-            await expect(worker.stop()).rejects.toBeInstanceOf(DiscoveryFinalizationError)
-            expect((await read()).runtimeStatus).toBe('pending')
-            write.mockRestore()
-            await worker.stop()
-            await worker.start()
-            expect(apply).toHaveBeenCalledTimes(2)
-            expect((await read()).runtimeStatus).toBe('applied')
-        } finally {
-            await worker.stop()
-        }
+        const { registry, apply } = await setup({ runtimeStatus: 'pending' })
+        const desired = await database.transaction(readProxyRuntimeSnapshot)
+        const stable = spyOn(proxy, 'getStableProxyRuntimeStatus').mockResolvedValue(null)
+        await expect(begin()).rejects.toMatchObject({ code: 'conflict' })
+        stable.mockResolvedValue({
+            available: true,
+            running: true,
+            activeRevision: 'stale',
+            lastApplyAt: null,
+        })
+        await expect(begin()).rejects.toMatchObject({ code: 'conflict' })
+        stable.mockResolvedValue({
+            available: true,
+            running: true,
+            activeRevision: desired.revision,
+            lastApplyAt: null,
+        })
+        expect(await begin()).toMatchObject({ owner: 'handoff' })
+        await abort()
+        expect(await read()).toEqual(registry)
+        expect(apply).not.toHaveBeenCalled()
     },
 )

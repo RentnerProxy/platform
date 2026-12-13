@@ -3378,6 +3378,8 @@
         },
         "dockerDiscovery": {
             "ownership": {
+                "retiredRequested": "A previous synchronization request is still saved and can resume after a rollback to a version with built-in synchronization. Pause synchronization to clear the request.",
+                "retired": "Use the Docker Discovery app to configure the connection and synchronize hosts. Existing bindings remain visible here.",
                 "handoff": "The Docker Discovery app is taking over. Configuration and host management changes are paused.",
                 "app": "The Docker Discovery app owns synchronization. Review the current sources before enabling it.",
                 "appRestricted": "Open the Docker Discovery app to configure the connection or enable synchronization. You can still pause synchronization, detach hosts or disconnect here."

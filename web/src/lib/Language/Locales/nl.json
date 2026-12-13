@@ -3681,6 +3681,8 @@
         },
         "dockerDiscovery": {
             "ownership": {
+                "retiredRequested": "Een eerder synchronisatieverzoek is nog opgeslagen en kan worden hervat na terugkeer naar een versie met ingebouwde synchronisatie. Pauzeer de synchronisatie om het verzoek in te trekken.",
+                "retired": "Gebruik de Docker Discovery-app om de verbinding in te stellen en hosts te synchroniseren. Bestaande koppelingen blijven hier zichtbaar.",
                 "handoff": "De Docker Discovery-app neemt het beheer over. Wijzigingen aan de configuratie en het hostbeheer zijn tijdelijk gepauzeerd.",
                 "app": "De Docker Discovery-app beheert de synchronisatie. Controleer de huidige bronnen voordat je die inschakelt.",
                 "appRestricted": "Open de Docker Discovery-app om de verbinding in te stellen of synchronisatie in te schakelen. Hier kun je de synchronisatie nog steeds pauzeren, hosts loskoppelen of de verbinding verbreken."

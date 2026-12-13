@@ -15,10 +15,10 @@ describe('background worker report allowlist', () => {
     test('reports a stalled operation without advancing its progress when snapshots are read', () => {
         let now = 1_000
         const metrics = createWorkerObservability({ now: () => now })
-        metrics.begin('docker_discovery')
+        metrics.begin('certificate_jobs')
         now = 60_000
         const report = readBunWorkerReport(metrics.snapshot())
-        const worker = report?.workers.find((item) => item.id === 'docker_discovery')
+        const worker = report?.workers.find((item) => item.id === 'certificate_jobs')
         expect(worker?.state).toBe('running')
         expect(worker?.running).toBe(1)
         expect(worker?.lastSuccessAt).toBeNull()

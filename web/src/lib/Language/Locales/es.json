@@ -3702,6 +3702,8 @@
         },
         "dockerDiscovery": {
             "ownership": {
+                "retiredRequested": "Sigue guardada una solicitud de sincronización anterior, que puede reanudarse al volver a una versión con sincronización integrada. Pausa la sincronización para retirar la solicitud.",
+                "retired": "Usa la aplicación Docker Discovery para configurar la conexión y sincronizar los hosts. Las vinculaciones existentes siguen visibles aquí.",
                 "handoff": "La aplicación Docker Discovery está asumiendo la gestión. Los cambios en la configuración y en la gestión de hosts están en pausa.",
                 "app": "La aplicación Docker Discovery gestiona la sincronización. Revisa los orígenes actuales antes de activarla.",
                 "appRestricted": "Abre la aplicación Docker Discovery para configurar la conexión o activar la sincronización. Aquí aún puedes pausar la sincronización, desvincular hosts o desconectar."

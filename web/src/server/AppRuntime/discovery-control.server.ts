@@ -26,7 +26,6 @@ import {
 import { lockProxyRuntimeSettings } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import { reconcileProxyConfigurationService } from '@/server/ProxyRuntime/proxy-runtime.service.ts'
 import { publishApplicationChange } from '@/server/WebSockets/applicationChanges.ts'
-import { markDiscoveryReconciliation } from '@/server/WebSockets/committedChanges.ts'
 import { requireDiscoveryService } from './discovery-authority.server.ts'
 import { appRpcLimits } from './contract.ts'
 import { AppRuntimeProblem } from './problem.ts'
@@ -56,7 +55,6 @@ async function admit(
         throw new AppRuntimeAuthorityError('forbidden')
     if (write) {
         await lockProxyRuntimeSettings(transaction)
-        markDiscoveryReconciliation(transaction)
     }
     return {
         digest: owner.digest,

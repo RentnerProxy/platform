@@ -5,7 +5,6 @@ const workers: unknown[] = []
 const workersById = new Map<string, Worker>()
 const admissionsById = new Map<string, () => Promise<boolean>>()
 const platformOwned = mock(async (domain: string) => domain !== 'crowdsec')
-const workerGate = mock((_domain: string, worker: Worker, _options: { id: string }) => worker)
 const loaders: Promise<unknown>[] = []
 const key = new Uint8Array(32).fill(7)
 const validate = mock(() => key)
@@ -30,11 +29,6 @@ const applyHeaders = mock((_response: Response, _headers: Headers) => secured)
 const responseHeaders = mock((_headers: Headers) => {})
 const protocol = mock((_options: unknown) => 'https')
 const reconcileProxy = mock(() => {})
-const discoveryFlight = Promise.withResolvers<void>()
-const discovery = {
-    start: mock(() => discoveryFlight.promise),
-    stop: mock(() => discoveryFlight.promise),
-}
 const reconcileCrowdsec = mock(() => {})
 const certificateStart = mock(() => {})
 const certificateStop = mock(() => {})
@@ -102,9 +96,6 @@ await mock.module('@/server/security-headers.ts', () => ({
 await mock.module('@/server/ProxyRuntime/proxy-runtime.service.ts', () => ({
     reconcileProxyConfigurationService: reconcileProxy,
 }))
-await mock.module('@/server/Admin/DockerDiscovery/discovery-worker.ts', () => ({
-    dockerDiscoveryWorker: discovery,
-}))
 await mock.module('@/server/Admin/CrowdSec/crowdsec.service.ts', () => ({
     reconcileCrowdSecConfiguration: reconcileCrowdsec,
 }))
@@ -125,7 +116,6 @@ await mock.module('@/server/Notifications/notification-worker.server.ts', () => 
 await mock.module('@/server/Admin/NpmImport/npm-temp.ts', () => ({ pruneStaleNpmImports: prune }))
 await mock.module('@/server/LegacyHandoff/worker-admission.server.ts', () => ({
     isLegacyFeaturePlatformOwned: platformOwned,
-    createLegacyFeatureWorkerGate: workerGate,
 }))
 
 test('server bootstrap validates production, binds every worker and coalesces temporary-file pruning with stop cleanup', async () => {
@@ -147,32 +137,13 @@ test('server bootstrap validates production, binds every worker and coalesces te
         await Promise.all(loaders)
         expect(validate).toHaveBeenCalledTimes(1)
         expect(realtime).toHaveBeenCalledTimes(1)
-        expect(workers).toHaveLength(8)
-        // Discovery must keep observing ownership after startup so an aborted handoff can resume.
+        expect(workers).toHaveLength(7)
+        expect(workersById.has('docker_discovery')).toBe(false)
         expect([...admissionsById.keys()]).toEqual(['crowdsec_reconciliation'])
         expect(await admissionsById.get('crowdsec_reconciliation')!()).toBe(false)
         expect(platformOwned.mock.calls.map(([domain]) => domain)).toEqual(['crowdsec'])
-        expect(workerGate).toHaveBeenCalledWith(
-            'docker-discovery',
-            workersById.get('docker_discovery'),
-            {
-                id: 'docker_discovery',
-            },
-        )
         for (const worker of [reconcileProxy, reconcileCrowdsec, backup, notification])
             expect(workers).toContain(worker)
-        const discoveryLifecycle = workersById.get('docker_discovery')!
-        expect(discoveryLifecycle.start()).toBeUndefined()
-        expect(discovery.start).toHaveBeenCalledTimes(1)
-        let discoveryDrained = false
-        const drainingDiscovery = Promise.resolve(discoveryLifecycle.stop()).then(() => {
-            discoveryDrained = true
-        })
-        await Bun.sleep(1)
-        expect(discoveryDrained).toBe(false)
-        discoveryFlight.resolve()
-        await drainingDiscovery
-        expect(discoveryDrained).toBe(true)
         expect(workers).toContainEqual({ start: certificateStart, stop: certificateStop })
         expect(workers).toContainEqual({ start: jobsStart, stop: jobsStop })
         cleanup = workers.find(
@@ -180,8 +151,7 @@ test('server bootstrap validates production, binds every worker and coalesces te
                 typeof worker === 'object' &&
                 worker !== null &&
                 'start' in worker &&
-                worker !== discoveryLifecycle &&
-                ![discovery, backup, notification].includes(worker as typeof discovery) &&
+                ![backup, notification].includes(worker as typeof backup) &&
                 (worker as Worker).start !== certificateStart &&
                 (worker as Worker).start !== jobsStart,
         ) as Worker

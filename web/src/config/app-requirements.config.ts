@@ -27,7 +27,7 @@ export const BUNDLED_INSTALLER_CONFIG = 'docker/production/apps/catalog/installe
  */
 export const BUILT_IN_FEATURE_TRANSITIONS: readonly BuiltInFeatureTransition[] = [
     { domain: 'monitoring', status: 'retired', apps: ['rentnerproxy.monitoring'] },
-    { domain: 'docker-discovery', status: 'built-in', apps: ['rentnerproxy.docker-discovery'] },
+    { domain: 'docker-discovery', status: 'retired', apps: ['rentnerproxy.docker-discovery'] },
     { domain: 'load-balancer', status: 'built-in', apps: [] },
     { domain: 'dns', status: 'built-in', apps: [] },
     { domain: 'oidc', status: 'built-in', apps: [] },

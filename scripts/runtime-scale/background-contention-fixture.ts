@@ -8,6 +8,7 @@ import { buildNotificationConfiguration } from '../../web/src/server/Notificatio
 import * as notifications from '../../web/src/server/Notifications/notification-storage.ts'
 import { observeNotificationSignals } from '../../web/src/server/Notifications/incident-engine.ts'
 import { backgroundDeferredNotifications } from './background-notification-identities.ts'
+import { contentionArmSchema } from './background-contention.ts'
 import { dockerDiscoveryController } from '../../web/src/server/Controller/docker-discovery.server.ts'
 import {
     readDiscoveryRegistry,
@@ -157,7 +158,7 @@ export async function backgroundContentionFixture(context: FixtureContext) {
                 actorUserId: actor.id,
                 connectorRevision: connected.configuration.revision,
                 endpointHash: discoveryEndpointHash(endpoint),
-                error: 'reconcile_failed',
+                error: null,
                 owners: contentionDetachedOwners(context.command.seed),
                 results: [],
             })
@@ -167,21 +168,17 @@ export async function backgroundContentionFixture(context: FixtureContext) {
     if (context.command.phase === 'background-contention-arm') {
         const discoveryRevision = await database.transaction(async (transaction) => {
             await lockProxyRuntimeSettings(transaction)
-            const registry = await readDiscoveryRegistry(transaction)
-            const revision = registry.revision + 1
-            await writeDiscoveryRegistry(transaction, {
-                ...registry,
-                revision,
-                error: 'reconcile_failed',
-            })
-            return revision
+            return (await readDiscoveryRegistry(transaction)).revision
         })
         const response = await fetch(control + '/arm', {
             method: 'POST',
             signal: AbortSignal.timeout(2000),
         })
-        assert.equal(response.status, 204)
-        return { discoveryRevision }
+        assert.equal(response.status, 200)
+        return contentionArmSchema.parse({
+            discoveryRevision,
+            discoveryBaseline: await response.json(),
+        })
     }
     if (context.command.phase === 'background-contention-stop') {
         const saved = JSON.parse(await readFile(path, 'utf8')) as Saved
