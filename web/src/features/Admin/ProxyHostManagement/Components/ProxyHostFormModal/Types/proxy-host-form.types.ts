@@ -96,7 +96,7 @@ export interface ProxyHostFormModalHandler {
     readonly setRequestNewCertificate: (request: boolean) => void
 }
 
-export type ProxyHostFormFieldsProps = Pick<
+export type ProxyHostFormFieldsProps = { readonly poolManaged?: boolean | undefined } & Pick<
     ProxyHostFormModalState,
     | 'activeTab'
     | 'canConfigureBrowserCache'

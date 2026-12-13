@@ -21,6 +21,7 @@ import {
     type AppRuntimeStoredGrant,
     type AppRuntimeStoredIncidentCategory,
 } from '@/db/schema.ts'
+import { hasProxyHostPoolDependencies } from '@/server/Admin/ProxyHostManagement/proxy-host-pool-ownership.server.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import {
     abortInstallationLegacyHandoffsInTransaction,
@@ -441,7 +442,8 @@ export async function checkAppRuntimeDependenciesInTransaction(
         .from(appRuntimeOwnedProxyHosts)
         .where(eq(appRuntimeOwnedProxyHosts.installationId, installationId))
         .limit(1)
-    if (host) throw new AppRuntimeAuthorityError('conflict')
+    if (host || (await hasProxyHostPoolDependencies(transaction, installationId)))
+        throw new AppRuntimeAuthorityError('conflict')
     if (action === 'removable')
         return readInstallationLegacyHandoffsInTransaction(transaction, installationId)
 

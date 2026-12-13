@@ -2098,6 +2098,7 @@
                 "invalid_status_transition": "De proxyhost heeft die status al. Vernieuw de lijst en probeer het opnieuw.",
                 "invalid_input": "Controleer de proxyhostwaarden en probeer het opnieuw.",
                 "discovery_managed": "Deze host wordt beheerd via Docker-labels. Koppel hem los van Docker Discovery voordat je hem bewerkt of verwijdert.",
+                "pool_app_managed": "Geef de pool via Host bewerken terug aan Platform voordat je doelen wijzigt of de host verwijdert.",
                 "monitoring_handoff_open": "De bewaking van deze host wordt overgedragen aan een app. Verwijder de host zodra de overdracht is voltooid."
             },
             "validation": {
@@ -2297,6 +2298,17 @@
                 "invalid": "Gebruik 1–16 unieke padprefixen zoals /assets/ en een levensduur van 1 tot 3600 seconden."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Controleer de actieve gezondheidscontrole in de hosteditor van het platform voordat je bestemmingen toevoegt of vervangt. Je kunt bestaande bestemmingen hier nog steeds herschikken of verwijderen.",
+                "claimNotice": "Load Balancer gaat deze pool beheren. Geef de pool terug aan Platform via Host bewerken voordat je de app verwijdert.",
+                "claimSave": "Overnemen en opslaan",
+                "reloadCurrent": "Opgeslagen instellingen opnieuw laden",
+                "currentPool": "Huidige opgeslagen doelen",
+                "managedNotice": "Load Balancer beheert deze pool. Je kunt de pool ook teruggeven wanneer de app is gestopt.",
+                "returnNotice": "De pool voor {{domains}} teruggeven aan Platform? De doelen en de verdeling van het verkeer blijven gelijk.",
+                "returnAction": "Pool teruggeven aan Platform",
+                "returnDirty": "Sla de wijzigingen aan de host op of annuleer ze voordat je de pool teruggeeft aan Platform.",
+                "returnConfirm": "Teruggave bevestigen",
+                "returned": "Platform beheert deze pool weer. Open de host opnieuw nadat je je wijzigingen hebt opgeslagen.",
                 "title": "Upstreamdoelen",
                 "policy": "Doelselectie",
                 "single": "Eén doel",

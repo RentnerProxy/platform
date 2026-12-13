@@ -2133,6 +2133,7 @@
                 "invalid_status_transition": "O host proxy já está nesse estado. Atualize a lista e tente novamente.",
                 "invalid_input": "Reveja os valores do host proxy e tente novamente.",
                 "discovery_managed": "Este host é gerido por etiquetas Docker. Desassocie-o do Docker Discovery antes de o editar ou eliminar.",
+                "pool_app_managed": "Devolva o grupo à Platform em Editar host antes de alterar os destinos ou eliminar o host.",
                 "monitoring_handoff_open": "A monitorização deste host está a ser transferida para uma app. Elimine o host quando a transferência terminar."
             },
             "validation": {
@@ -2332,6 +2333,17 @@
                 "invalid": "Use 1–16 prefixos únicos, como /assets/, e uma duração entre 1 e 3600 segundos."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Revise a verificação de estado ativa no editor de hosts da plataforma antes de adicionar ou substituir destinos. Ainda pode reordenar ou remover os destinos existentes aqui.",
+                "claimNotice": "O Load Balancer vai gerir este grupo. Devolva-o à Platform em Editar host antes de desinstalar a aplicação.",
+                "claimSave": "Assumir a gestão e guardar",
+                "reloadCurrent": "Recarregar a configuração guardada",
+                "currentPool": "Destinos atualmente guardados",
+                "managedNotice": "O Load Balancer gere este grupo. Pode devolvê-lo mesmo com a aplicação parada.",
+                "returnNotice": "Devolver o grupo de {{domains}} à Platform? Os destinos e a distribuição do tráfego permanecem iguais.",
+                "returnAction": "Devolver grupo à Platform",
+                "returnDirty": "Guarde ou descarte as alterações do host antes de devolver o grupo à Platform.",
+                "returnConfirm": "Confirmar devolução",
+                "returned": "A Platform voltou a gerir este grupo. Volte a abrir o host depois de guardar as alterações.",
                 "title": "Destinos upstream",
                 "policy": "Seleção de destinos",
                 "single": "Destino único",

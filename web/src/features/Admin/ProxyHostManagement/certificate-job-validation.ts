@@ -28,6 +28,7 @@ export const requestProxyHostCertificateInputSchema = z.strictObject({
     idempotencyKey,
     proxyHostId: z.uuid(),
     expectedUpdatedAt: z.iso.datetime(),
+    expectedPoolRevision: z.uuid().optional(),
     request: hostCertificateRequestSchema,
 })
 export const certificateJobIdInputSchema = z.strictObject({ jobId: z.uuidv7() })

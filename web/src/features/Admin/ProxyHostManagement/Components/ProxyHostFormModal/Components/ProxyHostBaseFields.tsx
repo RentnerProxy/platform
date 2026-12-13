@@ -17,6 +17,7 @@ export default function ProxyHostBaseFields({
     domainKeys,
     addDomain,
     removeDomain,
+    poolManaged = false,
     onSchemeChange,
 }: ProxyHostBaseFieldsProps) {
     const { t } = useTranslationStore()
@@ -45,7 +46,7 @@ export default function ProxyHostBaseFields({
                             name={field.name}
                             required
                             aria-label={t('admin.proxyHosts.form.forwardScheme')}
-                            disabled={isPending}
+                            disabled={isPending || poolManaged}
                             aria-invalid={field.state.meta.errors.length > 0}
                             aria-describedby={`${formId}-forwardScheme-error`}
                             onBlur={field.handleBlur}
@@ -86,7 +87,7 @@ export default function ProxyHostBaseFields({
                                 id={inputId}
                                 name={field.name}
                                 value={field.state.value}
-                                disabled={isPending}
+                                disabled={isPending || poolManaged}
                                 inputMode="numeric"
                                 placeholder={t('placeholders.forwardPort')}
                                 maxLength={5}
@@ -124,7 +125,7 @@ export default function ProxyHostBaseFields({
                                 name={field.name}
                                 value={field.state.value}
                                 maxLength={1_024}
-                                disabled={isPending}
+                                disabled={isPending || poolManaged}
                                 autoCapitalize="none"
                                 autoCorrect="off"
                                 spellCheck={false}
@@ -145,7 +146,7 @@ export default function ProxyHostBaseFields({
             <UpstreamPoolFields
                 form={form}
                 formId={formId}
-                isPending={isPending}
+                isPending={isPending || poolManaged}
                 state={state}
                 handler={handler}
             />

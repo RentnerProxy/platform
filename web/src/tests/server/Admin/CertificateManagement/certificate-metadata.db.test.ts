@@ -247,6 +247,14 @@ test.skipIf(!enabled)(
                 id uuid primary key default uuidv7(), created_at timestamptz default now(),
                 actor_user_id uuid, actor_kind text not null, action text not null, resource text not null,
                 target_id uuid, result text not null, metadata jsonb not null default '{}');`)
+            // The event worker records real audit rows. Install its retention counter
+            // and triggers in this disposable schema just as in an upgraded database.
+            const retention = await Promise.all(
+                ['0033_needy_the_hand.sql', '0034_audit_retention_cardinality_v1.sql'].map((name) =>
+                    Bun.file(new URL('../../../../../drizzle/' + name, import.meta.url)).text(),
+                ),
+            )
+            await execute(['BEGIN;', ...retention, 'COMMIT;'].join('\n'))
             const child = Bun.spawn(
                 [
                     process.execPath,
@@ -270,7 +278,7 @@ test.skipIf(!enabled)(
                 child.exited,
             ])
             expect(exitCode, stdout + stderr).toBe(0)
-            expect(stderr).toContain('5 pass')
+            expect(Number(stderr.match(/(\d+) pass/u)?.[1])).toBeGreaterThanOrEqual(8)
             expect(stderr).toContain('0 fail')
             // The worker's full metadata response omitted this valid certificate.
             expect((await captureValidCertificateVersions(database)).map((row) => row.id)).toEqual([

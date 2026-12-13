@@ -2117,6 +2117,7 @@
                 "invalid_status_transition": "Der Proxy-Host befindet sich bereits in diesem Zustand. Lade die Liste neu und versuche es erneut.",
                 "invalid_input": "Prüfe die Angaben zum Proxy-Host und versuche es erneut.",
                 "discovery_managed": "Dieser Host wird über Docker-Labels verwaltet. Trenne ihn vor dem Bearbeiten oder Löschen von Docker Discovery.",
+                "pool_app_managed": "Gib den Pool unter „Host bearbeiten“ an die Platform zurück, bevor du die Ziele änderst oder den Host löschst.",
                 "monitoring_handoff_open": "Das Monitoring dieses Hosts wird gerade an eine App übergeben. Lösche den Host, sobald die Übergabe abgeschlossen ist."
             },
             "validation": {
@@ -2316,6 +2317,17 @@
                 "invalid": "1–16 eindeutige Pfadpräfixe wie /assets/ und eine Lebensdauer von 1 bis 3600 Sekunden angeben."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Prüfe den aktiven Healthcheck im Host-Editor der Platform, bevor du Ziele hinzufügst oder ersetzt. Bestehende Ziele kannst du hier weiterhin neu anordnen oder entfernen.",
+                "claimNotice": "Load Balancer übernimmt die Verwaltung dieses Pools. Gib ihn vor der Deinstallation über „Host bearbeiten“ an die Platform zurück.",
+                "claimSave": "Übernehmen und speichern",
+                "reloadCurrent": "Gespeicherten Stand neu laden",
+                "currentPool": "Aktuell gespeicherte Ziele",
+                "managedNotice": "Load Balancer verwaltet diesen Pool. Du kannst ihn auch bei gestoppter App zurückgeben.",
+                "returnNotice": "Soll die Platform den Pool für {{domains}} wieder verwalten? Ziele und Verkehrsverteilung bleiben unverändert.",
+                "returnAction": "Pool zurückgeben",
+                "returnDirty": "Speichere oder verwirf deine Änderungen am Host, bevor du den Pool an die Platform zurückgibst.",
+                "returnConfirm": "Rückgabe bestätigen",
+                "returned": "Die Platform verwaltet den Pool wieder. Öffne den Host nach dem Speichern deiner Änderungen erneut.",
                 "title": "Upstream-Ziele",
                 "policy": "Zielauswahl",
                 "single": "Einzelnes Ziel",

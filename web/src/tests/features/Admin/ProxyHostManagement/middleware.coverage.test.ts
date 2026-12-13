@@ -65,7 +65,7 @@ describe('proxy host server function boundary', () => {
         [
             handlers.updateProxyHostHandler,
             'updateProxyHostService',
-            { ...host, proxyHostId: id },
+            { ...host, proxyHostId: id, expectedUpdatedAt: '2026-01-01T00:00:00.000Z' },
             PERMISSIONS.PROXY_HOSTS_UPDATE,
         ],
         [
@@ -254,4 +254,10 @@ describe('proxy host server function boundary', () => {
             })
         }
     })
+})
+
+test('a submitted host form must include the host revision', async () => {
+    await expect(
+        boundary.invoke(handlers.updateProxyHostHandler, { ...host, proxyHostId: id }),
+    ).rejects.toThrow()
 })

@@ -1,3 +1,4 @@
+import { nextProxyHostUpdatedAt } from '@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts'
 import { canCancelDelegatedCertificate } from '@/lib/Admin/CertificateManagement/certificateOperations.ts'
 import type {
     DeleteCertificateResult,
@@ -574,7 +575,7 @@ async function detachCertificateAssignments(
     if (proxyHostIds.length > 0) {
         await transaction
             .update(proxyHosts)
-            .set({ certificateId: null, forceHttps: false, updatedAt })
+            .set({ certificateId: null, forceHttps: false, updatedAt: nextProxyHostUpdatedAt() })
             .where(eq(proxyHosts.certificateId, certificateId))
         await recordProxyHostEventsInTransaction(
             transaction,

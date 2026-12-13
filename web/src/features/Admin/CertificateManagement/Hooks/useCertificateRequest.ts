@@ -30,6 +30,7 @@ import type { DnsConnectionChoice } from '@/lib/DnsConnections/Types/dns-connect
 export default function useCertificateRequest({
     certificateJob,
     expectedUpdatedAt,
+    expectedPoolRevision,
     initialDomains,
     initialName,
     proxyHostId,
@@ -124,6 +125,7 @@ export default function useCertificateRequest({
                                 idempotencyKey,
                                 proxyHostId,
                                 expectedUpdatedAt: expectedUpdatedAt!,
+                                ...(expectedPoolRevision && { expectedPoolRevision }),
                                 request: (() => {
                                     const { domains: _domains, ...request } = parsed!
                                     return request

@@ -1,3 +1,5 @@
+import { HOST_POOL_EDITOR } from '@/lib/AppUi/host-pool-editor.ts'
+import HostPoolEditor from './HostPoolEditor.tsx'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import AppUiFrame from '../AppUiFrame.tsx'
 import useAppHostActionDialogLogic from '../Hooks/useAppHostActionDialogLogic.ts'
@@ -12,6 +14,9 @@ export default function AppHostActionDialog(props: AppHostActionDialogProps) {
     const { t } = useTranslationStore()
     const { state, handler } = useAppHostActionDialogLogic(props)
 
+    const nativePoolEditor =
+        state.app?.appId === HOST_POOL_EDITOR.appId && props.actionId === HOST_POOL_EDITOR.actionId
+
     return (
         <AppDialogSurfaceModal
             open={props.open}
@@ -19,7 +24,28 @@ export default function AppHostActionDialog(props: AppHostActionDialogProps) {
             title={state.title ?? t('appUi.unavailable')}
             description={props.hostDomains.join(', ')}
         >
-            {state.app && state.route ? (
+            {nativePoolEditor && state.app ? (
+                props.open &&
+                state.app.hostActions.some(
+                    ({ id, route }) =>
+                        id === HOST_POOL_EDITOR.actionId && route === HOST_POOL_EDITOR.route,
+                ) &&
+                state.app.permissionKeys.includes(HOST_POOL_EDITOR.permission) ? (
+                    <HostPoolEditor
+                        onSaved={() => props.onOpenChange(false)}
+                        key={JSON.stringify([
+                            state.app.installationId,
+                            state.app.generation,
+                            props.hostId,
+                        ])}
+                        binding={{
+                            installationId: state.app.installationId,
+                            generation: state.app.generation,
+                            hostId: props.hostId,
+                        }}
+                    />
+                ) : null
+            ) : state.app && state.route ? (
                 <AppUiFrame
                     app={state.app}
                     slot="proxyHostTab"
