@@ -282,6 +282,14 @@ impl ProxyRuntime {
         } else if request.host_type == HostType::Redirect {
             result.stages.upstream = Stage::new(Status::NotApplicable, Code::RedirectHost);
             result.stages.tls = Stage::new(Status::NotApplicable, Code::RedirectHost);
+        } else if Class::of(&request) == Class::App
+            && snapshot
+                .proxy
+                .as_ref()
+                .is_some_and(|host| !crate::proxy::app_upstream_host_allowed(&host.forward_host))
+        {
+            // A name blocked by policy must not depend on the DNS server's answer.
+            result.stages.upstream = Stage::target_restricted();
         } else if let Some(host) = &snapshot.proxy {
             let upstream_start = Instant::now();
             let shared_deadline = request.timeout_ms.map(|timeout| {

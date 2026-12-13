@@ -1996,6 +1996,34 @@ async fn invalid_installation_id_is_rejected_before_any_admission() {
 }
 
 #[tokio::test]
+async fn app_target_restrictions_do_not_depend_on_dns_or_make_an_http_request() {
+    let http = HttpFixture::new(200, None, false).await;
+    let fixture = Fixture::new(http.port).await;
+    for (name, resolves) in [("backend.localhost", false), (BACKEND, true)] {
+        fixture
+            .runtime
+            .active_configuration
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .proxy_hosts[0]
+            .forward_host = name.into();
+        let dns = DnsFixture::normal().await;
+        let result = fixture
+            .runtime
+            .diagnose_domain_inner(app_request(&fixture, INSTALLATION), Some(dns.resolver()))
+            .await
+            .unwrap();
+        let stage = serde_json::to_value(result.stages.upstream).unwrap();
+        assert_eq!(stage["reason"], "targetRestricted");
+        assert_eq!(stage["code"], "skipped");
+        assert_eq!(!dns.queries.lock().await.is_empty(), resolves);
+        assert!(http.requests.lock().await.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn app_probes_use_their_own_admission_and_never_block_other_classes() {
     let http = HttpFixture::new(200, None, true).await;
     let fixture = Fixture::new(http.port).await;
