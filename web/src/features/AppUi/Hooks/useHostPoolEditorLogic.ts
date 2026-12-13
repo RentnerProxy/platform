@@ -14,10 +14,10 @@ import {
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
 import { useAppUi } from '../AppUiProvider.tsx'
 import {
-    loadHostPoolEditor,
-    previewHostPoolEditor,
-    saveHostPoolEditor,
-} from '../pool-editor.middleware.ts'
+    loadHostPoolEditorHandler,
+    previewHostPoolEditorHandler,
+    saveHostPoolEditorHandler,
+} from '../HostPoolEditor/middleware.ts'
 
 type Member = { key: string; host: string; port: string }
 type Draft = { policy: HostPoolValues['policy']; members: Member[] }
@@ -39,7 +39,7 @@ export function useLoadHostPoolEditor(binding: HostPoolBinding) {
     const sessionId = useAppUi()?.sessionId
     return useQuery({
         queryKey: ['app-host-pool', sessionId, binding],
-        queryFn: ({ signal }) => loadHostPoolEditor({ data: binding, signal }),
+        queryFn: ({ signal }) => loadHostPoolEditorHandler({ data: binding, signal }),
         enabled: Boolean(sessionId),
         retry: false,
         gcTime: 0,
@@ -59,14 +59,14 @@ export default function useHostPoolEditorLogic(
     const preview = useMutation({
         mutationFn: async (input: HostPoolPreviewInput) => ({
             input,
-            result: await previewHostPoolEditor({ data: input }),
+            result: await previewHostPoolEditorHandler({ data: input }),
         }),
     })
     const reviewed = preview.data?.result.ok
         ? { input: preview.data.input, ...preview.data.result.data }
         : undefined
     const save = useMutation({
-        mutationFn: (data: HostPoolSaveInput) => saveHostPoolEditor({ data }),
+        mutationFn: (data: HostPoolSaveInput) => saveHostPoolEditorHandler({ data }),
         onSuccess: async (result) => {
             if (!result.ok) return
             toast.success(

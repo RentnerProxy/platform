@@ -48,25 +48,25 @@ async function poolAction<T>(
     }
 }
 
-export const loadHostPoolEditor = createServerFn({ method: 'GET' })
+export const loadHostPoolEditorHandler = createServerFn({ method: 'GET' })
     .validator(hostPoolEditorBinding)
     .handler(({ data }) =>
         poolAction((sessionId, signal) => hostPoolEditor.load(sessionId, data, signal)),
     )
 
-export const previewHostPoolEditor = createServerFn({ method: 'POST' })
+export const previewHostPoolEditorHandler = createServerFn({ method: 'POST' })
     .validator(hostPoolEditorPreview)
     .handler(({ data }) =>
         poolAction((sessionId, signal) => hostPoolEditor.preview(sessionId, data, signal), true),
     )
 
-export const saveHostPoolEditor = createServerFn({ method: 'POST' })
+export const saveHostPoolEditorHandler = createServerFn({ method: 'POST' })
     .validator(hostPoolEditorSave)
     .handler(({ data }) =>
         poolAction((sessionId, signal) => hostPoolEditor.save(sessionId, data, signal), true),
     )
 
-export const previewHostPoolReturn = createServerFn({ method: 'POST' })
+export const previewHostPoolReturnHandler = createServerFn({ method: 'POST' })
     .validator(hostPoolReturnPreview)
     .handler(({ data }) =>
         poolAction(
@@ -75,7 +75,7 @@ export const previewHostPoolReturn = createServerFn({ method: 'POST' })
         ),
     )
 
-export const returnHostPoolToPlatform = createServerFn({ method: 'POST' })
+export const returnHostPoolToPlatformHandler = createServerFn({ method: 'POST' })
     .validator(hostPoolReturn)
     .handler(({ data }) =>
         poolAction(

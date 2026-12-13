@@ -6,6 +6,7 @@ const boundary = await createMiddlewareHarness()
 const origin = 'https://platform.example.test'
 const sessionId = '0198d98a-0000-7000-8000-000000000001'
 const getSession = mock(() => Promise.resolve({ id: sessionId }))
+const load = mock(() => Promise.resolve({ revision: 'a'.repeat(64), pool: null }))
 const preview = mock(() => Promise.resolve({ confirmation: 'b'.repeat(64) }))
 const save = mock(() => Promise.resolve('applied'))
 let request: Request
@@ -20,12 +21,13 @@ await mock.module('@/server/Auth/Access/sessions.service.ts', () => ({
     getCurrentSessionService: getSession,
 }))
 await mock.module('@/server/AppRuntime/ui/host-pool-editor.server.ts', () => ({
-    hostPoolEditor: { preview, save, previewReturn: preview, returnToPlatform: save },
+    hostPoolEditor: { load, preview, save, previewReturn: preview, returnToPlatform: save },
 }))
-const handlers = await import('@/features/AppUi/pool-editor.middleware.ts')
+const handlers = await import('@/features/AppUi/HostPoolEditor/middleware.ts')
 beforeEach(() => {
     boundary.reset()
     getSession.mockClear()
+    load.mockClear()
     preview.mockClear()
     save.mockClear()
 })
@@ -46,10 +48,24 @@ function setRequest(header: string | null, method = 'POST') {
     })
 }
 
+test('loading a pool uses the authenticated session and cannot be cached', async () => {
+    const { installationId, generation, hostId } = input
+    const binding = { installationId, generation, hostId }
+    const handler = handlers.loadHostPoolEditorHandler
+    setRequest(null, 'GET')
+    expect(boundary.methods.get(handler)).toBe('GET')
+    expect(await boundary.invoke(handler, binding)).toMatchObject({
+        ok: true,
+        data: { pool: null },
+    })
+    expect(load).toHaveBeenCalledWith(sessionId, binding, expect.any(AbortSignal))
+    expect(boundary.headers.get('Cache-Control')).toBe('private, no-store')
+})
+
 const mutations = [
-    [handlers.previewHostPoolEditor, preview, input],
+    [handlers.previewHostPoolEditorHandler, preview, input],
     [
-        handlers.saveHostPoolEditor,
+        handlers.saveHostPoolEditorHandler,
         save,
         { ...input, takeOwnership: true, confirmation: 'b'.repeat(64) },
     ],
@@ -82,16 +98,20 @@ test('returning a pool requires an explicit same-origin confirmation', async () 
     const data = { hostId: input.hostId }
     const signed = { ...data, confirmation: 'b'.repeat(64) }
     setRequest(null)
-    expect(await boundary.invoke(handlers.previewHostPoolReturn, data)).toMatchObject({ ok: false })
+    expect(await boundary.invoke(handlers.previewHostPoolReturnHandler, data)).toMatchObject({
+        ok: false,
+    })
     setRequest('https://other.example.test')
-    expect(await boundary.invoke(handlers.returnHostPoolToPlatform, signed)).toMatchObject({
+    expect(await boundary.invoke(handlers.returnHostPoolToPlatformHandler, signed)).toMatchObject({
         ok: false,
     })
     expect(getSession).not.toHaveBeenCalled()
     setRequest(origin)
-    expect(await boundary.invoke(handlers.previewHostPoolReturn, data)).toMatchObject({ ok: true })
+    expect(await boundary.invoke(handlers.previewHostPoolReturnHandler, data)).toMatchObject({
+        ok: true,
+    })
     expect(preview).toHaveBeenCalledWith(sessionId, input.hostId, expect.any(AbortSignal))
-    expect(await boundary.invoke(handlers.returnHostPoolToPlatform, signed)).toMatchObject({
+    expect(await boundary.invoke(handlers.returnHostPoolToPlatformHandler, signed)).toMatchObject({
         ok: true,
     })
     expect(save).toHaveBeenCalledWith(
@@ -107,7 +127,7 @@ test('custom probe rejection provides instructions without returning the path', 
     preview.mockRejectedValueOnce(
         new AppRuntimeProblem(422, 'privateProbeTargets', '/private?never=returned'),
     )
-    expect(await boundary.invoke(handlers.previewHostPoolEditor, input)).toEqual({
+    expect(await boundary.invoke(handlers.previewHostPoolEditorHandler, input)).toEqual({
         ok: false,
         message: 'admin.proxyHosts.upstreamPool.privateProbeTargets',
     })

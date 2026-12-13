@@ -1,17 +1,19 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-    previewHostPoolReturn,
-    returnHostPoolToPlatform,
-} from '@/features/AppUi/pool-editor.middleware.ts'
+    previewHostPoolReturnHandler,
+    returnHostPoolToPlatformHandler,
+} from '@/features/AppUi/HostPoolEditor/middleware.ts'
 import { invalidateProxyHostManagementCache } from '@/lib/Admin/ProxyHostManagement/proxyHostManagementCache.ts'
 
 export default function useHostPoolReturn(hostId: string, onReturned: () => void) {
     const client = useQueryClient()
-    const preview = useMutation({ mutationFn: () => previewHostPoolReturn({ data: { hostId } }) })
+    const preview = useMutation({
+        mutationFn: () => previewHostPoolReturnHandler({ data: { hostId } }),
+    })
     const proof = preview.data?.ok ? preview.data.data : null
     const release = useMutation({
         mutationFn: (confirmation: string) =>
-            returnHostPoolToPlatform({ data: { hostId, confirmation } }),
+            returnHostPoolToPlatformHandler({ data: { hostId, confirmation } }),
         onSuccess: async (result) => {
             if (result.ok) await invalidateProxyHostManagementCache(client)
         },

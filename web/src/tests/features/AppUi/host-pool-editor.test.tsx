@@ -59,12 +59,12 @@ await mock.module('@/features/AppUi/AppUiProvider.tsx', () => ({
 await mock.module('@/features/AppUi/AppUiFrame.tsx', () => ({
     default: () => <div data-test="sandboxed-frame" />,
 }))
-await mock.module('@/features/AppUi/pool-editor.middleware.ts', () => ({
-    loadHostPoolEditor: load,
-    previewHostPoolEditor: preview,
-    saveHostPoolEditor: save,
-    previewHostPoolReturn: previewReturn,
-    returnHostPoolToPlatform: returnPool,
+await mock.module('@/features/AppUi/HostPoolEditor/middleware.ts', () => ({
+    loadHostPoolEditorHandler: load,
+    previewHostPoolEditorHandler: preview,
+    saveHostPoolEditorHandler: save,
+    previewHostPoolReturnHandler: previewReturn,
+    returnHostPoolToPlatformHandler: returnPool,
 }))
 
 function proxyHost(
