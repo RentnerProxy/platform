@@ -124,6 +124,16 @@ describe('affected CI selection', () => {
         '.github/workflows/app-runtime-reference.yml',
         '.github/scripts/ci/fixtures/app-ipc-boundaries.sh',
         '.github/scripts/ci/fixtures/app-monitoring-handoff.ts',
+        '.github/scripts/ci/fixtures/app-discovery-handoff.ts',
+        'web/src/server/Admin/DockerDiscovery/discovery-handoff.server.ts',
+        'web/src/server/AppRuntime/discovery-control.server.ts',
+        'web/src/server/AppRuntime/gateway.server.ts',
+        'web/src/server/AppRuntime/services.server.ts',
+        'web/src/server/Controller/docker-discovery.server.ts',
+        'web/src/config/docker-discovery.config.ts',
+        'web/src/lib/DockerDiscovery/management.ts',
+        'core/src/runtime/docker_discovery/worker.rs',
+        'core/src/server/handlers/docker_discovery.rs',
     ])('%s selects the native app runtime reference', (path) => {
         expect(selectChecks([path]).app_runtime).toBe(true)
     })
