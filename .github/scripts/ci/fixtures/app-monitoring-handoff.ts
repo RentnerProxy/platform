@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { CatalogSnapshot } from '../../../../web/src/lib/AppCatalog/contract.ts'
+import { mintAppView } from './app-frame.ts'
 
 export const monitoringDomain = 'monitoring-handoff.invalid'
 export const monitoringPort = 49152
@@ -108,32 +109,6 @@ async function seedSessions(sql: Sql, installationId: string) {
     return { ownerSession, readerSession, readerRole }
 }
 
-async function mintMonitoringView(
-    native: Native,
-    installationId: string,
-    generation: number,
-    sessionId: string,
-    origin: string,
-) {
-    const { status, body } = await native('/v1/frames/mint', {
-        installationId,
-        generation,
-        sessionId,
-        expiresAt: Date.now() + 120_000,
-        origin,
-    })
-    assert.equal(status, 200, 'the manager mints a generation-bound app frame')
-    const token = (body as { frameToken?: string }).frameToken
-    assert.ok(token)
-    return (operation: string, payload: unknown) =>
-        native(`/v1/apps/${installationId}/${generation}/operations/${operation}`, {
-            sessionId,
-            idempotencyKey: randomUUID(),
-            binding: { kind: 'frame', token, origin },
-            payload,
-        })
-}
-
 function assertImportedHistory(
     history: Awaited<ReturnType<Native>>,
     observationId: string,
@@ -185,7 +160,7 @@ export async function verifyRestoredMonitoringHistory(
                     now() + interval '15 minutes', NULL);
         COMMIT;`,
     )
-    const request = await mintMonitoringView(native, installationId, generation, sessionId, origin)
+    const request = await mintAppView(native, installationId, generation, sessionId, origin)
     const { hostId, observationId, incidentId } = fixture
     assertImportedHistory(await request('get-host-history', { hostId }), observationId, incidentId)
 }
@@ -248,7 +223,7 @@ export async function verifyMonitoringHandoff(
 
     const sessions = await seedSessions(sql, installationId)
     const mint = (sessionId: string, appGeneration = generation) =>
-        mintMonitoringView(native, installationId, appGeneration, sessionId, origin)
+        mintAppView(native, installationId, appGeneration, sessionId, origin)
     const owner = await mint(sessions.ownerSession)
     const reader = await mint(sessions.readerSession)
     const history = await owner('get-host-history', { hostId })
