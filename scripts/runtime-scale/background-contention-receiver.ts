@@ -51,8 +51,10 @@ export async function startContentionReceivers(
                     discovery: discovery.stats(),
                 })
             if (request.method === 'POST' && path === '/arm') {
+                // Capture the baseline in the same turn that releases the event burst.
+                const { emitted, lists, inspections } = discovery.stats()
                 discovery.arm()
-                return new Response(null, { status: 204 })
+                return Response.json({ emitted, lists, inspections })
             }
             if (request.method === 'POST' && path === '/stop') {
                 setTimeout(() => {

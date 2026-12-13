@@ -644,46 +644,49 @@ export function createBeta2AutomationFixture(runId: string) {
                 acknowledgeRestore: true,
             })
             assert.equal(result.status, 200)
-            const connector = JSON.parse(result.body).configuration ?? JSON.parse(result.body)
-            await psql(
-                command,
-                id,
-                setting(discoveryKey, {
-                    ...registry,
-                    revision: registry.revision + 1,
-                    connectorRevision: connector.revision,
-                }),
-            )
             await waitFor(
                 async () => {
-                    const state = await settings(command, id)
-                    const currentRegistry = discoveryRegistrySchema.parse(state[discoveryKey])
-                    if (
-                        currentRegistry.runtimeStatus !== 'applied' ||
-                        currentRegistry.owners.find((item) => item.hostId === hostId)
-                            ?.containerId !== containerId()
+                    const status = await controllerCall(
+                        id,
+                        '/internal/v1/discovery/docker/status',
+                        'GET',
                     )
-                        return false
+                    if (status.status !== 200) return false
+                    const observed = JSON.parse(status.body) as {
+                        status: string
+                        stale: boolean
+                        candidates: { containerId: string; target: { port: number } | null }[]
+                    }
                     return (
-                        Number(
-                            await psql(
-                                command,
-                                id,
-                                `SELECT forward_port FROM rentnerproxy.proxy_hosts WHERE id=${sqlQuote(hostId)};`,
-                            ),
-                        ) ===
-                        18087 + generation
+                        observed.status === 'ready' &&
+                        !observed.stale &&
+                        observed.candidates.some(
+                            (candidate) =>
+                                candidate.containerId === containerId() &&
+                                candidate.target?.port === 18087 + generation,
+                        )
                     )
                 },
-                'discovery resumes and updates the same owned host',
+                'the connector observes the new inventory after explicit restore acknowledgement',
                 45_000,
+            )
+            assert.equal(
+                Number(
+                    await psql(
+                        command,
+                        id,
+                        `SELECT forward_port FROM rentnerproxy.proxy_hosts WHERE id=${sqlQuote(hostId)};`,
+                    ),
+                ),
+                18087,
+                'the retired synchronizer leaves the saved proxy host unchanged',
             )
             const after = await settings(command, id)
             assert.deepEqual(hostTagStateSchema.parse(after[tagsKey]), tagState)
-            const owner = discoveryRegistrySchema
-                .parse(after[discoveryKey])
-                .owners.find((item) => item.hostId === hostId)
-            assert.equal(owner?.containerId, containerId())
+            const retained = discoveryRegistrySchema.parse(after[discoveryKey])
+            assert.deepEqual(retained, discoveryRegistrySchema.parse(current[discoveryKey]))
+            const owner = retained.owners.find((item) => item.hostId === hostId)
+            assert.equal(owner?.containerId, registry.owners[0]!.containerId)
             assert.equal(owner?.key, registry.owners[0]!.key)
         },
     }

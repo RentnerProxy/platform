@@ -19,13 +19,8 @@ import {
     saveDnsConnectionService,
     getDnsConnectionsService,
 } from '../../../../web/src/server/Admin/DnsConnections/dns-connections.service.ts'
-import {
-    getDiscoveryOverviewService,
-    connectDiscoveryService,
-    changeDiscoveryService,
-} from '../../../../web/src/server/Admin/DockerDiscovery/discovery-management.service.ts'
-import { dockerDiscoveryWorker } from '../../../../web/src/server/Admin/DockerDiscovery/discovery-worker.ts'
-import { readDiscoveryRegistry } from '../../../../web/src/server/Admin/DockerDiscovery/discovery-storage.server.ts'
+import { getDiscoveryOverviewService } from '../../../../web/src/server/Admin/DockerDiscovery/discovery-management.service.ts'
+import { dockerDiscoveryController } from '../../../../web/src/server/Controller/docker-discovery.server.ts'
 import {
     createProxyHostService,
     updateProxyHostService,
@@ -123,7 +118,6 @@ export async function runBeta2Journeys(input: Beta2JourneyInput) {
         assert.equal(docker.snapshot?.configuration.settings.enabled, false)
         assert.equal(notification.enabled, false)
         await notificationWorker.runOnce()
-        await dockerDiscoveryWorker.trigger()
         assert.deepEqual(
             receivers.counters,
             {
@@ -248,39 +242,35 @@ export async function runBeta2Journeys(input: Beta2JourneyInput) {
         'Web management replaces standalone DDNS through DB audit, real controller and counted provider writes',
     )
 
-    await authorized(() =>
-        connectDiscoveryService({
-            expectedRevision: 0,
-            connectorRevision: 0,
-            endpoint: receivers.url,
-            acknowledgeRestore: false,
-        }),
-    )
+    await dockerDiscoveryController.save({
+        expectedRevision: 0,
+        actorUserId: context.actorId,
+        configuration: { enabled: true, endpoint: receivers.url },
+        acknowledgeRestore: false,
+    })
     await waitForBeta2(
         async () => (await discovery()).snapshot?.status === 'ready',
         'Docker inventory ready',
     )
+    const review = await discovery()
+    assert.equal(review.management.canConfigure, false)
+    const source = review.snapshot?.candidates.find((row) =>
+        row.domains.includes('discovered.beta2.test'),
+    )
+    assert.ok(source)
     assert.ok(
         !(await hosts()).some((host) => host.domains.includes('discovered.beta2.test')),
-        'connecting alone does not adopt a host',
+        'an opted-in container does not create a host without the official app',
     )
-    const reviewed = await discovery()
-    await authorized(() =>
-        changeDiscoveryService({
-            action: 'enable',
-            expectedRevision: reviewed.management.revision,
-            previewToken: reviewed.previewToken,
+    const discovered = await authorized(() =>
+        createProxyHostService({
+            domains: ['discovered.beta2.test'],
+            forwardScheme: 'http',
+            forwardHost: receivers.dockerAddress,
+            forwardPort: receivers.primaryPort,
+            enabled: true,
         }),
     )
-    await dockerDiscoveryWorker.start()
-    await waitForBeta2(
-        async () => (await hosts()).some((host) => host.domains.includes('discovered.beta2.test')),
-        'reviewed Docker host persisted',
-    )
-    const discovered = (await hosts()).find((host) =>
-        host.domains.includes('discovered.beta2.test'),
-    )
-    assert.ok(discovered)
     const discoveredId = discovered.id
     const catalog = await authorized(() => getHostTagCatalogService('proxy'))
     const tags = await authorized(() =>
@@ -311,7 +301,6 @@ export async function runBeta2Journeys(input: Beta2JourneyInput) {
         async () => (await discovery()).snapshot?.status === 'unavailable',
         'Docker outage reported',
     )
-    await dockerDiscoveryWorker.trigger()
     assert.equal(
         (await getProxyRuntimeSnapshotService()).revision,
         beforeDockerOutage,
@@ -476,40 +465,31 @@ export async function runBeta2Journeys(input: Beta2JourneyInput) {
         assert.ok(applied.rows.every((row) => row.status === 'applied'))
     }
     async function recreate() {
-        const before = (await database.transaction(readDiscoveryRegistry)).owners.find(
-            (owner) => owner.hostId === discoveredId,
+        const before = (await discovery()).snapshot?.candidates.find((row) =>
+            row.domains.includes('discovered.beta2.test'),
         )
         assert.ok(before)
         receivers.recreateContainer()
         await waitForBeta2(async () => {
-            await dockerDiscoveryWorker.trigger()
-            const registry = await database.transaction(readDiscoveryRegistry)
-            return registry.owners.some(
-                (owner) =>
-                    owner.hostId === discoveredId &&
-                    owner.containerId !== before.containerId &&
-                    owner.state === 'managed',
-            )
-        }, 'container recreate retains the managed host identity')
-        const host = (await hosts()).find((entry) => entry.id === discoveredId)
-        assert.ok(host)
-        assert.ok(
-            host.tags?.some((tag) => tag.id === tagId),
-            'recreate retains assigned tags',
-        )
-        assert.equal(
-            (await hosts()).filter((entry) => entry.domains.includes('discovered.beta2.test'))
-                .length,
-            1,
-            'recreate never duplicates a host',
-        )
-        await waitForBeta2(async () => {
-            const response = await http('discovered.beta2.test')
+            const snapshot = (await discovery()).snapshot
             return (
-                response.status === 200 &&
-                response.body.backend === (host.forwardPort === receivers.primaryPort ? 'a' : 'b')
+                snapshot?.status === 'ready' &&
+                snapshot.candidates.some(
+                    (candidate) =>
+                        candidate.sourceId === before.sourceId &&
+                        candidate.containerId !== before.containerId,
+                )
             )
-        }, 'automatic event-driven recreate reaches the new real upstream')
+        }, 'connector observes the replacement container')
+        const matching = (await hosts()).filter((host) =>
+            host.domains.includes('discovered.beta2.test'),
+        )
+        assert.equal(matching.length, 1)
+        const host = matching[0]!
+        assert.equal(host.id, discoveredId)
+        assert.ok(host.tags?.some((tag) => tag.id === tagId))
+        assert.equal(host.forwardPort, receivers.primaryPort)
+        assert.equal((await http('discovered.beta2.test')).body.backend, 'a')
     }
     await input.withPausedDdnsScheduler(async () => {
         for (let round = 0; round < 3; round += 1) {

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { runBunScript } from '@/tests/Helpers/runBunScript.ts'
 
-test('arm and seed increment the registry observed after acquiring the runtime lock', async () => {
+test('seed writes under the runtime lock and arm captures the unchanged registry baseline', async () => {
     const output = await runBunScript(
         `
         import { mock } from 'bun:test'
@@ -29,7 +29,7 @@ test('arm and seed increment the registry observed after acquiring the runtime l
             lockNotificationConfiguration: async () => {}, writeNotificationConfiguration: async () => {},
             lockNotificationRuntime: async () => ({ engine: {} }), writeNotificationRuntime: async () => {},
         }))
-        globalThis.fetch = async () => new Response(null, { status: 204 })
+        globalThis.fetch = async () => Response.json({ emitted: 0, lists: 2, inspections: 16 })
         const { backgroundContentionFixture } = await import('./scripts/runtime-scale/background-contention-fixture.ts')
         const database = {
             transaction: async operation => operation({ id: ++transactionId }),
@@ -50,10 +50,11 @@ test('arm and seed increment the registry observed after acquiring the runtime l
         events: [
             ['lock', 1],
             ['read', 1, true],
-            ['write', 1],
         ],
-        value: { enabled: false, revision: 9, marker: 'latest', error: 'reconcile_failed' },
-        armed: { discoveryRevision: 9 },
+        armed: {
+            discoveryRevision: 8,
+            discoveryBaseline: { emitted: 0, lists: 2, inspections: 16 },
+        },
     })
     expect(result.seed.value).toMatchObject({ enabled: true, revision: 9, marker: 'latest' })
     const last = result.seed.events.slice(-3)

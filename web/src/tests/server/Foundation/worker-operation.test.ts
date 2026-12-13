@@ -7,9 +7,9 @@ import { ResourceAdmissionError } from '@/server/Foundation/resource-admission.t
 describe('observed worker execution', () => {
     test('unexecuted completions and resource admission preserve a failed lane until actual recovery', async () => {
         workerObservability.reset()
-        workerObservability.begin('docker_discovery')('failure')
+        workerObservability.begin('certificate_jobs')('failure')
         await observeWorkerOperation(
-            'docker_discovery',
+            'certificate_jobs',
             async () => undefined,
             undefined,
             () => ({ outcome: 'deferred', recoverLane: false }),
@@ -18,22 +18,22 @@ describe('observed worker execution', () => {
             (['busy', 'deadline', 'cancelled'] as const).map((reason) => {
                 const error = new ResourceAdmissionError(reason)
                 return expect(
-                    observeWorkerOperation('docker_discovery', async () => {
+                    observeWorkerOperation('certificate_jobs', async () => {
                         throw error
                     }),
                 ).rejects.toBe(error)
             }),
         )
         expect(
-            workerObservability.snapshot().workers.find((item) => item.id === 'docker_discovery'),
+            workerObservability.snapshot().workers.find((item) => item.id === 'certificate_jobs'),
         ).toMatchObject({
             state: 'degraded',
             degradedLanes: ['execution'],
             counters: { failure: 1, deferred: 3, cancelled: 1, success: 0 },
         })
-        await observeWorkerOperation('docker_discovery', async () => undefined)
+        await observeWorkerOperation('certificate_jobs', async () => undefined)
         expect(
-            workerObservability.snapshot().workers.find((item) => item.id === 'docker_discovery'),
+            workerObservability.snapshot().workers.find((item) => item.id === 'certificate_jobs'),
         ).toMatchObject({ state: 'idle', degradedLanes: [] })
     })
     test('a combined deadline abort records a dependency failure while shutdown stays cancelled', async () => {
@@ -77,18 +77,18 @@ describe('observed worker execution', () => {
     test('records actual work, preserves error identity, cancellation and maintenance state', async () => {
         workerObservability.reset()
         const pending = Promise.withResolvers<boolean>()
-        const operation = observeWorkerOperation('docker_discovery', () => pending.promise)
+        const operation = observeWorkerOperation('certificate_jobs', () => pending.promise)
         expect(
             workerObservability
                 .snapshot()
-                .workers.find((worker) => worker.id === 'docker_discovery')?.running,
+                .workers.find((worker) => worker.id === 'certificate_jobs')?.running,
         ).toBe(1)
-        workerObservability.state('docker_discovery', 'maintenance_paused')
+        workerObservability.state('certificate_jobs', 'maintenance_paused')
         pending.resolve(true)
         await operation
         const snapshot = workerObservability
             .snapshot()
-            .workers.find((worker) => worker.id === 'docker_discovery')!
+            .workers.find((worker) => worker.id === 'certificate_jobs')!
         expect(snapshot.state).toBe('maintenance_paused')
         expect(snapshot.counters.success).toBe(1)
         const error = new Error('private payload stays outside diagnostics')

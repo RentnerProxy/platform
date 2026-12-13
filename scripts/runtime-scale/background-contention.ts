@@ -47,6 +47,16 @@ export const contentionStateSchema = z.strictObject({
         idleTransactions: count,
     }),
 })
+const contentionDiscoveryCounters = z.strictObject({
+    emitted: count,
+    lists: count,
+    inspections: count,
+})
+export const contentionArmSchema = z.strictObject({
+    discoveryRevision: count,
+    discoveryBaseline: contentionDiscoveryCounters,
+})
+
 export const contentionReceiverSchema = z.strictObject({
     notifications: z.strictObject({
         accepted: count,
@@ -56,11 +66,8 @@ export const contentionReceiverSchema = z.strictObject({
         activeWebhooks: count,
         smtpConnections: count,
     }),
-    discovery: z.strictObject({
+    discovery: contentionDiscoveryCounters.extend({
         streams: count,
-        emitted: count,
-        lists: count,
-        inspections: count,
         inventoryCount: count,
     }),
 })
@@ -105,7 +112,7 @@ export const contentionContract = {
 /** Require observed overlapping work, actual web-process metrics, bounded SQL pressure, and native progress; missing evidence never supports a capacity claim. */
 export function buildContentionReport(
     samples: ContentionSample[],
-    baseline: { attempts: number; successes: number; discoveryRevision: number },
+    baseline: z.output<typeof contentionArmSchema> & { attempts: number; successes: number },
     proxyErrors: number,
 ) {
     samples = samples.map(({ processMemory, ...sample }) => ({
@@ -140,12 +147,20 @@ export function buildContentionReport(
             item.critical.successes > previous.critical.successes
         )
     })
-    const discovery = samples.find(
+    const discovery = samples.find(({ receiver }) => {
+        const observed = receiver.discovery
+        return (
+            observed.inventoryCount === contentionContract.discovery.detachedIdentities &&
+            observed.emitted > baseline.discoveryBaseline.emitted &&
+            observed.lists > baseline.discoveryBaseline.lists &&
+            observed.inspections > baseline.discoveryBaseline.inspections
+        )
+    })
+    const discoveryUnchanged = samples.every(
         (item) =>
-            item.state.discovery.revision > baseline.discoveryRevision &&
+            item.state.discovery.revision === baseline.discoveryRevision &&
             item.state.discovery.error === null &&
-            item.state.discovery.detached === 8 &&
-            item.receiver.discovery.emitted > 0,
+            item.state.discovery.detached === 8,
     )
     const maximum = (read: (sample: ContentionSample) => number) =>
         samples.length ? Math.max(...samples.map(read)) : null
@@ -209,6 +224,7 @@ export function buildContentionReport(
         webhook! > 0 &&
         durable! > 0 &&
         Boolean(discovery) &&
+        discoveryUnchanged &&
         Boolean(
             critical &&
             critical.criticalObservedMs <= contentionContract.targets.criticalProgressMs,
@@ -237,7 +253,7 @@ export function buildContentionReport(
             processMemoryComplete,
             memoryMeasurementSemantics,
         },
-        model: 'Actual appliance notification and discovery workers; controlled private slow receivers and Docker events; no manual delivery driver',
+        model: 'Actual appliance notification worker and native Docker connector; controlled private slow receivers and Docker events; no manual delivery driver',
         contract: contentionContract,
         samples,
         simultaneousSamples: overlap.length,
@@ -250,7 +266,16 @@ export function buildContentionReport(
             emailAccepted: email,
             webhookAccepted: webhook,
             durableNotificationSuccesses: durable,
-            bunDiscoveryDurableRevision: discovery?.state.discovery.revision ?? null,
+            dockerScan: discovery
+                ? {
+                      lists: discovery.receiver.discovery.lists - baseline.discoveryBaseline.lists,
+                      inspections:
+                          discovery.receiver.discovery.inspections -
+                          baseline.discoveryBaseline.inspections,
+                  }
+                : null,
+            preservedDiscoveryRegistryRevision:
+                discovery && discoveryUnchanged ? baseline.discoveryRevision : null,
             nativeCriticalProgressMs: critical?.criticalObservedMs ?? null,
             nativeCriticalKind:
                 'Verified caddy_recovery probe progress during load; no crash injected',

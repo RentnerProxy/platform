@@ -311,7 +311,7 @@ export async function runBackgroundScenarios(options: BackgroundOptions) {
                 slo: backgroundSlo,
                 baseline: 'appliance-1g-2cpu-512pid-100conn',
                 evidence:
-                    'remaining notification and discovery workers, component recovery, authenticated management reads, proxy traffic and bounded resource telemetry; no sustained capacity claim',
+                    'notification worker and native Docker connector, component recovery, authenticated management reads, proxy traffic and bounded resource telemetry; no sustained capacity claim',
             },
         }),
     )

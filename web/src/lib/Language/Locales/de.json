@@ -3378,6 +3378,8 @@
         },
         "dockerDiscovery": {
             "ownership": {
+                "retiredRequested": "Eine frühere Synchronisierungsfreigabe ist noch gespeichert. Nach einem Rollback auf eine Version mit eingebauter Synchronisierung kann sie wieder greifen. Pausiere die Synchronisierung, um die Freigabe zurückzunehmen.",
+                "retired": "Verwende die Docker Discovery-App für die Verbindung und Synchronisierung. Vorhandene Zuordnungen bleiben hier sichtbar.",
                 "handoff": "Die Docker-Discovery-App übernimmt die Verwaltung. Änderungen an der Konfiguration und der Hostverwaltung sind vorübergehend gesperrt.",
                 "app": "Die Docker-Discovery-App verwaltet die Synchronisierung. Prüfe die aktuellen Quellen, bevor du sie aktivierst.",
                 "appRestricted": "Öffne die Docker-Discovery-App, um die Verbindung einzurichten oder die Synchronisierung zu aktivieren. Hier kannst du die Synchronisierung weiterhin pausieren, Hosts aus der Verwaltung lösen oder die Verbindung trennen."

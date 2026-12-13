@@ -16,6 +16,13 @@ import { readBunWorkerReport } from '../../../../lib/RuntimeDiagnostics/backgrou
 import { createWorkerObservability } from '../../../../server/Foundation/worker-observability.ts'
 import { findSupportRpcId } from '../../../../../../scripts/runtime-scale/background-contention-web.ts'
 
+const contentionBaseline = {
+    attempts: 1,
+    successes: 1,
+    discoveryRevision: 2,
+    discoveryBaseline: { emitted: 0, lists: 3, inspections: 24 },
+}
+
 function sample(): ContentionSample {
     const workers = createWorkerObservability({ now: () => 1000 })
     workers.eventLoopDelay(2)
@@ -65,7 +72,7 @@ function sample(): ContentionSample {
                 cancelled: 0,
                 deferred: 64,
             },
-            discovery: { revision: 3, error: null, detached: 8 },
+            discovery: { revision: 2, error: null, detached: 8 },
             postgres: {
                 connections: 20,
                 active: 8,
@@ -122,11 +129,7 @@ test('existing support RPC discovery selects only exact built metadata and refus
 test('mixed evidence requires genuine overlapping progress and keeps unavailable web singleton values unknown', () => {
     const previous = sample()
     previous.critical = { attempts: 1, successes: 1 }
-    const report = buildContentionReport(
-        [previous, sample()],
-        { attempts: 1, successes: 1, discoveryRevision: 2 },
-        0,
-    )
+    const report = buildContentionReport([previous, sample()], contentionBaseline, 0)
     expect(report).toMatchObject({
         status: 'met',
         simultaneousSamples: 2,
@@ -134,19 +137,14 @@ test('mixed evidence requires genuine overlapping progress and keeps unavailable
         resourceEvidence: { complete: true, boundsMet: true },
     })
     expect(report.progress.nativeCriticalProgressMs).toBe(500)
-    expect(
-        buildContentionReport([], { attempts: 1, successes: 1, discoveryRevision: 2 }, 0).status,
-    ).toBe('insufficient')
+    expect(buildContentionReport([], contentionBaseline, 0).status).toBe('insufficient')
     const missing = sample()
     missing.receiver.notifications.emailAccepted = 0
-    expect(
-        buildContentionReport([missing], { attempts: 1, successes: 1, discoveryRevision: 2 }, 0)
-            .status,
-    ).toBe('unmet')
+    expect(buildContentionReport([missing], contentionBaseline, 0).status).toBe('unmet')
 })
 
 test('missing real web/event-loop data stays insufficient and each observed SQL class is bounded', () => {
-    const base = { attempts: 1, successes: 1, discoveryRevision: 2 }
+    const base = contentionBaseline
     const missing = sample()
     delete missing.web
     expect(buildContentionReport([missing], base, 0)).toMatchObject({
@@ -167,8 +165,8 @@ test('missing real web/event-loop data stays insufficient and each observed SQL 
     expect(buildContentionReport([pending], base, 0).status).toBe('unmet')
 })
 
-test('idle timers, stale registry writes, data-plane errors, admission overflow and slow management fail separately', () => {
-    const base = { attempts: 1, successes: 1, discoveryRevision: 2 }
+test('idle timers, unexpected registry writes, data-plane errors, admission overflow and slow management fail separately', () => {
+    const base = contentionBaseline
     const passingSamples = () => {
         const first = sample()
         first.critical = { attempts: 1, successes: 1 }
@@ -184,7 +182,7 @@ test('idle timers, stale registry writes, data-plane errors, admission overflow 
             for (const value of values) value.criticalObservedMs = 15001
         },
         (values: ContentionSample[]) => {
-            for (const value of values) value.state.discovery.revision = 2
+            for (const value of values) value.state.discovery.revision = 3
         },
         (values: ContentionSample[]) => {
             for (const value of values) value.revisionUnchanged = false
@@ -210,7 +208,7 @@ test('idle timers, stale registry writes, data-plane errors, admission overflow 
 })
 
 test('native progress must advance between samples taken during mixed overlap', () => {
-    const base = { attempts: 1, successes: 1, discoveryRevision: 2 }
+    const base = contentionBaseline
     const before = sample()
     before.critical = { attempts: 2, successes: 2 }
     const after = sample()
@@ -226,16 +224,39 @@ test('native progress must advance between samples taken during mixed overlap', 
     expect(buildContentionReport([before, after], base, 0).status).toBe('unmet')
 })
 
-test('registry revision without emitted discovery events is not positive discovery evidence', () => {
+test('a stable registry without emitted discovery events is not positive connector evidence', () => {
     const first = sample()
     first.critical = { attempts: 1, successes: 1 }
     const second = sample()
     second.critical = { attempts: 2, successes: 2 }
     const samples = [first, second]
-    const baseline = { attempts: 1, successes: 1, discoveryRevision: 2 }
+    const baseline = contentionBaseline
     expect(buildContentionReport(samples, baseline, 0).status).toBe('met')
     for (const value of samples) value.receiver.discovery.emitted = 0
     expect(buildContentionReport(samples, baseline, 0).status).toBe('unmet')
+})
+
+test('an armed receiver does not establish progress when the connector stalls', () => {
+    const before = sample()
+    before.critical = { attempts: 1, successes: 1 }
+    const after = sample()
+    after.critical = { attempts: 2, successes: 2 }
+    for (const { receiver } of [before, after]) {
+        receiver.discovery.lists = contentionBaseline.discoveryBaseline.lists
+        receiver.discovery.inspections = contentionBaseline.discoveryBaseline.inspections
+    }
+    const assess = () => buildContentionReport([before, after], contentionBaseline, 0)
+    expect(assess()).toMatchObject({ status: 'unmet', progress: { dockerScan: null } })
+    after.receiver.discovery.lists++
+    expect(assess()).toMatchObject({ status: 'unmet', progress: { dockerScan: null } })
+    after.receiver.discovery.inspections += 8
+    expect(assess()).toMatchObject({
+        status: 'met',
+        progress: {
+            dockerScan: { lists: 1, inspections: 8 },
+            preservedDiscoveryRegistryRevision: 2,
+        },
+    })
 })
 
 test('controlled Docker events wait for the overlap barrier and change only detached candidate metadata', async () => {
@@ -370,7 +391,7 @@ test('SMTP startup failure closes the already-started webhook listener', async (
 })
 
 test('contention memory evidence requires every real serving owner and never substitutes cgroup memory for RSS', () => {
-    const base = { attempts: 1, successes: 1, discoveryRevision: 2 }
+    const base = contentionBaseline
     for (const field of [
         'webRssBytes',
         'controllerRssBytes',
@@ -417,11 +438,7 @@ test.each([
         if (fault === 'invalid-workers') raw.bun!.workers.pop()
         invalid.web = contentionWebSchema.parse(raw)
     }
-    const report = buildContentionReport(
-        [sample(), invalid],
-        { attempts: 1, successes: 1, discoveryRevision: 2 },
-        0,
-    )
+    const report = buildContentionReport([sample(), invalid], contentionBaseline, 0)
     expect(report).toMatchObject({ status: 'insufficient', resourceEvidence: { complete: false } })
     expect(report.samples).toHaveLength(2)
 })

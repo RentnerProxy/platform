@@ -33,7 +33,10 @@ test.each(['entry', 'receiver', 'snapshot', 'sample'])(
                     }
                     if (current === 'background-read') { cancellation.abort(); return { background: null } }
                     if (current === 'background-start') return { background: { origin: 0, policies: [], observations: [], managementReadMs: 0 }, desiredRevision: 'fixture' }
-                    if (current === 'background-contention-arm') return { contention: { discoveryRevision: 9 } }
+                    if (current === 'background-contention-arm') {
+                        const { emitted, lists, inspections } = receiver.discovery
+                        return { contention: { discoveryRevision: 9, discoveryBaseline: { emitted, lists, inspections } } }
+                    }
                     return {}
                 },
                 controller: async () => ({ status: 200, body: { workers: [{ id: 'caddy_recovery', attempts: 1, successes: 1 }] } }),

@@ -54,6 +54,11 @@ function dependencies(
                 ownership: { owner: 'platform' as const },
                 inspection: { configured: false, references: 0 },
             },
+            {
+                domain: 'docker-discovery' as const,
+                ownership: { owner: 'platform' as const },
+                inspection: { configured: false, references: 0 },
+            },
         ]),
         checkTarget: mock(async () => []),
         ...overrides,
@@ -61,6 +66,45 @@ function dependencies(
 }
 
 describe('upgrade preview service', () => {
+    test('a configured Docker discovery installation requires the official app before a retirement upgrade', async () => {
+        const deps = dependencies({
+            inspectFeatures: mock(async () => [
+                {
+                    domain: 'docker-discovery' as const,
+                    ownership: { owner: 'platform' as const },
+                    inspection: { configured: true, references: 1 },
+                },
+            ]),
+            checkTarget: mock(async () => [
+                {
+                    installationId: 'rival-discovery',
+                    appId: 'example.discovery',
+                    version: '1.0.0',
+                    state: 'running' as const,
+                    target: 'compatible' as const,
+                    providers: ['docker-discovery' as const],
+                },
+            ]),
+        })
+        expect(
+            await getUpgradePreviewService(
+                '1.0.0-beta.4',
+                'v1.0.0-beta.5',
+                AbortSignal.timeout(1_000),
+                deps,
+            ),
+        ).toMatchObject({
+            status: 'blocked',
+            issues: expect.arrayContaining([
+                {
+                    kind: 'feature-retired-without-app',
+                    domain: 'docker-discovery',
+                    apps: ['rentnerproxy.docker-discovery'],
+                },
+            ]),
+        })
+    })
+
     test('checks installed apps only against the verified target environment', async () => {
         const checkTarget = mock(async () => [
             {

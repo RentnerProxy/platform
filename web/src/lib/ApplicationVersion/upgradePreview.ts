@@ -68,7 +68,11 @@ export function evaluateUpgradePreview(
         const unused = feature.configured === false && feature.references === 0
         if (transition.status === 'retired' && owner !== 'app' && !unused) {
             if (providers === null) undecided = true
-            else if (providers.length === 0)
+            else if (
+                providers.length === 0 ||
+                (transition.domain === 'docker-discovery' &&
+                    !providers.some((id) => transition.apps.includes(id)))
+            )
                 issues.push({
                     kind: 'feature-retired-without-app',
                     domain: transition.domain,

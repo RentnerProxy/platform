@@ -64,35 +64,6 @@ if (typeof window === 'undefined')
         () => console.error('[startup] Background operation failed'),
     )
 
-const startDockerDiscoveryLifecycle = createServerOnlyFn(() =>
-    startWorkerLifecycle(async () => {
-        const { dockerDiscoveryWorker } =
-            await import('@/server/Admin/DockerDiscovery/discovery-worker.ts')
-        const { createLegacyFeatureWorkerGate } =
-            await import('@/server/LegacyHandoff/worker-admission.server.ts')
-        return createLegacyFeatureWorkerGate(
-            'docker-discovery',
-            {
-                // Reconciliation is admitted work, not startup: its SQL/controller budget exceeds startup's deadline.
-                start: () => {
-                    runDetachedTask(
-                        () => dockerDiscoveryWorker.start(),
-                        () => console.error('[startup] Background operation failed'),
-                    )
-                },
-                // The worker retains its initial flight, so maintenance still drains every admitted write.
-                stop: () => dockerDiscoveryWorker.stop(),
-            },
-            { id: 'docker_discovery' },
-        )
-    }, 'docker_discovery'),
-)
-if (typeof window === 'undefined')
-    runDetachedTask(
-        () => startDockerDiscoveryLifecycle(),
-        () => console.error('[startup] Background operation failed'),
-    )
-
 const startCrowdSecRuntimeLifecycle = createServerOnlyFn(() =>
     startWorkerLifecycle(
         async () => {

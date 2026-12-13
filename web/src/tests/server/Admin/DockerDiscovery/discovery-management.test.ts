@@ -69,7 +69,6 @@ test('management protects activation previews, actors, revisions, detachment and
             if (rateLimited) throw new Error('rate limited')
         } }))
         mock.module('./server/Audit/audit.service.ts', () => ({ appendAuditEventInTransactionService: async (_tx, value) => { audits.push(value) }, recordAuditEventBestEffortService: async value => { audits.push(value) } }))
-        mock.module('./server/Admin/DockerDiscovery/discovery-worker.ts', () => ({ dockerDiscoveryWorker: { trigger: async () => {} } }))
         mock.module('./server/Admin/ProxyHostManagement/proxy-hosts.mutations.server.ts', () => ({
             createProxyHostInTransaction: async () => assert.fail('management must not bypass the reconciliation worker'),
             updateProxyHostInTransaction: async () => assert.fail('management must not bypass the reconciliation worker'),
@@ -108,15 +107,24 @@ test('management protects activation previews, actors, revisions, detachment and
         await assert.rejects(service.connectDiscoveryService(connection), /rate limited/)
         assert.equal(writes.length, 0)
         rateLimited = false
-        let overview = await service.getDiscoveryOverviewService()
+        const retired = await service.getDiscoveryOverviewService()
+        assert.equal(retired.management.canConfigure, false)
+        assert.equal(retired.management.enabled, false)
+        await assert.rejects(service.connectDiscoveryService(connection), /conflict/)
+        await assert.rejects(service.inspectDiscoveryService({ endpoint: connection.endpoint }), /conflict/)
+        await assert.rejects(service.changeDiscoveryService({ expectedRevision: 0, action: 'enable', previewToken: retired.previewToken }), /conflict/)
+        assert.equal(registry.actorUserId, null)
+        assert.equal(writes.length, 0)
+        discoveryOwner = { owner: 'app', installationId: appPage.installationId }
+        const overview = await service.getDiscoveryOverviewService(appPage)
         assert.deepEqual(overview.changes, { create: 1, update: 0 })
         assert.equal(overview.management.actorUserId, undefined)
         assert.equal(overview.management.endpointHash, undefined)
         await assert.rejects(service.changeDiscoveryService({ expectedRevision: 0, action: 'enable', previewToken: 'a'.repeat(64) }), /conflict/)
         grants.delete(PERMISSIONS.PROXY_HOSTS_APPLY)
-        await assert.rejects(service.changeDiscoveryService({ expectedRevision: 0, action: 'enable', previewToken: overview.previewToken }), /permission/)
+        await assert.rejects(service.changeDiscoveryService({ expectedRevision: 0, action: 'enable', previewToken: overview.previewToken }, appPage), /permission/)
         grants.add(PERMISSIONS.PROXY_HOSTS_APPLY)
-        const enabled = await service.changeDiscoveryService({ expectedRevision: 0, action: 'enable', previewToken: overview.previewToken })
+        const enabled = await service.changeDiscoveryService({ expectedRevision: 0, action: 'enable', previewToken: overview.previewToken }, appPage)
         assert.deepEqual(enabled, { revision: 1 })
         assert.equal(registry.actorUserId, DISCOVERY_ACTOR)
         transactionDenied = true
@@ -139,12 +147,12 @@ test('management protects activation previews, actors, revisions, detachment and
         assert.equal(registry.owners[0].state, 'detached')
         const forged = { endpoint: 'http://docker-proxy:2375', actorUserId: 'forged' }
         await assert.rejects(service.inspectDiscoveryService(forged), /invalid_input/)
-        await service.inspectDiscoveryService({ endpoint: 'http://docker-proxy:2375' })
+        await service.inspectDiscoveryService({ endpoint: 'http://docker-proxy:2375' }, appPage)
         const old = structuredClone(registry)
         old.enabled = true; old.actorUserId = DISCOVERY_ACTOR; old.connectorRevision = snapshot.configuration.revision; old.endpointHash = discoveryEndpointHash(snapshot.configuration.settings.endpoint)
         registry = old
         writeFails = true
-        await assert.rejects(service.connectDiscoveryService({ expectedRevision: registry.revision, connectorRevision: snapshot.configuration.revision, endpoint: 'http://other-engine:2375', acknowledgeRestore: false }), /SYNTHETIC_PRIVATE_STORE_ERROR/)
+        await assert.rejects(service.connectDiscoveryService({ expectedRevision: registry.revision, connectorRevision: snapshot.configuration.revision, endpoint: 'http://other-engine:2375', acknowledgeRestore: false }, appPage), /SYNTHETIC_PRIVATE_STORE_ERROR/)
         assert.equal(registry.enabled, true)
         assert.notEqual(registry.connectorRevision, snapshot.configuration.revision)
         assert.equal(await reconcileDiscoveryInTransaction({}, registry, snapshot), false)
@@ -164,39 +172,39 @@ test('management protects activation previews, actors, revisions, detachment and
         const original = structuredClone(registry)
         assert.equal(await reconcileDiscoveryInTransaction({}, registry, snapshot), false)
         assert.deepEqual(registry, original)
-        const review = await service.getDiscoveryOverviewService()
+        const review = await service.getDiscoveryOverviewService(appPage)
         assert.equal(review.management.enabled, false)
         assert.deepEqual(review.rows[0].socketBinding.domains, legacy.domains)
         const link = { expectedRevision: 0, action: 'bind_socket', key, previewToken: review.previewToken }
         await assert.rejects(service.changeDiscoveryService({ ...link, key: undefined }), /invalid_input/)
         await assert.rejects(service.changeDiscoveryService({ ...link, previewToken: undefined }), /invalid_input/)
-        await assert.rejects(service.changeDiscoveryService({ ...link, key: 'c'.repeat(64) }), /conflict/)
+        await assert.rejects(service.changeDiscoveryService({ ...link, key: 'c'.repeat(64) }, appPage), /conflict/)
         grants.delete(PERMISSIONS.PROXY_HOSTS_UPDATE)
-        await assert.rejects(service.changeDiscoveryService(link), /permission/)
+        await assert.rejects(service.changeDiscoveryService(link, appPage), /permission/)
         grants.add(PERMISSIONS.PROXY_HOSTS_UPDATE)
         snapshot.configuration.settings.endpoint = 'unix:///run/discovery/other.sock'
-        await assert.rejects(service.changeDiscoveryService(link), /conflict/)
+        await assert.rejects(service.changeDiscoveryService(link, appPage), /conflict/)
         snapshot.configuration.settings.endpoint = endpoint
         snapshot.stale = true
-        await assert.rejects(service.changeDiscoveryService(link), /endpoint_unavailable/)
+        await assert.rejects(service.changeDiscoveryService(link, appPage), /endpoint_unavailable/)
         snapshot.stale = false
         inventory.hosts[0].appManaged = true
-        const blocked = await service.getDiscoveryOverviewService()
-        await assert.rejects(service.changeDiscoveryService({ ...link, previewToken: blocked.previewToken }), /conflict/)
+        const blocked = await service.getDiscoveryOverviewService(appPage)
+        await assert.rejects(service.changeDiscoveryService({ ...link, previewToken: blocked.previewToken }, appPage), /conflict/)
         delete inventory.hosts[0].appManaged
         assert.deepEqual(registry, original)
-        assert.deepEqual(await service.changeDiscoveryService(link), { revision: 1 })
+        assert.deepEqual(await service.changeDiscoveryService(link, appPage), { revision: 1 })
         assert.equal(registry.enabled, false)
         assert.equal(registry.actorUserId, null)
         assert.equal(registry.endpointHash, discoveryEndpointHash(endpoint))
         assert.deepEqual(registry.results, [])
         assert.deepEqual(registry.owners, [{ ...legacy, key: discoverySourceKey(endpoint, sourceId), containerId: snapshot.candidates[0].containerId }])
-        await assert.rejects(service.changeDiscoveryService(link), /conflict/)
+        await assert.rejects(service.changeDiscoveryService(link, appPage), /conflict/)
         await assert.rejects(service.changeDiscoveryService({ ...link, expectedRevision: 1, action: 'enable' }), /conflict/)
-        const linked = await service.getDiscoveryOverviewService()
+        const linked = await service.getDiscoveryOverviewService(appPage)
         assert.equal(linked.rows[0].socketBinding, undefined)
         assert.equal(linked.rows[0].state, 'current')
-        assert.deepEqual(await service.changeDiscoveryService({ expectedRevision: 1, action: 'enable', previewToken: linked.previewToken }), {revision: 2})
+        assert.deepEqual(await service.changeDiscoveryService({ expectedRevision: 1, action: 'enable', previewToken: linked.previewToken }, appPage), {revision: 2})
         assert.equal(registry.enabled, true)
         assert.equal(registry.actorUserId, DISCOVERY_ACTOR)
         const committed = { owner: 'app', installationId: appPage.installationId }

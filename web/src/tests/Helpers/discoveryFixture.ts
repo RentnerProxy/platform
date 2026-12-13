@@ -65,6 +65,8 @@ export function discoveryOverview(
             version: 1,
             revision: 0,
             enabled: false,
+            ownership: 'app',
+            canConfigure: true,
             connectorRevision: 1,
             runtimeStatus: 'idle',
             error: null,

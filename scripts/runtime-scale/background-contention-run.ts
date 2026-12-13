@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { backgroundSnapshotSchema } from './background.validation.ts'
 import {
     buildContentionReport,
+    contentionArmSchema,
     contentionContract,
     contentionStateSchema,
     contentionReceiverSchema,
@@ -181,10 +182,7 @@ export async function runContentionWindow(
         checkBackgroundCancellation(signal)
         const arm = await context.fixture('background-contention-arm', extra)
         checkBackgroundCancellation(signal)
-        const armedRevision = Number(
-            (arm.contention as { discoveryRevision?: number }).discoveryRevision,
-        )
-        assert.ok(Number.isSafeInteger(armedRevision))
+        const baselineDiscovery = contentionArmSchema.parse(arm.contention)
         const baselineNative = await native()
         while (performance.now() - began < options.durationSeconds * 1000) {
             checkBackgroundCancellation(signal)
@@ -249,7 +247,7 @@ export async function runContentionWindow(
         checkBackgroundCancellation(signal)
         const report = buildContentionReport(
             samples,
-            { ...baselineNative, discoveryRevision: armedRevision },
+            { ...baselineNative, ...baselineDiscovery },
             proxyErrors,
         )
         return {
