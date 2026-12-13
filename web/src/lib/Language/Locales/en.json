@@ -2117,6 +2117,7 @@
                 "invalid_status_transition": "The proxy host is already in that state. Refresh the list and try again.",
                 "invalid_input": "Review the proxy host values and try again.",
                 "discovery_managed": "This host is managed by Docker labels. Detach it from Docker Discovery before editing or deleting it.",
+                "pool_app_managed": "Return the pool to Platform under Edit host before changing targets or deleting the host.",
                 "monitoring_handoff_open": "Monitoring for this host is being handed over to an app. Delete the host once the handoff has finished."
             },
             "validation": {
@@ -2316,6 +2317,17 @@
                 "invalid": "Use 1–16 unique path prefixes such as /assets/, and a lifetime from 1 to 3600 seconds."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Use the Platform host editor to review the active health check before adding or replacing destinations. You can still reorder or remove existing destinations here.",
+                "claimNotice": "Load Balancer will manage this pool. Return it to Platform under Edit host before uninstalling the app.",
+                "claimSave": "Take over and save",
+                "reloadCurrent": "Reload saved settings",
+                "currentPool": "Currently saved targets",
+                "managedNotice": "Load Balancer manages this pool. You can return it even when the app is stopped.",
+                "returnNotice": "Return the pool for {{domains}} to Platform? Targets and traffic distribution will stay the same.",
+                "returnAction": "Return pool to Platform",
+                "returnDirty": "Save or discard your host changes before returning this pool to Platform.",
+                "returnConfirm": "Confirm return",
+                "returned": "Platform manages this pool again. Reopen the host after saving your changes.",
                 "title": "Upstream targets",
                 "policy": "Target selection",
                 "single": "Single target",

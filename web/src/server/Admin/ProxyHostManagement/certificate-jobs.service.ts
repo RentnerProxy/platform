@@ -1,5 +1,7 @@
 import '@tanstack/react-start/server-only'
 
+import { readProxyHostPoolControl } from './proxy-host-pool-ownership.server.ts'
+import { nextProxyHostUpdatedAt } from '@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts'
 import { asc, desc, eq, isNotNull } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -206,7 +208,9 @@ async function requestJobTransaction(
         const expectedUpdatedAt = Date.parse(input.expectedUpdatedAt)
         if (
             !Number.isFinite(expectedUpdatedAt) ||
-            expectedUpdatedAt !== hostState.host.updatedAt.getTime()
+            expectedUpdatedAt !== hostState.host.updatedAt.getTime() ||
+            (await readProxyHostPoolControl(transaction, proxyHostId))?.id !==
+                input.expectedPoolRevision
         )
             throw new CertificateJobDomainError('host_changed')
         await assertNoActiveHostJob(transaction, hostState.host.id)
@@ -235,7 +239,7 @@ async function requestJobTransaction(
                     enabled: false,
                     certificateId: null,
                     forceHttps: false,
-                    updatedAt: new Date(),
+                    updatedAt: nextProxyHostUpdatedAt(),
                 })
                 .where(eq(proxyHosts.id, hostState.host.id))
             const type = proxyHostChange(hostState.host, {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { eq, inArray, like, or } from 'drizzle-orm'
+import { eq, inArray, like, or, sql } from 'drizzle-orm'
 
 import { PERMISSIONS, SYSTEM_ROLES } from '@/config/permissions.config.ts'
 import {
@@ -13,6 +13,7 @@ import {
     permissions,
     proxyHosts,
     rolePermissions,
+    systemSettings,
     roles,
     userRoles,
     users,
@@ -518,6 +519,50 @@ describe('certificate job creation with PostgreSQL', () => {
             asUser(owner, () => retryCertificateJobService(created.id)),
         ).rejects.toMatchObject({ code: 'operation_in_progress' })
     })
+
+    integrationTest(
+        'checks management changes for new requests but retains the original job on replay',
+        async () => {
+            const owner = await createOwner()
+            const token = fixtureToken()
+            const host = await insertHost(token, [`a-${token}.example.com`], { enabled: true })
+            const input = {
+                proxyHostId: host.id,
+                idempotencyKey: randomUUID(),
+                expectedUpdatedAt: host.updatedAt.toISOString(),
+                request: certificateRequest(token),
+            }
+            const db = getAuthDatabase()
+            const key = 'proxy_upstream_pool_owner_v1:' + host.id
+            const returned = { version: 1, returned: true }
+            const [control] = await db
+                .insert(systemSettings)
+                .values({ key, value: sql`${returned}` })
+                .returning({ id: systemSettings.id })
+            try {
+                if (!control) throw new Error('Missing returned pool revision')
+                await expect(
+                    asUser(owner, () => requestProxyHostCertificateService(input)),
+                ).rejects.toMatchObject({ code: 'host_changed' })
+                expect(await readJobs(host.id)).toHaveLength(0)
+                const reviewed = { ...input, expectedPoolRevision: control.id }
+                const created = await asUser(owner, () =>
+                    requestProxyHostCertificateService(reviewed),
+                )
+                await db
+                    .update(systemSettings)
+                    .set({ id: randomUUID() })
+                    .where(eq(systemSettings.key, key))
+                const retried = await asUser(owner, () =>
+                    requestProxyHostCertificateService(reviewed),
+                )
+                expect(retried.id).toBe(created.id)
+                expect(await readJobs(host.id)).toHaveLength(1)
+            } finally {
+                await db.delete(systemSettings).where(eq(systemSettings.key, key))
+            }
+        },
+    )
 
     integrationTest(
         'rejects a certificate row action without proxy host update permission',

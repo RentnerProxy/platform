@@ -11,7 +11,10 @@ import type {
 export type ProxyHostBaseFieldsProps = Pick<
     ProxyHostFormFieldsProps,
     'form' | 'formId' | 'isPending' | 'domainKeys' | 'addDomain' | 'removeDomain'
-> & { readonly onSchemeChange: ProxyHostFormFieldsLogicResult['handler']['handleSchemeChange'] }
+> & {
+    readonly poolManaged?: boolean | undefined
+    readonly onSchemeChange: ProxyHostFormFieldsLogicResult['handler']['handleSchemeChange']
+}
 
 export type ProxyHostCertificateFieldsProps = Pick<
     ProxyHostFormFieldsProps,

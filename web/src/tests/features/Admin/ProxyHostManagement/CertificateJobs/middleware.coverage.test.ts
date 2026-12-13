@@ -46,7 +46,11 @@ test.each([
     [
         handlers.updateProxyHostWithCertificateHandler,
         'updateProxyHostWithCertificateService',
-        { idempotencyKey: id, host: { ...host, proxyHostId: id }, request },
+        {
+            idempotencyKey: id,
+            host: { ...host, proxyHostId: id, expectedUpdatedAt: '2026-01-01T00:00:00.000Z' },
+            request,
+        },
     ],
     [
         handlers.requestProxyHostCertificateHandler,
@@ -152,3 +156,13 @@ test.each([
         expect(boundary.headers.get('Cache-Control')).toBe('private, no-store')
     },
 )
+
+test('a certificate request cannot bypass the host form revision check', async () => {
+    await expect(
+        boundary.invoke(handlers.updateProxyHostWithCertificateHandler, {
+            idempotencyKey: id,
+            host: { ...host, proxyHostId: id },
+            request,
+        }),
+    ).rejects.toThrow()
+})

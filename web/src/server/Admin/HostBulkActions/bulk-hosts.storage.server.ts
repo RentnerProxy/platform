@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only'
 import { eq } from 'drizzle-orm'
 import { accessPolicies, proxyHosts, redirectHosts } from '@/db/schema.ts'
+import { nextProxyHostUpdatedAt } from '@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts'
 import { readProxyHostSummariesInTransaction } from '@/server/Admin/ProxyHostManagement/proxy-hosts.service.ts'
 import { readRedirectHostSummariesInTransaction } from '@/server/Admin/RedirectHostManagement/redirect-hosts.service.ts'
 import { readHostTags, writeHostTags } from '@/server/Admin/HostTags/host-tags.storage.server.ts'
@@ -83,7 +84,7 @@ export const bulkHostServices = createBulkHostServices({
                   : { accessPolicyId: action.accessPolicyId }
         await transaction
             .update(table)
-            .set({ ...change, updatedAt: new Date() })
+            .set({ ...change, updatedAt: kind === 'proxy' ? nextProxyHostUpdatedAt() : new Date() })
             .where(eq(table.id, host.id))
         if (kind === 'proxy' && 'forwardHost' in host) {
             const type = proxyHostChange(host, { ...host, ...change })

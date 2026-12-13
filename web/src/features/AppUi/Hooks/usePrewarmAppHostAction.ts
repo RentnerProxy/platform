@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 
+import { HOST_POOL_EDITOR } from '@/lib/AppUi/host-pool-editor.ts'
 import { isAppUiRouteAllowed } from '@/lib/AppUi/page-access.ts'
 import { supportsRemoteRendering } from '@/lib/AppUi/session.ts'
 import { useAppUi } from '../AppUiProvider.tsx'
@@ -19,6 +20,7 @@ export default function usePrewarmAppHostAction() {
                 !ui?.sessionId ||
                 !app ||
                 !entry ||
+                (app.appId === HOST_POOL_EDITOR.appId && entry.id === HOST_POOL_EDITOR.actionId) ||
                 !supportsRemoteRendering(app) ||
                 !isAppUiRouteAllowed(app, entry.route, entry.id)
             )

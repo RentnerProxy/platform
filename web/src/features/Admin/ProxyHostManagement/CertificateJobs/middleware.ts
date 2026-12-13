@@ -1,4 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
+import { updateProxyHostFormInputSchema } from '../validation.ts'
 import { HostTagDomainError } from '@/lib/HostTags/hostTags.ts'
 import { setResponseHeader, setResponseStatus } from '@tanstack/react-start/server'
 import { CERTIFICATE_ERROR_CODES } from '@/config/certificates.config.ts'
@@ -45,6 +46,13 @@ async function jobAction(
             return { success: false, message: `admin.certificates.errors.${error.code}` }
         }
         if (error instanceof ProxyHostDomainError) {
+            if (error.code === 'configuration_conflict') {
+                setResponseStatus(409)
+                return {
+                    success: false,
+                    message: 'admin.proxyHosts.config.errors.configuration_conflict',
+                }
+            }
             setResponseStatus(
                 error.code === 'proxy_host_not_found'
                     ? 404
@@ -68,7 +76,9 @@ export const createProxyHostWithCertificateHandler = createServerFn({ method: 'P
     )
 
 export const updateProxyHostWithCertificateHandler = createServerFn({ method: 'POST' })
-    .validator(updateProxyHostWithCertificateInputSchema)
+    .validator(
+        updateProxyHostWithCertificateInputSchema.extend({ host: updateProxyHostFormInputSchema }),
+    )
     .handler(({ data }) =>
         jobAction(
             () => updateProxyHostWithCertificateService(data),

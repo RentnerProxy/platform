@@ -2126,6 +2126,7 @@
                 "invalid_status_transition": "L’host proxy è già in questo stato. Aggiorna l’elenco e riprova.",
                 "invalid_input": "Controlla i valori dell’host proxy e riprova.",
                 "discovery_managed": "Questo host è gestito dalle etichette Docker. Scollegalo da Docker Discovery prima di modificarlo o eliminarlo.",
+                "pool_app_managed": "Restituisci il pool a Platform da Modifica host prima di cambiare le destinazioni o eliminare l’host.",
                 "monitoring_handoff_open": "Il monitoraggio di questo host è in corso di trasferimento a un’app. Elimina l’host al termine del trasferimento."
             },
             "validation": {
@@ -2325,6 +2326,17 @@
                 "invalid": "Usa 1–16 prefissi unici come /assets/ e una durata da 1 a 3600 secondi."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Controlla il controllo dello stato attivo nell’editor host della piattaforma prima di aggiungere o sostituire destinazioni. Puoi comunque riordinare o rimuovere le destinazioni esistenti qui.",
+                "claimNotice": "Load Balancer gestirà questo pool. Restituiscilo a Platform da Modifica host prima di disinstallare l’app.",
+                "claimSave": "Prendi in gestione e salva",
+                "reloadCurrent": "Ricarica la configurazione salvata",
+                "currentPool": "Destinazioni attualmente salvate",
+                "managedNotice": "Load Balancer gestisce questo pool. Puoi restituirlo anche quando l’app è arrestata.",
+                "returnNotice": "Restituire a Platform il pool di {{domains}}? Le destinazioni e la distribuzione del traffico resteranno invariate.",
+                "returnAction": "Restituisci il pool a Platform",
+                "returnDirty": "Salva o annulla le modifiche all’host prima di restituire il pool a Platform.",
+                "returnConfirm": "Conferma restituzione",
+                "returned": "Platform gestisce di nuovo il pool. Riapri l’host dopo aver salvato le modifiche.",
                 "title": "Destinazioni upstream",
                 "policy": "Selezione destinazioni",
                 "single": "Destinazione singola",

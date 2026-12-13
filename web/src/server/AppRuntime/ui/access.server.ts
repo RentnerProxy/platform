@@ -6,7 +6,8 @@ import {
 } from '@/config/docker-discovery.config.ts'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import type { AppUiPlatformBinding, AppUiSummary } from '@/lib/AppUi/contract.ts'
-import { appUiExtensions } from '@/lib/AppUi/extensions.ts'
+import { appUiExtensions, resolveAppExtensions } from '@/lib/AppUi/extensions.ts'
+import { HOST_POOL_EDITOR } from '@/lib/AppUi/host-pool-editor.ts'
 import type { AppUiPlatformView } from '@/lib/AppUi/native-presentation.ts'
 import { appPageRoute } from '@/lib/AppUi/page-access.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
@@ -51,6 +52,20 @@ async function summarize(
             )
             .toSorted()
         const extensions = appUiExtensions(app, permissionKeys)
+        if (appId === HOST_POOL_EDITOR.appId) {
+            const editor = resolveAppExtensions(app)?.hostActions.find(
+                ({ id }) => id === HOST_POOL_EDITOR.actionId,
+            )
+            if (
+                editor?.permission !== HOST_POOL_EDITOR.permission ||
+                editor.route !== HOST_POOL_EDITOR.route ||
+                !principal.permissions.includes(PERMISSIONS.PROXY_HOSTS_UPDATE) ||
+                !principal.permissions.includes(PERMISSIONS.PROXY_HOSTS_VIEW)
+            )
+                extensions.hostActions = extensions.hostActions.filter(
+                    ({ id }) => id !== HOST_POOL_EDITOR.actionId,
+                )
+        }
         const canOpenPlatformViews =
             extensions.extensionCatalog !== undefined &&
             platformPages.length > 0 &&

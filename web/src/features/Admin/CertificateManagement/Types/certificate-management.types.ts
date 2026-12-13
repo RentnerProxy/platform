@@ -26,6 +26,7 @@ export interface CertificateRequestInputs {
     readonly initialName?: string | undefined
     readonly proxyHostId?: string | undefined
     readonly expectedUpdatedAt?: string | undefined
+    readonly expectedPoolRevision?: string | undefined
     readonly readOnlyDomains?: boolean | undefined
     readonly certificateJob?: CertificateJobSummary | null | undefined
 }

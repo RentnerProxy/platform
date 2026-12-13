@@ -1,5 +1,6 @@
 import '@tanstack/react-start/server-only'
 
+import { nextProxyHostUpdatedAt } from '@/server/Admin/ProxyHostManagement/proxy-hosts.storage.server.ts'
 import { and, eq, ne } from 'drizzle-orm'
 import { certificateJobs, certificates, proxyHosts, redirectHosts } from '@/db/schema.ts'
 import { certificateCoversDomains } from '@/lib/Admin/CertificateManagement/certificateValidation.ts'
@@ -89,7 +90,7 @@ export async function bindIssuedJobCertificate(
                         certificateId: metadata.id,
                         enabled: current.desiredEnabled,
                         forceHttps: current.desiredForceHttps,
-                        updatedAt: new Date(),
+                        updatedAt: nextProxyHostUpdatedAt(),
                     })
                     .where(eq(proxyHosts.id, context.host.id))
                 const type = proxyHostChange(context.host, {

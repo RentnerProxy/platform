@@ -2135,6 +2135,7 @@
                 "invalid_status_transition": "Host proxy jest już w tym stanie. Odśwież listę i spróbuj ponownie.",
                 "invalid_input": "Sprawdź dane hosta proxy i spróbuj ponownie.",
                 "discovery_managed": "Ten host jest zarządzany przez etykiety Docker. Odłącz go od Docker Discovery przed edycją lub usunięciem.",
+                "pool_app_managed": "Zanim zmienisz cele lub usuniesz hosta, zwróć pulę do Platform w oknie edycji hosta.",
                 "monitoring_handoff_open": "Monitorowanie tego hosta jest przekazywane aplikacji. Usuń hosta po zakończeniu przekazania."
             },
             "validation": {
@@ -2334,6 +2335,17 @@
                 "invalid": "Użyj 1–16 unikatowych prefiksów, np. /assets/, oraz czasu od 1 do 3600 sekund."
             },
             "upstreamPool": {
+                "privateProbeTargets": "Przed dodaniem lub zastąpieniem miejsc docelowych sprawdź aktywną kontrolę stanu w edytorze hosta platformy. Tutaj nadal możesz zmienić kolejność istniejących miejsc docelowych lub je usunąć.",
+                "claimNotice": "Load Balancer przejmie zarządzanie tą pulą. Przed odinstalowaniem aplikacji zwróć pulę do Platform w oknie edycji hosta.",
+                "claimSave": "Przejmij i zapisz",
+                "reloadCurrent": "Wczytaj ponownie zapisane ustawienia",
+                "currentPool": "Aktualnie zapisane cele",
+                "managedNotice": "Load Balancer zarządza tą pulą. Możesz ją zwrócić także wtedy, gdy aplikacja jest zatrzymana.",
+                "returnNotice": "Czy zwrócić pulę dla {{domains}} do Platform? Cele i rozkład ruchu pozostaną bez zmian.",
+                "returnAction": "Zwróć pulę do Platform",
+                "returnDirty": "Zapisz lub odrzuć zmiany hosta przed zwróceniem puli do Platform.",
+                "returnConfirm": "Potwierdź zwrot",
+                "returned": "Platform ponownie zarządza tą pulą. Po zapisaniu zmian ponownie otwórz hosta.",
                 "title": "Cele upstream",
                 "policy": "Wybór celu",
                 "single": "Pojedynczy cel",
