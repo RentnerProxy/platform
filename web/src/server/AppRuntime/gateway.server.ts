@@ -24,6 +24,7 @@ const directRoutes = new Map<string, AppRuntimeOperation>([
     ['GET /platform/v1/context', 'context'],
     ['POST /platform/v1/authorization', 'authorization'],
     ['GET /platform/v1/docker-inventory', 'dockerInventory'],
+    ['GET /platform/v1/docker-discovery/observations', 'discoveryObservations'],
     ['GET /platform/v1/docker-discovery/plan', 'discoveryPlan'],
     ['POST /platform/v1/docker-discovery/apply', 'discoveryApply'],
     ['POST /platform/v1/proxy-hosts/query', 'listHosts'],

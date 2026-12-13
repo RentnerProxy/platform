@@ -89,6 +89,123 @@ pub(crate) struct Observation {
     pub(crate) snapshot: Option<Snapshot>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Observations {
+    pub(crate) cursor: Cursor,
+    pub(crate) configuration: Document,
+    pub(crate) facts: Vec<Fact>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Fact {
+    pub(super) container_id: String,
+    pub(super) source: Option<Source>,
+    pub(super) domains: Option<Vec<String>>,
+    pub(super) scheme: Option<Scheme>,
+    pub(super) port: PortState,
+    pub(super) network: NetworkState,
+    pub(super) target: Option<Target>,
+    pub(super) running: bool,
+    pub(super) paused: bool,
+    pub(super) restarting: bool,
+    pub(super) unsupported_label: bool,
+    pub(super) unsupported_orchestrator: bool,
+    pub(super) certificate: LabelState,
+    pub(super) access_policy: LabelState,
+    pub(super) tls_server_name: LabelState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(super) enum Source {
+    Label { value: String },
+    Name { value: String },
+    Compose { project: String, service: String },
+}
+impl Source {
+    pub(super) fn id(&self) -> String {
+        match self {
+            Self::Label { value } => format!("label:{value}"),
+            Self::Name { value } => format!("name:{value}"),
+            Self::Compose { project, service } => format!("compose:{project}/{service}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Scheme {
+    Http,
+    Https,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LabelState {
+    Absent,
+    Valid,
+    Invalid,
+}
+impl LabelState {
+    pub(super) fn classify(present: bool, valid: bool) -> Self {
+        match (present, valid) {
+            (false, _) => Self::Absent,
+            (true, true) => Self::Valid,
+            (true, false) => Self::Invalid,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PortState {
+    Valid,
+    Missing,
+    Ambiguous,
+    Invalid,
+}
+impl PortState {
+    pub(super) fn issue(self) -> Option<Issue> {
+        match self {
+            Self::Valid => None,
+            Self::Missing => Some(Issue::MissingPort),
+            Self::Ambiguous => Some(Issue::AmbiguousPort),
+            Self::Invalid => Some(Issue::InvalidPort),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum NetworkState {
+    Valid,
+    UnsupportedMode,
+    Invalid,
+    Missing,
+    Ambiguous,
+    MissingAddress,
+}
+impl NetworkState {
+    pub(super) fn issue(self) -> Option<Issue> {
+        match self {
+            Self::Valid => None,
+            Self::UnsupportedMode => Some(Issue::UnsupportedNetworkMode),
+            Self::Invalid => Some(Issue::InvalidNetwork),
+            Self::Missing => Some(Issue::MissingNetwork),
+            Self::Ambiguous => Some(Issue::AmbiguousNetwork),
+            Self::MissingAddress => Some(Issue::MissingAddress),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Scan {
+    pub(super) candidates: Vec<Candidate>,
+    pub(super) facts: Result<Vec<Fact>, Error>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Watch {

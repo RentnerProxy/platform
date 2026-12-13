@@ -1,3 +1,4 @@
+import type { DockerDiscoveryRequest } from './Types/docker-discovery.types.ts'
 import type {
     ControllerRequestFailure,
     ControllerRequestOptions,
@@ -72,7 +73,7 @@ export async function controllerRequest(
         | '/internal/v1/trusted-cas/validate'
         | '/internal/v1/dns/connections'
         | '/internal/v1/dns/providers'
-        | `/internal/v1/discovery/docker/${'status' | 'config' | 'inspect' | 'watch' | `watch?${string}`}`
+        | Parameters<DockerDiscoveryRequest>[0]
         | `/internal/v1/dns/connections/${string}`
         | `/internal/v1/ddns/${'status' | 'config' | 'preview' | 'enable' | 'disable' | 'sync'}`,
     options: ControllerRequestOptions,

@@ -230,6 +230,17 @@ export function executeAppRuntimeCall(
                     })
                 })
             }
+            case 'discoveryObservations':
+                return transact(async (transaction) =>
+                    json(
+                        await discoveryPlanInTransaction(
+                            transaction,
+                            credentials,
+                            signal,
+                            'observations',
+                        ),
+                    ),
+                )
             case 'discoveryPlan':
                 return transact(async (transaction) =>
                     json(await discoveryPlanInTransaction(transaction, credentials, signal)),

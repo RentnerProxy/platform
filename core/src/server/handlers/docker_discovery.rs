@@ -33,6 +33,12 @@ pub(in crate::server) async fn status(state: AppState) -> Response {
         Err(e) => error(e),
     }
 }
+pub(in crate::server) async fn observations(state: AppState) -> Response {
+    match state.runtime.docker_discovery.observations().await {
+        Ok(value) => no_store_json(value),
+        Err(e) => error(e),
+    }
+}
 pub(in crate::server) async fn inspect(
     state: AppState,
     body: Result<Bytes, BytesRejection>,

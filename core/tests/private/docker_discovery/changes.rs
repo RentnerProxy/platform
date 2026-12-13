@@ -12,7 +12,7 @@ async fn wake_cancellation_drops_an_inflight_publication_without_recording_failu
     let pass = discovery.background.begin(Worker::Docker);
     let document = Document::default();
     {
-        let publication = discovery.publish(&document, Some(Vec::new()), None);
+        let publication = discovery.publish(&document, Some(legacy_scan(Vec::new())), None);
         tokio::pin!(publication);
         tokio::select! {
             biased;
@@ -67,13 +67,13 @@ async fn inventory_generations_advance_only_on_semantic_changes_and_reject_old_e
     let document = connecting.snapshot.unwrap().configuration;
     let inventory = vec![candidate(container('a'))];
     discovery
-        .publish(&document, Some(inventory.clone()), None)
+        .publish(&document, Some(legacy_scan(inventory.clone())), None)
         .await;
     let ready = discovery.watch(after(&connecting.cursor)).await.unwrap();
     assert_eq!(ready.cursor.generation, connecting.cursor.generation + 1);
     assert_eq!(ready.snapshot.unwrap().status, Status::Ready);
     discovery
-        .publish(&document, Some(inventory.clone()), None)
+        .publish(&document, Some(legacy_scan(inventory.clone())), None)
         .await;
     let unchanged = discovery
         .watch_until(
@@ -94,7 +94,9 @@ async fn inventory_generations_advance_only_on_semantic_changes_and_reject_old_e
         .await
         .unwrap();
     let replaced = discovery.watch(Watch::default()).await.unwrap();
-    discovery.publish(&document, Some(inventory), None).await;
+    discovery
+        .publish(&document, Some(legacy_scan(inventory)), None)
+        .await;
     let unchanged = discovery
         .watch_until(
             after(&replaced.cursor),
@@ -224,7 +226,7 @@ async fn waiting_readers_and_publishers_cannot_replace_a_newer_ready_inventory()
         discovery
             .publish(
                 &first.configuration,
-                Some(vec![candidate(container('a'))]),
+                Some(legacy_scan(vec![candidate(container('a'))])),
                 None,
             )
             .await;
@@ -238,7 +240,7 @@ async fn waiting_readers_and_publishers_cannot_replace_a_newer_ready_inventory()
                 instance
                     .publish(
                         &first.configuration,
-                        Some(vec![candidate(container('a'))]),
+                        Some(legacy_scan(vec![candidate(container('a'))])),
                         None,
                     )
                     .await;
@@ -261,7 +263,7 @@ async fn waiting_readers_and_publishers_cannot_replace_a_newer_ready_inventory()
         ready.stale = false;
         ready.candidates = vec![candidate(container('b'))];
         // Model a completed newer inventory publication before admitting the waiter.
-        *snapshot = ready.clone();
+        snapshot.snapshot = ready.clone();
         discovery.advance_generation();
         let cursor = discovery.changes.borrow().clone().unwrap();
         drop(snapshot);

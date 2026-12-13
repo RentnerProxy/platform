@@ -29,6 +29,15 @@ function fixture() {
 }
 
 describe('private app gateway', () => {
+    test('only an authenticated bare GET can request Docker observation facts', async () => {
+        const { gateway, calls } = fixture()
+        const path = 'http://app-api/platform/v1/docker-discovery/observations'
+        expect((await gateway(new Request(path))).status).toBe(401)
+        expect((await gateway(new Request(path, { method: 'POST', headers }))).status).toBe(404)
+        expect((await gateway(new Request(path, { headers }))).status).toBe(204)
+        expect(calls.map(({ operation }) => operation)).toEqual(['discoveryObservations'])
+    })
+
     test('dispatches the broker-authenticated Docker inventory read', async () => {
         const { gateway, calls } = fixture()
         const path = 'http://app-api/platform/v1/docker-inventory'

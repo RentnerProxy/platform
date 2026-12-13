@@ -5,6 +5,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 const API: &str = "/v1.47";
 const MAX_CONTAINERS: usize = 256;
+const MAX_FACTS_BYTES: usize = 1_000_000;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const FILTER: &str = r#"{"label":["rentnerproxy.enable=true"]}"#;
 
@@ -117,11 +118,14 @@ impl Docker {
         Ok(Some(response))
     }
     pub(super) async fn inventory(&self) -> Result<Vec<Candidate>, Error> {
+        self.scan().await.map(|scan| scan.candidates)
+    }
+    pub(super) async fn scan(&self) -> Result<Scan, Error> {
         tokio::time::timeout(Duration::from_secs(30), self.read_inventory())
             .await
             .map_err(|_| Error::EndpointUnavailable)?
     }
-    async fn read_inventory(&self) -> Result<Vec<Candidate>, Error> {
+    async fn read_inventory(&self) -> Result<Scan, Error> {
         let summaries: Vec<Summary> = json(
             self.get(
                 "/containers/json",
@@ -136,6 +140,7 @@ impl Docker {
         }
         let mut seen = BTreeSet::new();
         let mut candidates = Vec::new();
+        let mut facts = Vec::new();
         for summary in summaries {
             if !labels::container_id(&summary.id) || !seen.insert(summary.id.clone()) {
                 return Err(Error::InvalidResponse);
@@ -156,8 +161,9 @@ impl Docker {
             if container.id != summary.id {
                 return Err(Error::InvalidResponse);
             }
-            if let Some(candidate) = labels::candidate(container) {
+            if let Some((candidate, fact)) = labels::project(container) {
                 candidates.push(candidate);
+                facts.push(fact);
             }
         }
         candidates.sort_by(|a, b| a.container_id.cmp(&b.container_id));
@@ -169,7 +175,11 @@ impl Docker {
         {
             return Err(Error::InventoryTooLarge);
         }
-        Ok(candidates)
+        facts.sort_by(|a, b| a.container_id.cmp(&b.container_id));
+        Ok(Scan {
+            candidates,
+            facts: bounded_facts(facts),
+        })
     }
     pub(super) async fn events(&self) -> Result<Response, Error> {
         let since = std::time::SystemTime::now()
@@ -187,6 +197,17 @@ impl Docker {
         .await?.ok_or(Error::EndpointUnavailable)
     }
 }
+pub(super) fn bounded_facts(facts: Vec<Fact>) -> Result<Vec<Fact>, Error> {
+    if serde_json::to_vec(&facts)
+        .map_err(|_| Error::InvalidResponse)?
+        .len()
+        > MAX_FACTS_BYTES
+    {
+        return Err(Error::InventoryTooLarge);
+    }
+    Ok(facts)
+}
+
 async fn json<T: DeserializeOwned>(mut response: Response) -> Result<T, Error> {
     tokio::time::timeout(Duration::from_secs(5), async move {
         if response

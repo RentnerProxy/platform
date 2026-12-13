@@ -215,6 +215,7 @@ integrationTest(
 const officialId = 'rentnerproxy.docker-discovery'
 const handoffPath = '/platform/v1/legacy-handoffs/docker-discovery'
 const planPath = '/platform/v1/docker-discovery/plan'
+const observationsPath = '/platform/v1/docker-discovery/observations'
 const applyPath = '/platform/v1/docker-discovery/apply'
 const bridge = 'test-discovery-bridge'
 async function provider(appId = officialId, allowInventory = true) {
@@ -289,6 +290,91 @@ async function provider(appId = officialId, allowInventory = true) {
 }
 
 integrationTest(
+    'the official app only receives facts from the same complete approved plan',
+    async () => {
+        const { send, enable, observed, candidate, apply } = await provider()
+        expect((await send(observationsPath)).status).toBe(403)
+        const { digest } = (await (
+            await send(handoffPath + '/begin', undefined, 'begin')
+        ).json()) as { digest: string }
+        expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
+        const paused = { state: 'paused', digest }
+        expect(await (await send(observationsPath)).json()).toEqual(paused)
+        await enable()
+        // This vector is also consumed by the packaged Rust app's socket test.
+        Object.assign(candidate, {
+            sourceId: 'compose:demo/web',
+            domains: ['demo.test'],
+            target: { scheme: 'http', address: '10.0.0.2', port: 8080, network: 'front' },
+        })
+        const { cursor, snapshot } = observed
+        const fact = {
+            containerId: candidate.containerId,
+            source: { kind: 'compose', project: 'demo', service: 'web' },
+            domains: candidate.domains,
+            scheme: 'http',
+            port: 'valid',
+            network: 'valid',
+            target: candidate.target,
+            running: true,
+            paused: false,
+            restarting: false,
+            unsupportedLabel: false,
+            unsupportedOrchestrator: false,
+            certificate: 'absent',
+            accessPolicy: 'absent',
+            tlsServerName: 'absent',
+        } as const
+        const scan = { cursor, configuration: snapshot.configuration, facts: [fact] }
+        const observations = spyOn(dockerDiscoveryController, 'observations').mockResolvedValue(
+            scan,
+        )
+        const plan = (await (await send(planPath)).json()) as {
+            revision: number
+            previewToken: string
+        }
+        expect(await (await send(observationsPath)).json()).toEqual({
+            state: 'active',
+            version: 1,
+            digest,
+            connectionId: APP_DOCKER_CONNECTION_ID,
+            connectorRevision: 1,
+            endpointHash: discoveryEndpointHash(endpoint),
+            revision: plan.revision,
+            previewToken: plan.previewToken,
+            candidateDigest: '35d8765cf7897f3c2c27d1668911cec2cfae5750c00d6f3657a031485901be5f',
+            facts: [fact],
+        })
+        observations.mockResolvedValueOnce({
+            ...scan,
+            cursor: { ...cursor, generation: cursor.generation + 1 },
+        })
+        expect((await send(observationsPath)).status).toBe(409)
+        observations.mockResolvedValueOnce({
+            ...scan,
+            cursor: { ...cursor, runtimeId: 'b'.repeat(32) },
+        })
+        expect((await send(observationsPath)).status).toBe(409)
+        observations.mockResolvedValueOnce({
+            ...scan,
+            configuration: { ...scan.configuration, revision: 2 },
+        })
+        expect((await send(observationsPath)).status).toBe(409)
+        observations.mockResolvedValueOnce({ ...scan, facts: [] })
+        expect((await send(observationsPath)).status).toBe(409)
+        observations.mockResolvedValueOnce({
+            ...scan,
+            facts: [{ ...fact, containerId: 'b'.repeat(64) }],
+        })
+        expect((await send(observationsPath)).status).toBe(409)
+        snapshot.stale = true
+        expect(await (await send(observationsPath)).json()).toEqual(paused)
+        expect(observations).toHaveBeenCalledTimes(6)
+        expect(apply).not.toHaveBeenCalled()
+    },
+)
+
+integrationTest(
     'app maintenance announces a rejected reference without applying the proxy',
     async () => {
         const { send, candidate, enable, apply } = await provider()
@@ -320,6 +406,7 @@ integrationTest(
     'a provider grant alone cannot take over Discovery or read binding identities',
     async () => {
         const { send } = await provider(officialId, false)
+        expect((await send(observationsPath)).status).toBe(403)
         expect((await send(handoffPath + '/begin', undefined, 'begin')).status).toBe(403)
         expect((await send(planPath)).status).toBe(403)
         expect((await read()).enabled).toBe(true)
@@ -329,6 +416,7 @@ integrationTest(
     'a different provider with both grants cannot claim the official connection',
     async () => {
         const { send } = await provider('test.rival')
+        expect((await send(observationsPath)).status).toBe(403)
         expect((await send(handoffPath)).status).toBe(403)
         expect((await send(handoffPath + '/begin', undefined, 'begin')).status).toBe(403)
     },
