@@ -1,4 +1,3 @@
-import { runDetachedTask } from '@/lib/Async/runDetachedTask.ts'
 import '@tanstack/react-start/server-only'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import { DOCKER_DISCOVERY_MUTATION_RATE_LIMIT } from '@/config/docker-discovery.config.ts'
@@ -39,7 +38,6 @@ import {
 import { readDiscoveryInventory } from './discovery-inventory.server.ts'
 import { DockerDiscoveryError } from './docker-discovery.errors.ts'
 import { requireDiscoveryReconcilePermissions } from './discovery-reconcile.server.ts'
-import { dockerDiscoveryWorker } from './discovery-worker.ts'
 
 async function authorize(manage = false) {
     const actor = await requirePermissionService(PERMISSIONS.DOCKER_DISCOVERY_VIEW)
@@ -84,7 +82,7 @@ function overviewManagement(
         synchronizationRequested: ownership !== 'handoff' && registry.enabled,
         connectorRevision: registry.connectorRevision,
         runtimeStatus: registry.runtimeStatus,
-        error: registry.error,
+        error: ownership === 'platform' ? null : registry.error,
     }
 }
 /** Returns candidate plans, never secrets, host private configuration or the delegated actor. */
@@ -100,12 +98,11 @@ export async function getDiscoveryOverviewService(
                 owner.owner === 'app'
                     ? await readDiscoveryProvider(transaction, owner.installationId)
                     : null
-            const active = owner.owner === 'platform' || provider !== null
+            const active = provider !== null
             const canConfigure =
-                owner.owner === 'platform' ||
-                (provider !== null &&
-                    provider.identity.installationId === appPage?.installationId &&
-                    provider.identity.generation === appPage.generation)
+                provider !== null &&
+                provider.identity.installationId === appPage?.installationId &&
+                provider.identity.generation === appPage.generation
             const registry = await readDiscoveryRegistry(transaction)
             const plan = createDiscoveryPlan(
                 snapshot,
@@ -203,7 +200,7 @@ export async function changeDiscoveryService(
     if (!parsed.success) throw new DockerDiscoveryError('invalid_input')
     const { action } = parsed.data
     const safetyAction = action === 'disable' || action === 'detach' || action === 'disconnect'
-    const acknowledgment = await auditMutationFailure(actor.id, () =>
+    return auditMutationFailure(actor.id, () =>
         getAuthDatabase().transaction(async (transaction) => {
             if (!(await lockDiscoveryManagement(transaction, appPage, safetyAction)))
                 throw new DockerDiscoveryError('conflict')
@@ -338,9 +335,4 @@ export async function changeDiscoveryService(
             return { revision: registry.revision }
         }),
     )
-    runDetachedTask(
-        () => dockerDiscoveryWorker.trigger(),
-        () => console.error('[docker-discovery] Background operation failed'),
-    )
-    return acknowledgment
 }

@@ -26,11 +26,9 @@ export const exportDiscoveryBindings: LegacyFeatureHandoffSource['export'] = asy
     emit,
 ) => {
     const registry = await readDiscoveryRegistry(transaction)
-    // The global apply runs outside the discovery SQL budget. An enabled worker must
-    // finish its durable receipt. Pausing mid-apply invalidates that receipt, so verify
-    // the actual settled revision without reactivating the worker or writing any host.
+    // The global proxy reconciler still settles saved desired state after an upgrade
+    // skips the handoff. The retired writer can no longer clear its registry receipt.
     if (registry.runtimeStatus === 'pending') {
-        if (discoverySyncEnabled(registry)) throw new LegacyFeatureHandoffError('conflict')
         await lockProxyRuntimeSettings(transaction)
         const desired = await readProxyRuntimeSnapshot(transaction)
         const runtime = await getStableProxyRuntimeStatus(AbortSignal.timeout(1_000)).catch(

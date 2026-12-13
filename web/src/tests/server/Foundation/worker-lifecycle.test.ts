@@ -512,7 +512,7 @@ describe('worker lifecycle', () => {
                 },
                 stop: async () => undefined,
             }),
-            'docker_discovery',
+            'certificate_jobs',
             {
                 admit: async () => {
                     admissions++
@@ -522,7 +522,7 @@ describe('worker lifecycle', () => {
         )
         const snapshot = workerObservability
             .snapshot()
-            .workers.find((entry) => entry.id === 'docker_discovery')
+            .workers.find((entry) => entry.id === 'certificate_jobs')
         expect({ admissions, starts, state: snapshot?.state }).toEqual({
             admissions: 1,
             starts: 0,
@@ -545,7 +545,7 @@ describe('worker lifecycle', () => {
                     stop: async () => undefined,
                 }
             },
-            'docker_discovery',
+            'certificate_jobs',
             {
                 retryDelayMs: 1,
                 admit: async () => {
@@ -556,7 +556,7 @@ describe('worker lifecycle', () => {
         )
         const snapshot = workerObservability
             .snapshot()
-            .workers.find((entry) => entry.id === 'docker_discovery')
+            .workers.find((entry) => entry.id === 'certificate_jobs')
         expect({ loads, admissions, starts, retries: snapshot?.counters.retry }).toEqual({
             loads: 1,
             admissions: 2,

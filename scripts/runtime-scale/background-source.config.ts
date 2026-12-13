@@ -5,6 +5,7 @@ export const BACKGROUND_FIXTURE_SOURCE_PATHS = [
     'scripts/runtime-scale/background-receivers.ts',
     'scripts/runtime-scale/background-discovery.ts',
     'scripts/runtime-scale/background-recovery.ts',
+    'scripts/runtime-scale/background-contention.ts',
     'scripts/runtime-scale/background-contention-fixture.ts',
     'scripts/runtime-scale/background-contention-receiver.ts',
     'scripts/runtime-scale/background-contention-web.ts',

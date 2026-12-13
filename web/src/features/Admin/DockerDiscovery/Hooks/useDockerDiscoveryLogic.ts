@@ -89,12 +89,12 @@ export default function useDockerDiscoveryLogic({
     const snapshot = overview?.snapshot
     const ownership = overview?.management.ownership
     const canChange = canManage && ownership !== 'handoff'
-    const canConfigure = canChange && (overview?.management.canConfigure ?? ownership !== 'app')
+    const canConfigure = canChange && overview?.management.canConfigure === true
     const canActivate = canConfigure && hasReconcilePermissions
     const canDetach = canChange && permissions.includes(PERMISSIONS.PROXY_HOSTS_UPDATE)
-    const canDisable =
-        canChange &&
+    const synchronizationRequested =
         (overview?.management.synchronizationRequested ?? overview?.management.enabled) === true
+    const canDisable = canChange && synchronizationRequested
     const canDisconnect = canChange && snapshot?.configuration.settings.enabled === true
     const showConnection = canConfigure || canDisable || canDisconnect
     const canOpenConnection = (canConfigure && Boolean(snapshot)) || canDisable || canDisconnect
@@ -110,7 +110,11 @@ export default function useDockerDiscoveryLogic({
               ? overview?.management.canConfigure
                   ? 'admin.dockerDiscovery.ownership.app'
                   : 'admin.dockerDiscovery.ownership.appRestricted'
-              : null
+              : ownership === 'platform'
+                ? synchronizationRequested
+                    ? 'admin.dockerDiscovery.ownership.retiredRequested'
+                    : 'admin.dockerDiscovery.ownership.retired'
+                : null
     const endpointUnavailable = canView && snapshot?.status === 'unavailable'
     useEffect(() => {
         if (endpointUnavailable) {

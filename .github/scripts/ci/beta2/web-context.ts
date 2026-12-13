@@ -10,7 +10,6 @@ import { ensureAuthorizationRegistryInTransaction } from '../../../../web/src/se
 import { createSessionService } from '../../../../web/src/server/Auth/Access/sessions.service.ts'
 import { closeValkeyClient } from '../../../../web/src/server/Valkey/client.server.ts'
 import { reconcileProxyConfigurationService } from '../../../../web/src/server/ProxyRuntime/proxy-runtime.service.ts'
-import { dockerDiscoveryWorker } from '../../../../web/src/server/Admin/DockerDiscovery/discovery-worker.ts'
 import { notificationWorker } from '../../../../web/src/server/Notifications/notification-worker.server.ts'
 
 export async function createBeta2WebContext(runId: string) {
@@ -51,7 +50,7 @@ export async function createBeta2WebContext(runId: string) {
                 )
             },
             async close() {
-                await Promise.all([dockerDiscoveryWorker.stop(), notificationWorker.stop()])
+                await notificationWorker.stop()
                 await reconcileProxyConfigurationService.stop()
                 closeValkeyClient()
                 await database.$client.close()
