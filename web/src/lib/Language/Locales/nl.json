@@ -2301,6 +2301,8 @@
                 "privateProbeTargets": "Controleer de actieve gezondheidscontrole in de hosteditor van het platform voordat je bestemmingen toevoegt of vervangt. Je kunt bestaande bestemmingen hier nog steeds herschikken of verwijderen.",
                 "claimNotice": "Load Balancer gaat deze pool beheren. Geef de pool terug aan Platform via Host bewerken voordat je de app verwijdert.",
                 "claimSave": "Overnemen en opslaan",
+                "reloadCurrent": "Opgeslagen instellingen opnieuw laden",
+                "currentPool": "Huidige opgeslagen doelen",
                 "managedNotice": "Load Balancer beheert deze pool. Je kunt de pool ook teruggeven wanneer de app is gestopt.",
                 "returnNotice": "De pool voor {{domains}} teruggeven aan Platform? De doelen en de verdeling van het verkeer blijven gelijk.",
                 "returnAction": "Pool teruggeven aan Platform",

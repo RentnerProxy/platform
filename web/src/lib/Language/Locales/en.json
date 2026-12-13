@@ -2320,6 +2320,8 @@
                 "privateProbeTargets": "Use the Platform host editor to review the active health check before adding or replacing destinations. You can still reorder or remove existing destinations here.",
                 "claimNotice": "Load Balancer will manage this pool. Return it to Platform under Edit host before uninstalling the app.",
                 "claimSave": "Take over and save",
+                "reloadCurrent": "Reload saved settings",
+                "currentPool": "Currently saved targets",
                 "managedNotice": "Load Balancer manages this pool. You can return it even when the app is stopped.",
                 "returnNotice": "Return the pool for {{domains}} to Platform? Targets and traffic distribution will stay the same.",
                 "returnAction": "Return pool to Platform",

@@ -2329,6 +2329,8 @@
                 "privateProbeTargets": "Controlla il controllo dello stato attivo nell’editor host della piattaforma prima di aggiungere o sostituire destinazioni. Puoi comunque riordinare o rimuovere le destinazioni esistenti qui.",
                 "claimNotice": "Load Balancer gestirà questo pool. Restituiscilo a Platform da Modifica host prima di disinstallare l’app.",
                 "claimSave": "Prendi in gestione e salva",
+                "reloadCurrent": "Ricarica la configurazione salvata",
+                "currentPool": "Destinazioni attualmente salvate",
                 "managedNotice": "Load Balancer gestisce questo pool. Puoi restituirlo anche quando l’app è arrestata.",
                 "returnNotice": "Restituire a Platform il pool di {{domains}}? Le destinazioni e la distribuzione del traffico resteranno invariate.",
                 "returnAction": "Restituisci il pool a Platform",

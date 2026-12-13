@@ -2,11 +2,12 @@ import { expect, test } from 'bun:test'
 import { sql } from 'drizzle-orm'
 
 import { hostDomains, proxyHosts } from '@/db/schema.ts'
+import { readCertificateJobHost } from '@/server/Admin/ProxyHostManagement/certificate-jobs.storage.server.ts'
 import {
     claimProxyHostPool,
     hasProxyHostPoolDependencies,
-    readOwnedProxyHostPools,
-    readProxyHostPoolClaim,
+    readProxyHostPoolStates,
+    readProxyHostPoolControl,
     readProxyHostPoolOwner,
     releaseProxyHostPool,
 } from '@/server/Admin/ProxyHostManagement/proxy-host-pool-ownership.server.ts'
@@ -73,6 +74,8 @@ integrationTest(
                 await transaction.insert(proxyHosts).values([
                     {
                         id: hostId,
+                        // A clock correction cannot make an earlier form become current again.
+                        updatedAt: new Date('2100-01-01T00:00:00.000Z'),
                         forwardScheme: 'http',
                         forwardHost: pool.members[0]!.host,
                         forwardPort: 8080,
@@ -111,15 +114,19 @@ integrationTest(
                     claimProxyHostPool(transaction, withoutPoolId, owner.installationId),
                 ).rejects.toMatchObject({ code: 'invalid_input' })
 
+                const initialJob = await readCertificateJobHost(transaction, hostId)
                 const initialRevision = (await readProxyRuntimeSnapshot(transaction)).revision
                 await claimProxyHostPool(transaction, hostId, owner.installationId)
                 await claimProxyHostPool(transaction, hostId, owner.installationId)
-                const firstClaim = await readProxyHostPoolClaim(transaction, hostId)
+                const firstClaim = await readProxyHostPoolControl(transaction, hostId)
                 expect(firstClaim?.installationId).toBe(owner.installationId)
                 await releaseProxyHostPool(transaction, hostId, owner.installationId)
                 await claimProxyHostPool(transaction, hostId, owner.installationId)
-                expect((await readProxyHostPoolClaim(transaction, hostId))?.id).not.toBe(
-                    firstClaim?.id,
+                const secondClaim = await readProxyHostPoolControl(transaction, hostId)
+                if (!secondClaim) throw new Error('Expected the new claim')
+                expect(secondClaim.id).not.toBe(firstClaim?.id)
+                expect((await readCertificateJobHost(transaction, hostId)).revision).toBe(
+                    initialJob.revision,
                 )
                 expect((await readProxyRuntimeSnapshot(transaction)).revision).toBe(initialRevision)
                 expect(await readProxyHostPoolOwner(transaction, hostId)).toBe(owner.installationId)
@@ -131,8 +138,8 @@ integrationTest(
                 )
 
                 expect(
-                    await readOwnedProxyHostPools(transaction, [hostId, manualId, withoutPoolId]),
-                ).toEqual(new Set([hostId]))
+                    await readProxyHostPoolStates(transaction, [hostId, manualId, withoutPoolId]),
+                ).toEqual(new Map([[hostId, { poolRevision: secondClaim.id, poolManaged: true }]]))
                 await expect(
                     claimProxyHostPool(transaction, hostId, other.installationId),
                 ).rejects.toMatchObject({ code: 'pool_app_managed' })
@@ -186,6 +193,9 @@ integrationTest(
                     enabled: false,
                 })
                 expect(disabled.enabled).toBe(false)
+                expect(disabled.updatedAt.getTime()).toBeGreaterThan(
+                    initialJob.host.updatedAt.getTime(),
+                )
                 expect(disabled.upstreamPool).toEqual(pool)
                 const edited = await updateProxyHostInTransaction(
                     transaction,
@@ -195,6 +205,7 @@ integrationTest(
                     owner.installationId,
                 )
                 expect(edited.upstreamPool).toEqual(changedPool)
+                expect(edited.updatedAt.getTime()).toBeGreaterThan(disabled.updatedAt.getTime())
                 expect((await readProxyRuntimeSnapshot(transaction)).revision).not.toBe(
                     initialRevision,
                 )
@@ -218,14 +229,27 @@ integrationTest(
                     releaseProxyHostPool(transaction, hostId, other.installationId),
                 ).rejects.toMatchObject({ code: 'pool_app_managed' })
 
+                const editedJob = await readCertificateJobHost(transaction, hostId)
+                expect(editedJob.revision).not.toBe(initialJob.revision)
                 const editedRevision = (await readProxyRuntimeSnapshot(transaction)).revision
                 await releaseProxyHostPool(transaction, hostId, owner.installationId)
                 expect(await readProxyHostPoolOwner(transaction, hostId)).toBeNull()
+                const released = await readCertificateJobHost(transaction, hostId)
+                expect(released.revision).toBe(editedJob.revision)
+                expect(released.host.updatedAt).toEqual(edited.updatedAt)
+                const returned = await readProxyHostPoolControl(transaction, hostId)
+                if (!returned) throw new Error('Expected the return revision')
+                expect(returned.id).toBeString()
+                expect(returned.id).not.toBe(secondClaim.id)
+                expect(await readProxyHostPoolStates(transaction, [hostId])).toEqual(
+                    new Map([[hostId, { poolRevision: returned.id }]]),
+                )
                 await expect(
                     updateProxyHostInTransaction(transaction, actor, {
                         ...unchanged,
                         upstreamPool: pool,
-                        expectedUpdatedAt: disabled.updatedAt.toISOString(),
+                        expectedUpdatedAt: edited.updatedAt.toISOString(),
+                        expectedPoolRevision: secondClaim.id,
                     }),
                 ).rejects.toMatchObject({ code: 'configuration_conflict' })
                 expect((await readProxyRuntimeSnapshot(transaction)).revision).toBe(editedRevision)
@@ -237,10 +261,13 @@ integrationTest(
                         await updateProxyHostInTransaction(transaction, actor, {
                             ...unchanged,
                             upstreamPool: pool,
+                            expectedUpdatedAt: released.host.updatedAt.toISOString(),
+                            expectedPoolRevision: returned.id,
                         })
                     ).upstreamPool,
                 ).toEqual(pool)
                 await deleteProxyHostInTransaction(transaction, actor, hostId)
+                expect(await readProxyHostPoolControl(transaction, hostId)).toBeNull()
                 throw rollback
             }),
         ).rejects.toBe(rollback)

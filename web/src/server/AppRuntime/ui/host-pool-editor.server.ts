@@ -13,6 +13,7 @@ import {
     type HostPoolSnapshot,
 } from '@/lib/AppUi/host-pool-editor.ts'
 import { proxyUpstreamPoolSchema } from '@/lib/ProxyRuntime/upstreamPool.ts'
+import { validateCertificateAssignmentInTransaction } from '@/server/Admin/CertificateManagement/certificates.service.ts'
 import { assertDiscoveryHostEditable } from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
 import {
     loadProxyHostForUpdate,
@@ -24,7 +25,7 @@ import { normalizeUpstreamTlsSettings } from '@/server/Admin/ProxyHostManagement
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
 import {
     claimProxyHostPool,
-    readProxyHostPoolClaim,
+    readProxyHostPoolControl,
     releaseProxyHostPool,
 } from '@/server/Admin/ProxyHostManagement/proxy-host-pool-ownership.server.ts'
 import { appendAuditEventInTransactionService } from '@/server/Audit/audit.service.ts'
@@ -129,12 +130,15 @@ async function currentPool(
     ).map(({ domain }) => domain)
     if (domains.length === 0) throw uiProblems.missing
     const summary = toProxyHostSummary(row, domains)
-    const claim = await readProxyHostPoolClaim(transaction, hostId)
+    const control = await readProxyHostPoolControl(transaction, hostId)
+    const claim = control?.installationId ? { installationId: control.installationId } : null
     if (installationId && claim && claim.installationId !== installationId)
         throw uiProblems.forbidden
     // A return followed by a new claim is a different decision, even for an identical pool.
     const revision = createHmac('sha256', previewSecret)
-        .update(JSON.stringify(['pool-state-v1', appProxyHostRevision(summary), claim?.id ?? null]))
+        .update(
+            JSON.stringify(['pool-state-v1', appProxyHostRevision(summary), control?.id ?? null]),
+        )
         .digest('hex')
     return { row, summary, revision, claim }
 }
@@ -176,8 +180,17 @@ function reviewedUpdate(
         forwardPort: primary.port,
         upstreamPool: parsed.data,
     }
-    normalizeUpstreamTlsSettings(input, current.row)
-    return input
+    const changed =
+        !savedPool ||
+        savedPool.policy !== parsed.data.policy ||
+        savedPool.members.length !== parsed.data.members.length ||
+        savedPool.members.some(
+            ({ host, port }, index) =>
+                host !== parsed.data.members[index]?.host ||
+                port !== parsed.data.members[index]?.port,
+        )
+    if (changed) normalizeUpstreamTlsSettings(input, current.row)
+    return { update: input, changed }
 }
 
 function reviewedToken(sessionId: string, input: HostPoolPreviewInput): string {
@@ -295,7 +308,15 @@ export function createHostPoolEditor({
                         false,
                         input.installationId,
                     )
-                    const update = reviewedUpdate(current, input)
+                    const { update, changed } = reviewedUpdate(current, input)
+                    if (changed)
+                        await validateCertificateAssignmentInTransaction(
+                            transaction,
+                            current.row.certificateId,
+                            current.row.forceHttps,
+                            update.domains,
+                            false,
+                        )
                     return {
                         takesOwnership: current.claim === null,
                         policy: update.upstreamPool.policy,
@@ -320,18 +341,8 @@ export function createHostPoolEditor({
                         true,
                         input.installationId,
                     )
-                    const update = reviewedUpdate(current, input)
+                    const { update, changed } = reviewedUpdate(current, input)
                     if (input.takeOwnership !== (current.claim === null)) throw conflictingHost
-                    const previous = current.row.upstreamPool
-                    const changed =
-                        !previous ||
-                        previous.policy !== update.upstreamPool.policy ||
-                        previous.members.length !== update.upstreamPool.members.length ||
-                        previous.members.some(
-                            ({ host, port }, index) =>
-                                host !== update.upstreamPool.members[index]?.host ||
-                                port !== update.upstreamPool.members[index]?.port,
-                        )
                     if (changed) {
                         await updateProxyHostInTransaction(
                             transaction,
@@ -351,7 +362,20 @@ export function createHostPoolEditor({
                 getApp,
             )
             if (actorId === null) return 'unchanged' as const
-            return reconcile(actorId).catch(() => 'pending' as const)
+            // The desired state is committed. A disconnected request must not cancel
+            // reconciliation or its audit, or report a committed save as failed.
+            const reconciliation = Promise.resolve()
+                .then(() => reconcile(actorId))
+                .catch(() => 'pending' as const)
+            if (signal.aborted) return 'pending' as const
+            const aborted = Promise.withResolvers<'pending'>()
+            const onAbort = () => aborted.resolve('pending')
+            signal.addEventListener('abort', onAbort, { once: true })
+            try {
+                return await Promise.race([reconciliation, aborted.promise])
+            } finally {
+                signal.removeEventListener('abort', onAbort)
+            }
         },
     }
 }

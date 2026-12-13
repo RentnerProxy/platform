@@ -196,6 +196,20 @@ await mock.module('@/features/Admin/ProxyHostManagement/middleware.ts', () => ({
     updateProxyHostHandler: updateProxyHostHandlerMock,
 }))
 
+const previewHostPoolReturnMock = mock(async (_input: unknown) => ({
+    ok: true as const,
+    data: { confirmation: 'b'.repeat(64), domains: ['app.example.com'] },
+}))
+const returnHostPoolMock = mock(async (_input: unknown) => ({ ok: true as const, data: true }))
+
+await mock.module('@/features/AppUi/HostPoolEditor/middleware.ts', () => ({
+    loadHostPoolEditorHandler: mock(() => undefined),
+    previewHostPoolEditorHandler: mock(() => undefined),
+    saveHostPoolEditorHandler: mock(() => undefined),
+    previewHostPoolReturnHandler: previewHostPoolReturnMock,
+    returnHostPoolToPlatformHandler: returnHostPoolMock,
+}))
+
 await mock.module('@/features/Admin/HostTags/middleware.ts', () => ({
     getHostTagCatalogHandler: async () => ({ revision: 0, tags: [] }),
     mutateHostTagHandler: async () => ({ success: true, value: { revision: 1, tags: [] } }),
@@ -1943,6 +1957,68 @@ function FormHarness({
     )
 }
 
+describe('returning a proxy host pool', () => {
+    const managedHost: ProxyHostSummary = {
+        ...enabledHost,
+        poolManaged: true,
+        upstreamPool: {
+            policy: 'first',
+            members: [{ host: enabledHost.forwardHost, port: enabledHost.forwardPort }],
+        },
+    }
+
+    async function beginReturn() {
+        returnHostPoolMock.mockClear()
+        const completion = Promise.withResolvers<{ ok: true; data: boolean }>()
+        returnHostPoolMock.mockImplementationOnce(() => completion.promise)
+        await render(withQueryClient(<FormHarness mode="edit" proxyHost={managedHost} />))
+        const key = [...proxyHostManagementQueryKeys.all, 'return-test']
+        activeQueryClient!.setQueryData(key, { poolManaged: true })
+        await click(getButton('Return pool to Platform'))
+        await waitFor(() => document.body.textContent?.includes('Confirm return') === true)
+        await click(getButton('Confirm return'))
+        expect(returnHostPoolMock).toHaveBeenCalledTimes(1)
+        return { completion, key }
+    }
+
+    test('pool return survives a Basics tab switch and blocks native submit and dismissal', async () => {
+        const { completion, key } = await beginReturn()
+        await waitFor(() => getButton('Close dialog').disabled)
+        await click(getButton('Close dialog'))
+        await click(getHostTab('Options'))
+        expect(getHostTab('Options').getAttribute('aria-selected')).toBe('true')
+        expect(document.body.textContent).not.toContain('Confirm return')
+        expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
+            true,
+        )
+        await act(async () => {
+            document
+                .querySelector('form')
+                ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        })
+        expect(updateProxyHostHandlerMock).not.toHaveBeenCalled()
+        await act(async () => completion.resolve({ ok: true, data: true }))
+        await waitFor(() => document.querySelector('[role="dialog"]') === null)
+        expect(activeQueryClient!.getQueryState(key)?.isInvalidated).toBe(true)
+    })
+
+    test('pool return still requires a clean host draft', async () => {
+        await render(withQueryClient(<FormHarness mode="edit" proxyHost={managedHost} />))
+        await click(getButton('Add domain'))
+        expect(document.body.textContent).toContain('Save or discard your host changes')
+        expect(document.body.textContent).not.toContain('Return pool to Platform')
+    })
+
+    test('pool return still invalidates host data when the modal is removed by its parent', async () => {
+        const { completion, key } = await beginReturn()
+        await act(async () => activeRoot?.render(null))
+        expect(activeQueryClient!.getQueryState(key)?.isInvalidated).toBe(false)
+        await act(async () => completion.resolve({ ok: true, data: true }))
+        await waitFor(() => activeQueryClient!.getQueryState(key)?.isInvalidated === true)
+        expect(updateProxyHostHandlerMock).not.toHaveBeenCalled()
+    })
+})
+
 describe('proxy host upstream pools', () => {
     const pooledHost: ProxyHostSummary = {
         ...enabledHost,
@@ -1957,7 +2033,12 @@ describe('proxy host upstream pools', () => {
     }
 
     test('edits, reorders and removes targets while keeping the scalar primary synchronized', async () => {
-        await render(withQueryClient(<FormHarness mode="edit" proxyHost={pooledHost} />))
+        const poolRevision = crypto.randomUUID()
+        await render(
+            withQueryClient(
+                <FormHarness mode="edit" proxyHost={{ ...pooledHost, poolRevision }} />,
+            ),
+        )
         await setControlValue(
             document.querySelector<HTMLInputElement>('input[name="upstreamPool.members[1].host"]')!,
             'edited.internal',
@@ -1980,6 +2061,7 @@ describe('proxy host upstream pools', () => {
         expect(updateProxyHostHandlerMock).toHaveBeenCalledWith({
             data: expect.objectContaining({
                 expectedUpdatedAt: expect.any(String),
+                expectedPoolRevision: poolRevision,
                 forwardHost: 'edited.internal',
                 forwardPort: 9092,
                 upstreamPool: {

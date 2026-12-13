@@ -2320,6 +2320,8 @@
                 "privateProbeTargets": "Prüfe den aktiven Healthcheck im Host-Editor der Platform, bevor du Ziele hinzufügst oder ersetzt. Bestehende Ziele kannst du hier weiterhin neu anordnen oder entfernen.",
                 "claimNotice": "Load Balancer übernimmt die Verwaltung dieses Pools. Gib ihn vor der Deinstallation über „Host bearbeiten“ an die Platform zurück.",
                 "claimSave": "Übernehmen und speichern",
+                "reloadCurrent": "Gespeicherten Stand neu laden",
+                "currentPool": "Aktuell gespeicherte Ziele",
                 "managedNotice": "Load Balancer verwaltet diesen Pool. Du kannst ihn auch bei gestoppter App zurückgeben.",
                 "returnNotice": "Soll die Platform den Pool für {{domains}} wieder verwalten? Ziele und Verkehrsverteilung bleiben unverändert.",
                 "returnAction": "Pool zurückgeben",

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import {
@@ -8,6 +8,8 @@ import {
     appRuntimeGenerations,
     appRuntimeGrants,
     appRuntimeRolePermissions,
+    auditEvents,
+    certificates,
     hostDomains,
     permissions,
     proxyHosts,
@@ -30,6 +32,7 @@ import { createHostPoolEditor } from '@/server/AppRuntime/ui/host-pool-editor.se
 import type { NativeAppUi } from '@/server/AppRuntime/ui/transport.server.ts'
 import { getAuthDatabase } from '@/server/Auth/Core/database.server.ts'
 import { createOpaqueToken, hashOpaqueToken } from '@/server/Auth/Core/tokens.server.ts'
+import * as controllerCertificates from '@/server/Controller/certificates.server.ts'
 import { getDatabaseUrl } from '@/server/env.server.ts'
 
 const integrationTest =
@@ -95,6 +98,7 @@ integrationTest(
         const hostId = crypto.randomUUID()
         const foreignId = crypto.randomUUID()
         const userId = crypto.randomUUID()
+        const certificateId = crypto.randomUUID()
         const sessionId = crypto.randomUUID()
         const roleId = crypto.randomUUID()
         const installationId = crypto.randomUUID()
@@ -320,13 +324,31 @@ integrationTest(
                 ),
                 'configurationConflict',
             )
-            expect(
-                await editor.save(
-                    sessionId,
-                    { ...input, takeOwnership: true, confirmation: preview.confirmation },
-                    signal,
-                ),
-            ).toBe('applied')
+            const disconnected = new AbortController()
+            const finishing = Promise.withResolvers<'applied'>()
+            const started = Promise.withResolvers<'reconciling'>()
+            const slowEditor = createHostPoolEditor({
+                getApp: () => Promise.resolve(registered),
+                reconcile: (actorId) => {
+                    expect(actorId).toBe(userId)
+                    disconnected.abort()
+                    started.resolve('reconciling')
+                    return finishing.promise
+                },
+            })
+            const saving = slowEditor.save(
+                sessionId,
+                { ...input, takeOwnership: true, confirmation: preview.confirmation },
+                disconnected.signal,
+            )
+            try {
+                expect(await Promise.race([started.promise, saving])).toBe('reconciling')
+                expect(await Promise.race([saving, Bun.sleep(500).then(() => 'hung')])).toBe(
+                    'pending',
+                )
+            } finally {
+                finishing.resolve('applied')
+            }
             await expectRejection(
                 editor.save(
                     sessionId,
@@ -369,18 +391,58 @@ integrationTest(
             expect(
                 await offline.returnToPlatform(sessionId, hostId, firstReturn.confirmation, signal),
             ).toBe(true)
-            const samePool = {
-                ...input,
-                revision: (await editor.load(sessionId, binding, signal)).revision,
-            }
-            const takeover = await editor.preview(sessionId, samePool, signal)
-            expect(takeover.takesOwnership).toBe(true)
-            const confirm = {
-                ...samePool,
-                takeOwnership: true,
-                confirmation: takeover.confirmation,
-            }
-            expect(await editor.save(sessionId, confirm, signal)).toBe('unchanged')
+            await db.insert(certificates).values({
+                id: certificateId,
+                name: 'Pool editor certificate',
+                source: 'manual',
+            })
+            await db.update(proxyHosts).set({ certificateId }).where(eq(proxyHosts.id, hostId))
+            const readCertificate = spyOn(
+                controllerCertificates,
+                'getControllerCertificate',
+            ).mockResolvedValue({
+                id: certificateId,
+                source: 'manual',
+                environment: null,
+                domains: [domain],
+                status: 'valid',
+                operation: 'idle',
+                issuedAt: '2020-01-01T00:00:00.000Z',
+                expiresAt: '2021-01-01T00:00:00.000Z',
+                issuer: 'Fixture CA',
+                fingerprint: 'sha256:' + 'a'.repeat(64),
+                lastErrorCode: null,
+                updatedAt: '2021-01-01T00:00:00.000Z',
+            })
+            const confirm = await (async () => {
+                try {
+                    const samePool = {
+                        ...input,
+                        revision: (await editor.load(sessionId, binding, signal)).revision,
+                    }
+                    await expectRejection(
+                        editor.preview(sessionId, { ...samePool, policy: 'first' }, signal),
+                        'certificate_expired',
+                    )
+                    expect(readCertificate).toHaveBeenCalledTimes(1)
+                    const takeover = await editor.preview(sessionId, samePool, signal)
+                    expect(takeover.takesOwnership).toBe(true)
+                    const approved = {
+                        ...samePool,
+                        takeOwnership: true,
+                        confirmation: takeover.confirmation,
+                    }
+                    expect(await editor.save(sessionId, approved, signal)).toBe('unchanged')
+                    expect(readCertificate).toHaveBeenCalledTimes(1)
+                    return approved
+                } finally {
+                    readCertificate.mockRestore()
+                    await db
+                        .update(proxyHosts)
+                        .set({ certificateId: null })
+                        .where(eq(proxyHosts.id, hostId))
+                }
+            })()
             await expectRejection(
                 offline.returnToPlatform(sessionId, hostId, firstReturn.confirmation, signal),
                 'configurationConflict',
@@ -412,19 +474,21 @@ integrationTest(
             await expectRejection(editor.save(sessionId, confirm, signal), 'configurationConflict')
             const [after] = await db.select().from(proxyHosts).where(eq(proxyHosts.id, hostId))
             if (!host) throw new Error('Missing pool host')
-            expect(after).toEqual({ ...host, updatedAt: expect.any(Date) })
+            expect(after).toEqual(host)
             await db
                 .insert(appRuntimeOwnedProxyHosts)
                 .values({ installationId, hostId: 'managed-host', proxyHostId: hostId })
             await expectRejection(editor.load(sessionId, binding, signal), 'scopeDenied')
         } finally {
             await db.transaction(async (transaction) => {
+                await transaction.delete(auditEvents).where(eq(auditEvents.actorUserId, userId))
                 await transaction
                     .delete(systemSettings)
                     .where(eq(systemSettings.key, 'proxy_upstream_pool_owner_v1:' + hostId))
                 await transaction
                     .delete(proxyHosts)
                     .where(inArray(proxyHosts.id, [hostId, foreignId]))
+                await transaction.delete(certificates).where(eq(certificates.id, certificateId))
                 await transaction
                     .delete(appRuntimeEvents)
                     .where(eq(appRuntimeEvents.installationId, installationId))

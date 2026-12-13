@@ -33,6 +33,8 @@ export interface ProxyHostSummary {
     readonly appManaged?: true
     /** Only the upstream pool is managed by Load Balancer. */
     readonly poolManaged?: true
+    /** Ownership changes are independent of certificate and routing configuration. */
+    readonly poolRevision?: string
     readonly certificateJob?: CertificateJobSummary | null
     readonly id: string
     readonly domains: Array<string>

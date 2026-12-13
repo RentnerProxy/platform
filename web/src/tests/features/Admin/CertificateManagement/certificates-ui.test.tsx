@@ -479,6 +479,7 @@ describe('certificate management UI', () => {
         'requires the actual proxy revision for a certificate request (%s)',
         async (expectedUpdatedAt) => {
             const proxyHostId = '018f2f52-7c1b-7cc0-9f3c-6a9952c54053'
+            const expectedPoolRevision = crypto.randomUUID()
             await renderPage(
                 [],
                 'en',
@@ -488,6 +489,7 @@ describe('certificate management UI', () => {
                     onSuccess={() => {}}
                     proxyHostId={proxyHostId}
                     expectedUpdatedAt={expectedUpdatedAt}
+                    expectedPoolRevision={expectedPoolRevision}
                     initialDomains={['edge.example.com']}
                     initialName="Production edge"
                 />,
@@ -505,6 +507,7 @@ describe('certificate management UI', () => {
                         idempotencyKey: expect.any(String),
                         proxyHostId,
                         expectedUpdatedAt,
+                        expectedPoolRevision,
                         request: {
                             name: 'Production edge',
                             environment: 'production',

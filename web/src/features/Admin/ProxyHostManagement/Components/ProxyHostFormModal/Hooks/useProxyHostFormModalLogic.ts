@@ -179,6 +179,7 @@ export default function useProxyHostFormModalLogic({
                 ...submittedData,
                 proxyHostId: proxyHost.id,
                 expectedUpdatedAt: proxyHost.updatedAt.toISOString(),
+                ...(proxyHost.poolRevision && { expectedPoolRevision: proxyHost.poolRevision }),
             }
             if (request) {
                 return updateProxyHostWithCertificateHandler({

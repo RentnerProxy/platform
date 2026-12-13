@@ -262,7 +262,11 @@ export const proxyHostFormSchema = createProxyHostFieldsSchema
 export const proxyHostIdInputSchema = z.object({ proxyHostId: z.uuid() })
 
 export const updateProxyHostInputSchema = proxyHostInputSchema
-    .extend({ ...proxyHostIdInputSchema.shape, expectedUpdatedAt: z.iso.datetime().optional() })
+    .extend({
+        ...proxyHostIdInputSchema.shape,
+        expectedUpdatedAt: z.iso.datetime().optional(),
+        expectedPoolRevision: z.uuid().nullable().optional(),
+    })
     .superRefine(validateUpstreamPoolPrimary)
 
 // Internal callers can already hold the row lock. Browser forms must always send their revision.

@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/shared/Modal/Components/ConfirmDialog.tsx'
 import AppUiFrame from '@/features/AppUi/AppUiFrame.tsx'
 import { useAppUiSlot } from '@/features/AppUi/AppUiProvider.tsx'
 import useProxyHostFormModalLogic from './Hooks/useProxyHostFormModalLogic.ts'
+import useHostPoolReturn from './Hooks/useHostPoolReturn.ts'
 import type { ProxyHostFormModalProps } from './Types/proxy-host-form.types.ts'
 import HostPoolManagementNotice from './Components/HostPoolManagementNotice.tsx'
 import ProxyHostSetupGuide from './Components/ProxyHostSetupGuide.tsx'
@@ -23,17 +24,32 @@ export default function ProxyHostFormModal(props: ProxyHostFormModalProps) {
     const [selectedApp, setSelectedApp] = useState<string | undefined>(props.initialApp)
     const hostId = props.mode === 'edit' && props.open ? props.proxyHost?.id : undefined
     const activeApp = hostId ? appTabs.find((app) => app.installationId === selectedApp) : undefined
+    const poolReturn = useHostPoolReturn(
+        props.proxyHost?.poolManaged ? hostId : undefined,
+        props.onSuccess,
+    )
+    const poolReturnLocked = poolReturn.state.returning || poolReturn.state.returned
+    const mutationPending = state.isPending || poolReturnLocked
+    const canReturnPool = () =>
+        !state.isPending &&
+        !state.disableConfirmationOpen &&
+        !state.requestNewCertificate &&
+        !form.state.isSubmitting &&
+        !form.state.isDirty
+    const changeOpen = (open: boolean) => {
+        if (open || !poolReturn.handler.isLocked()) props.onOpenChange(open)
+    }
 
     return (
         <>
             <Modal
                 open={props.open}
-                onOpenChange={props.onOpenChange}
+                onOpenChange={changeOpen}
                 title={state.title}
                 description={state.description}
                 size="lg"
                 fixedHeight
-                closeDisabled={state.isPending || state.disableConfirmationOpen}
+                closeDisabled={mutationPending || state.disableConfirmationOpen}
                 navigation={
                     <ProxyHostFormTabs
                         activeTab={state.activeTab}
@@ -90,7 +106,7 @@ export default function ProxyHostFormModal(props: ProxyHostFormModalProps) {
                                         aria-controls={
                                             state.guide.open ? `${state.formId}-guide` : undefined
                                         }
-                                        disabled={state.isPending}
+                                        disabled={mutationPending}
                                         onClick={handler.handleToggleGuide}
                                     >
                                         <Info
@@ -103,8 +119,9 @@ export default function ProxyHostFormModal(props: ProxyHostFormModalProps) {
                             </div>
                             <ProxyHostFormModalFooter
                                 {...state}
+                                isPending={mutationPending}
                                 form={form}
-                                onOpenChange={props.onOpenChange}
+                                onOpenChange={changeOpen}
                             />
                         </div>
                     )
@@ -115,7 +132,12 @@ export default function ProxyHostFormModal(props: ProxyHostFormModalProps) {
                     className="grid gap-4"
                     hidden={activeApp !== undefined}
                     noValidate
-                    onSubmit={handler.handleSubmit}
+                    onSubmit={(event) => {
+                        if (poolReturn.handler.isLocked()) {
+                            event.preventDefault()
+                            event.stopPropagation()
+                        } else handler.handleSubmit(event)
+                    }}
                 >
                     <ProxyHostSetupGuide
                         guide={state.guide}
@@ -126,38 +148,28 @@ export default function ProxyHostFormModal(props: ProxyHostFormModalProps) {
                     />
                     {hostId && props.proxyHost?.poolManaged && state.activeTab === 'general' ? (
                         <form.Subscribe selector={(current) => current.isDirty}>
-                            {(dirty) => (
-                                <certificateRequestForm.Subscribe
-                                    selector={(current) => current.isDirty}
-                                >
-                                    {(certificateDirty) =>
-                                        dirty || certificateDirty || state.requestNewCertificate ? (
-                                            <output>
-                                                {t('admin.proxyHosts.upstreamPool.returnDirty')}
-                                            </output>
-                                        ) : (
-                                            <HostPoolManagementNotice
-                                                key={hostId}
-                                                hostId={hostId}
-                                                disabled={state.isPending}
-                                                onReturned={() => {
-                                                    if (
-                                                        !form.state.isDirty &&
-                                                        !certificateRequestForm.state.isDirty
-                                                    )
-                                                        props.onSuccess()
-                                                }}
-                                            />
-                                        )
-                                    }
-                                </certificateRequestForm.Subscribe>
-                            )}
+                            {(dirty) =>
+                                dirty || state.requestNewCertificate ? (
+                                    <output>
+                                        {t('admin.proxyHosts.upstreamPool.returnDirty')}
+                                    </output>
+                                ) : (
+                                    <HostPoolManagementNotice
+                                        controller={poolReturn}
+                                        disabled={mutationPending || state.disableConfirmationOpen}
+                                        confirm={() => {
+                                            if (canReturnPool()) poolReturn.handler.confirm()
+                                        }}
+                                    />
+                                )
+                            }
                         </form.Subscribe>
                     ) : null}
                     <ProxyHostFormFields
                         poolManaged={props.mode === 'edit' && props.proxyHost?.poolManaged}
                         certificateRequestForm={certificateRequestForm}
                         {...state}
+                        isPending={mutationPending}
                         form={form}
                         addDomain={handler.addDomain}
                         removeDomain={handler.removeDomain}
@@ -193,8 +205,10 @@ export default function ProxyHostFormModal(props: ProxyHostFormModalProps) {
                     confirmLabel={t('admin.proxyHosts.confirm.saveDisabled')}
                     pendingLabel={t('common.saving')}
                     destructive
-                    isPending={state.isPending}
-                    onConfirm={handler.confirmDisable}
+                    isPending={mutationPending}
+                    onConfirm={async () => {
+                        if (!poolReturn.handler.isLocked()) await handler.confirmDisable()
+                    }}
                 />
             ) : null}
         </>

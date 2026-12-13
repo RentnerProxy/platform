@@ -12,7 +12,6 @@ import {
     type HostPoolValues,
 } from '@/lib/AppUi/host-pool-editor.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
-import { useAppUi } from '../AppUiProvider.tsx'
 import {
     loadHostPoolEditorHandler,
     previewHostPoolEditorHandler,
@@ -35,11 +34,14 @@ function poolDraft(snapshot: HostPoolSnapshot): Draft {
     }
 }
 
-export function useLoadHostPoolEditor(binding: HostPoolBinding) {
-    const sessionId = useAppUi()?.sessionId
+export function useLoadHostPoolEditor(binding: HostPoolBinding, sessionId: string | undefined) {
     return useQuery({
         queryKey: ['app-host-pool', sessionId, binding],
-        queryFn: ({ signal }) => loadHostPoolEditorHandler({ data: binding, signal }),
+        queryFn: async ({ signal }) => {
+            const result = await loadHostPoolEditorHandler({ data: binding, signal })
+            if (!result.ok) throw new Error(result.message)
+            return result.data
+        },
         enabled: Boolean(sessionId),
         retry: false,
         gcTime: 0,
@@ -50,21 +52,40 @@ export function useLoadHostPoolEditor(binding: HostPoolBinding) {
 export default function useHostPoolEditorLogic(
     binding: HostPoolBinding,
     snapshot: HostPoolSnapshot,
+    load: ReturnType<typeof useLoadHostPoolEditor>,
     onSaved: () => void,
 ) {
     const { t } = useTranslationStore()
     const client = useQueryClient()
     const [draft, setDraft] = useState(() => poolDraft(snapshot))
     const [validationError, setValidationError] = useState(false)
+    const [reviewBase, setReviewBase] = useState(() => ({
+        revision: snapshot.revision,
+        observedRevision: snapshot.revision,
+        errorUpdatedAt: load.errorUpdatedAt,
+        stale: false,
+        reloaded: false,
+    }))
+    if (
+        snapshot.revision !== reviewBase.observedRevision ||
+        load.errorUpdatedAt !== reviewBase.errorUpdatedAt
+    ) {
+        setReviewBase({
+            ...reviewBase,
+            observedRevision: snapshot.revision,
+            errorUpdatedAt: load.errorUpdatedAt,
+            stale:
+                reviewBase.stale ||
+                snapshot.revision !== reviewBase.revision ||
+                load.isRefetchError,
+        })
+    }
     const preview = useMutation({
         mutationFn: async (input: HostPoolPreviewInput) => ({
             input,
             result: await previewHostPoolEditorHandler({ data: input }),
         }),
     })
-    const reviewed = preview.data?.result.ok
-        ? { input: preview.data.input, ...preview.data.result.data }
-        : undefined
     const save = useMutation({
         mutationFn: (data: HostPoolSaveInput) => saveHostPoolEditorHandler({ data }),
         onSuccess: async (result) => {
@@ -80,20 +101,54 @@ export default function useHostPoolEditorLogic(
             await invalidateProxyHostManagementCache(client)
         },
     })
-    const busy = preview.isPending || save.isPending
-    const error =
+    const actionError =
         (save.data?.ok === false && save.data.message) ||
         (preview.data?.result.ok === false && preview.data.result.message) ||
-        (validationError && 'admin.proxyHosts.errors.invalid_input') ||
         ((preview.isError || save.isError) && 'appUi.saveFailed')
+    const needsReload =
+        Boolean(actionError) ||
+        reviewBase.stale ||
+        snapshot.revision !== reviewBase.revision ||
+        load.isRefetchError
+    const reviewed =
+        !needsReload && preview.data?.result.ok
+            ? { input: preview.data.input, ...preview.data.result.data }
+            : undefined
+    const busy = preview.isPending || save.isPending || load.isFetching
+    const error =
+        (load.isRefetchError && 'appUi.unavailable') ||
+        actionError ||
+        (needsReload && 'admin.proxyHosts.config.errors.configuration_conflict') ||
+        (validationError && 'admin.proxyHosts.errors.invalid_input')
 
     return {
-        state: { draft, reviewed, busy, error },
+        state: {
+            draft,
+            reviewed,
+            busy,
+            error,
+            needsReload,
+            current: reviewBase.reloaded && !needsReload ? snapshot : undefined,
+        },
         handler: {
             updateDraft(next: Draft) {
-                preview.reset()
                 setValidationError(false)
                 setDraft(next)
+            },
+            async reloadCurrent() {
+                if (busy) return
+                const refreshed = await load.refetch()
+                if (!refreshed.isSuccess) return
+                preview.reset()
+                save.reset()
+                setValidationError(false)
+                setReviewBase({
+                    revision: refreshed.data.revision,
+                    observedRevision: refreshed.data.revision,
+                    errorUpdatedAt: refreshed.errorUpdatedAt,
+                    stale: false,
+                    reloaded: true,
+                })
             },
             addMember() {
                 setDraft((current) => ({ ...current, members: [...current.members, newMember()] }))
@@ -117,10 +172,10 @@ export default function useHostPoolEditorLogic(
                 }))
             },
             review() {
-                if (busy || reviewed) return
+                if (busy || reviewed || needsReload) return
                 const input = hostPoolEditorPreview.safeParse({
                     ...binding,
-                    revision: snapshot.revision,
+                    revision: reviewBase.revision,
                     policy: draft.policy,
                     members: draft.members.map(({ host, port }) => ({
                         host,

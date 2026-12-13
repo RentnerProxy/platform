@@ -5,6 +5,7 @@ import { PROXY_UPSTREAM_POLICIES } from '@/config/upstream-pools.config.ts'
 import type { HostPoolBinding, HostPoolSnapshot } from '@/lib/AppUi/host-pool-editor.ts'
 import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
+import { useAppUi } from '../AppUiProvider.tsx'
 import useHostPoolEditorLogic, { useLoadHostPoolEditor } from '../Hooks/useHostPoolEditorLogic.ts'
 
 export default function HostPoolEditor({
@@ -15,19 +16,34 @@ export default function HostPoolEditor({
     readonly onSaved: () => void
 }) {
     const { t } = useTranslationStore()
-    const load = useLoadHostPoolEditor(binding)
+    const sessionId = useAppUi()?.sessionId ?? undefined
+    const load = useLoadHostPoolEditor(binding, sessionId)
     if (load.isPending) return <output>{t('common.loading')}</output>
-    if (!load.data?.ok)
+    if (!load.data)
         return (
-            <output role="alert">
-                {load.data ? t(load.data.message) : t('appUi.unavailable')}
-            </output>
+            <div className="grid gap-3">
+                <output role="alert">{t('appUi.unavailable')}</output>
+                <button
+                    type="button"
+                    className={buttonClassName('secondary')}
+                    disabled={load.isFetching}
+                    onClick={() => void load.refetch()}
+                >
+                    {t('common.retry')}
+                </button>
+            </div>
         )
     return (
         <PoolEditorForm
-            key={load.data.data.revision}
+            key={JSON.stringify([
+                sessionId,
+                binding.installationId,
+                binding.generation,
+                binding.hostId,
+            ])}
             binding={binding}
-            snapshot={load.data.data}
+            snapshot={load.data}
+            load={load}
             onSaved={onSaved}
         />
     )
@@ -36,35 +52,50 @@ export default function HostPoolEditor({
 function PoolEditorForm({
     binding,
     snapshot,
+    load,
     onSaved,
 }: {
     readonly binding: HostPoolBinding
     readonly snapshot: HostPoolSnapshot
+    readonly load: ReturnType<typeof useLoadHostPoolEditor>
     readonly onSaved: () => void
 }) {
     const { t } = useTranslationStore()
     const formId = useId()
     const {
-        state: { draft, reviewed, busy, error },
+        state: { draft, reviewed, busy, error, needsReload, current },
         handler,
         maxMembers,
-    } = useHostPoolEditorLogic(binding, snapshot, onSaved)
+    } = useHostPoolEditorLogic(binding, snapshot, load, onSaved)
     return (
         <div className="grid gap-4" aria-busy={busy}>
             {error ? <p role="alert">{t(error)}</p> : null}
+            {needsReload ? (
+                <button
+                    type="button"
+                    className={buttonClassName('secondary')}
+                    disabled={busy}
+                    onClick={() => void handler.reloadCurrent()}
+                >
+                    {t('admin.proxyHosts.upstreamPool.reloadCurrent')}
+                </button>
+            ) : null}
+            {current ? (
+                <section aria-labelledby={formId + '-current'}>
+                    <h3 id={formId + '-current'} className="text-sm font-bold">
+                        {t('admin.proxyHosts.upstreamPool.currentPool')}
+                    </h3>
+                    <p>{t(`admin.proxyHosts.upstreamPool.${current.pool?.policy ?? 'single'}`)}</p>
+                    <PoolMembers members={current.pool?.members ?? [current.primary]} />
+                </section>
+            ) : null}
             {reviewed ? (
                 <section aria-labelledby={formId + '-preview'}>
                     <h3 id={formId + '-preview'} className="text-sm font-bold">
                         {t('admin.proxyHosts.config.preview')}
                     </h3>
                     <p>{t(`admin.proxyHosts.upstreamPool.${reviewed.policy}`)}</p>
-                    <ol className="list-decimal space-y-1 break-all pl-6">
-                        {reviewed.members.map(({ host, port }) => (
-                            <li key={JSON.stringify([host, port])}>
-                                {host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`}
-                            </li>
-                        ))}
-                    </ol>
+                    <PoolMembers members={reviewed.members} />
                     {reviewed.takesOwnership ? (
                         <p className="mt-4 text-sm text-muted">
                             {t('admin.proxyHosts.upstreamPool.claimNotice')}
@@ -200,7 +231,7 @@ function PoolEditorForm({
                         <button
                             type="submit"
                             className={buttonClassName('primary')}
-                            disabled={busy}
+                            disabled={busy || needsReload}
                         >
                             {t('admin.proxyHosts.config.preview')}
                         </button>
@@ -208,5 +239,21 @@ function PoolEditorForm({
                 </form>
             )}
         </div>
+    )
+}
+
+function PoolMembers({
+    members,
+}: {
+    readonly members: NonNullable<HostPoolSnapshot['pool']>['members']
+}) {
+    return (
+        <ol className="list-decimal space-y-1 break-all pl-6">
+            {members.map(({ host, port }) => (
+                <li key={JSON.stringify([host, port])}>
+                    {host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`}
+                </li>
+            ))}
+        </ol>
     )
 }

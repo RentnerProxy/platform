@@ -21,6 +21,7 @@ export default function useCertificateRequestModalLogic(props: CertificateReques
     } = useCertificateRequest({
         certificateJob: props.certificateJob,
         expectedUpdatedAt: props.expectedUpdatedAt,
+        expectedPoolRevision: props.expectedPoolRevision,
         initialDomains: props.initialDomains,
         initialName: props.initialName,
         proxyHostId: props.proxyHostId,

@@ -1,21 +1,21 @@
 import { buttonClassName } from '@/shared/Buttons/buttonStyles.ts'
 import useTranslationStore from '@/shared/Language/Hooks/useTranslationStore.ts'
-import useHostPoolReturn from '../Hooks/useHostPoolReturn.ts'
+import type useHostPoolReturn from '../Hooks/useHostPoolReturn.ts'
 
 export default function HostPoolManagementNotice({
-    hostId,
+    controller,
     disabled,
-    onReturned,
+    confirm,
 }: {
-    readonly hostId: string
+    readonly controller: ReturnType<typeof useHostPoolReturn>
     readonly disabled: boolean
-    readonly onReturned: () => void
+    readonly confirm: () => void
 }) {
     const { t } = useTranslationStore()
     const {
         state: { proof, pending, error, returned },
         handler,
-    } = useHostPoolReturn(hostId, onReturned)
+    } = controller
     if (returned) return <output>{t('admin.proxyHosts.upstreamPool.returned')}</output>
     return (
         <div className="grid gap-3 rounded-lg border border-border p-3 text-sm" aria-busy={pending}>
@@ -42,7 +42,7 @@ export default function HostPoolManagementNotice({
                             type="button"
                             className={buttonClassName('primary')}
                             disabled={pending || disabled}
-                            onClick={handler.confirm}
+                            onClick={confirm}
                         >
                             {t('admin.proxyHosts.upstreamPool.returnConfirm')}
                         </button>

@@ -10,7 +10,7 @@ import '@tanstack/react-start/server-only'
 import { assignHostTagsInTransaction } from '@/server/Admin/HostTags/host-tags.storage.server.ts'
 
 import { and, eq, inArray, isNotNull, ne, or, sql } from 'drizzle-orm'
-import { proxyHostSummaryColumns } from './proxy-hosts.storage.server.ts'
+import { nextProxyHostUpdatedAt, proxyHostSummaryColumns } from './proxy-hosts.storage.server.ts'
 
 import { PERMISSIONS } from '@/config/permissions.config.ts'
 import { accessPolicies, hostDomains, proxyHosts } from '@/db/schema.ts'
@@ -31,7 +31,11 @@ import type {
     UpdateProxyHostInput,
 } from '@/features/Admin/ProxyHostManagement/Types/validation.types.ts'
 import { ProxyHostDomainError } from './proxy-hosts.errors.ts'
-import { assertProxyHostPoolEditable } from './proxy-host-pool-ownership.server.ts'
+import {
+    assertProxyHostPoolEditable,
+    forgetProxyHostPoolControl,
+    readProxyHostPoolControl,
+} from './proxy-host-pool-ownership.server.ts'
 import { normalizeUpstreamTlsSettings } from './upstream-tls.service.ts'
 import { assertDiscoveryHostEditable } from '@/server/Admin/DockerDiscovery/discovery-storage.server.ts'
 import { validateTrustedCaAssignmentInTransaction } from '@/server/Admin/TrustedCaManagement/trusted-cas.service.ts'
@@ -355,7 +359,9 @@ export async function updateProxyHostInTransaction(
 
     if (
         parsedInput.expectedUpdatedAt !== undefined &&
-        Date.parse(parsedInput.expectedUpdatedAt) !== proxyHost.updatedAt.getTime()
+        (Date.parse(parsedInput.expectedUpdatedAt) !== proxyHost.updatedAt.getTime() ||
+            ((await readProxyHostPoolControl(transaction, proxyHost.id))?.id ?? null) !==
+                (parsedInput.expectedPoolRevision ?? null))
     ) {
         throw new ProxyHostDomainError(
             'configuration_conflict',
@@ -452,7 +458,7 @@ export async function updateProxyHostInTransaction(
             forwardPort: parsedInput.forwardPort,
             upstreamPool: upstreamPool ? sql`${upstreamPool}` : null,
             forwardScheme: parsedInput.forwardScheme,
-            updatedAt: new Date(),
+            updatedAt: nextProxyHostUpdatedAt(),
         })
         .where(eq(proxyHosts.id, proxyHost.id))
         .returning(proxyHostSummaryColumns)
@@ -594,7 +600,7 @@ export async function deleteProxyHostInTransaction(
     await authorizeProxyHostMutation(transaction, actor, PERMISSIONS.PROXY_HOSTS_DELETE)
     const host = await loadProxyHostForUpdate(transaction, proxyHostId)
     if (!host) throw new ProxyHostDomainError('proxy_host_not_found', 'Proxy host was not found.')
-    await assertProxyHostPoolEditable(transaction, host.id)
+    await forgetProxyHostPoolControl(transaction, host.id)
     await writeProxyHostHttpSettings(transaction, host.id, {})
     await writeResponseCacheSettings(transaction, host.id, null)
     await assertDiscoveryHostEditable(transaction, host.id)

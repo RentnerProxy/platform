@@ -2322,6 +2322,8 @@
                 "privateProbeTargets": "Revisa la comprobación de estado activa en el editor de hosts de la plataforma antes de añadir o sustituir destinos. Puedes seguir reordenando o quitando destinos existentes aquí.",
                 "claimNotice": "Load Balancer gestionará este grupo. Devuélvelo a Platform en Editar host antes de desinstalar la aplicación.",
                 "claimSave": "Asumir el control y guardar",
+                "reloadCurrent": "Volver a cargar la configuración guardada",
+                "currentPool": "Destinos guardados actualmente",
                 "managedNotice": "Load Balancer gestiona este grupo. Puedes devolverlo aunque la aplicación esté detenida.",
                 "returnNotice": "¿Devolver el grupo de {{domains}} a Platform? Los destinos y la distribución del tráfico no cambiarán.",
                 "returnAction": "Devolver grupo a Platform",

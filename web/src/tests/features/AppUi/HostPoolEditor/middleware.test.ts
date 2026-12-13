@@ -1,4 +1,5 @@
 import { beforeEach, expect, mock, test } from 'bun:test'
+import { CertificateDomainError } from '@/server/Admin/CertificateManagement/certificates.errors.ts'
 import { AppRuntimeProblem } from '@/server/AppRuntime/problem.ts'
 import { createMiddlewareHarness } from '@/tests/Helpers/middlewareCoverage.ts'
 
@@ -131,4 +132,21 @@ test('custom probe rejection provides instructions without returning the path', 
         ok: false,
         message: 'admin.proxyHosts.upstreamPool.privateProbeTargets',
     })
+})
+
+test('certificate failures provide a precise localized message for preview and save', async () => {
+    setRequest(origin)
+    preview.mockRejectedValueOnce(new CertificateDomainError('certificate_expired'))
+    expect(await boundary.invoke(handlers.previewHostPoolEditorHandler, input)).toEqual({
+        ok: false,
+        message: 'admin.certificates.errors.certificate_expired',
+    })
+    save.mockRejectedValueOnce(new CertificateDomainError('domain_mismatch'))
+    expect(
+        await boundary.invoke(handlers.saveHostPoolEditorHandler, {
+            ...input,
+            takeOwnership: true,
+            confirmation: 'b'.repeat(64),
+        }),
+    ).toEqual({ ok: false, message: 'admin.certificates.errors.domain_mismatch' })
 })

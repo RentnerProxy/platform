@@ -2338,6 +2338,8 @@
                 "privateProbeTargets": "Przed dodaniem lub zastąpieniem miejsc docelowych sprawdź aktywną kontrolę stanu w edytorze hosta platformy. Tutaj nadal możesz zmienić kolejność istniejących miejsc docelowych lub je usunąć.",
                 "claimNotice": "Load Balancer przejmie zarządzanie tą pulą. Przed odinstalowaniem aplikacji zwróć pulę do Platform w oknie edycji hosta.",
                 "claimSave": "Przejmij i zapisz",
+                "reloadCurrent": "Wczytaj ponownie zapisane ustawienia",
+                "currentPool": "Aktualnie zapisane cele",
                 "managedNotice": "Load Balancer zarządza tą pulą. Możesz ją zwrócić także wtedy, gdy aplikacja jest zatrzymana.",
                 "returnNotice": "Czy zwrócić pulę dla {{domains}} do Platform? Cele i rozkład ruchu pozostaną bez zmian.",
                 "returnAction": "Zwróć pulę do Platform",

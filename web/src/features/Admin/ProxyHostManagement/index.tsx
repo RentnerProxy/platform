@@ -161,6 +161,7 @@ export default function ProxyHostManagementPage(props: ProxyHostManagementPagePr
                     initialName={state.certificateRequestTarget.domains[0] ?? ''}
                     proxyHostId={state.certificateRequestTarget.id}
                     expectedUpdatedAt={state.certificateRequestTarget.updatedAt.toISOString()}
+                    expectedPoolRevision={state.certificateRequestTarget.poolRevision}
                     readOnlyDomains
                     certificateJob={state.certificateRequestTarget.certificateJob}
                     onOpenChange={handler.setCertificateRequestOpen}

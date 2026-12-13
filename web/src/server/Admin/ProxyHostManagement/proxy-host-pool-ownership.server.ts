@@ -15,7 +15,10 @@ import { lockProxyRuntimeSettings } from '@/server/ProxyRuntime/proxy-runtime-se
 import { ProxyHostDomainError } from './proxy-hosts.errors.ts'
 
 const keyPrefix = 'proxy_upstream_pool_owner_v1:'
-const poolOwner = z.strictObject({ version: z.literal(1), installationId: appRecordId })
+const poolControl = z.union([
+    z.strictObject({ version: z.literal(1), installationId: appRecordId }),
+    z.strictObject({ version: z.literal(1), returned: z.literal(true) }),
+])
 
 function ownerKey(hostId: string): string {
     return keyPrefix + z.uuid().parse(hostId).toLowerCase()
@@ -28,17 +31,18 @@ function claimedPoolError() {
     )
 }
 
-function readOwnerValue(value: unknown): string {
-    const owner = poolOwner.safeParse(value)
+function readOwnerValue(value: unknown): string | null {
+    const owner = poolControl.safeParse(value)
     if (!owner.success) throw claimedPoolError()
-    return owner.data.installationId
+    return 'installationId' in owner.data ? owner.data.installationId : null
 }
 
-/** Read the claim on the server. The row identity changes when a released pool is claimed again. */
-export async function readProxyHostPoolClaim(
+/** Each transfer changes this row's identity, including a return to Platform.
+ * Keep it independent of the host configuration used by active certificate jobs. */
+export async function readProxyHostPoolControl(
     transaction: AuthTransaction,
     hostId: string,
-): Promise<{ installationId: string; id: string } | null> {
+): Promise<{ installationId: string | null; id: string } | null> {
     const [row] = await transaction
         .select({ id: systemSettings.id, value: systemSettings.value })
         .from(systemSettings)
@@ -52,20 +56,56 @@ export async function readProxyHostPoolOwner(
     transaction: AuthTransaction,
     hostId: string,
 ): Promise<string | null> {
-    return (await readProxyHostPoolClaim(transaction, hostId))?.installationId ?? null
+    return (await readProxyHostPoolControl(transaction, hostId))?.installationId ?? null
 }
 
-/** Read only the managed host IDs for already-visible rows. Never expose the owner installation. */
-export async function readOwnedProxyHostPools(
+/** Include the ownership revision on visible hosts without exposing any installation ID. */
+export async function readProxyHostPoolStates(
     transaction: AuthTransaction,
     hostIds: readonly string[],
-): Promise<Set<string>> {
-    if (hostIds.length === 0) return new Set()
+): Promise<Map<string, { poolRevision: string; poolManaged?: true }>> {
+    if (hostIds.length === 0) return new Map()
     const rows = await transaction
-        .select({ key: systemSettings.key })
+        .select({ key: systemSettings.key, id: systemSettings.id, value: systemSettings.value })
         .from(systemSettings)
         .where(inArray(systemSettings.key, hostIds.map(ownerKey)))
-    return new Set(rows.map(({ key }) => key.slice(keyPrefix.length)))
+    return new Map(
+        rows.map(({ key, id, value }) => [
+            key.slice(keyPrefix.length),
+            {
+                poolRevision: id,
+                ...(readOwnerValue(value) !== null && { poolManaged: true as const }),
+            },
+        ]),
+    )
+}
+
+async function recordPoolControl(
+    transaction: AuthTransaction,
+    hostId: string,
+    control: z.infer<typeof poolControl>,
+) {
+    await transaction
+        .insert(systemSettings)
+        .values({
+            key: ownerKey(hostId),
+            // Bun SQL encodes the bound object. Bypass Drizzle's JSON string encoder.
+            value: sql`${poolControl.parse(control)}`,
+        })
+        .onConflictDoUpdate({
+            target: systemSettings.key,
+            set: {
+                id: sql`excluded.id`,
+                value: sql`excluded.value`,
+                updatedAt: sql`clock_timestamp()`,
+            },
+        })
+}
+
+/** Only delete the returned marker when the host itself is deleted under the runtime lock. */
+export async function forgetProxyHostPoolControl(transaction: AuthTransaction, hostId: string) {
+    await assertProxyHostPoolEditable(transaction, hostId)
+    await transaction.delete(systemSettings).where(eq(systemSettings.key, ownerKey(hostId)))
 }
 
 /** Shared with install lifecycle under its installation lock. */
@@ -147,11 +187,7 @@ export async function claimProxyHostPool(
     const owner = await readProxyHostPoolOwner(transaction, hostId)
     if (owner === installationId) return
     if (owner !== null) throw claimedPoolError()
-    await transaction.insert(systemSettings).values({
-        key: ownerKey(hostId),
-        // Bun SQL encodes the bound object. Bypass Drizzle's JSON string encoder.
-        value: sql`${poolOwner.parse({ version: 1, installationId })}`,
-    })
+    await recordPoolControl(transaction, hostId, { version: 1, installationId })
 }
 
 /** Called after host authorization and confirmation. A stopped app needs no lease to return it. */
@@ -163,12 +199,5 @@ export async function releaseProxyHostPool(
     await lockProxyRuntimeSettings(transaction)
     const owner = await readProxyHostPoolOwner(transaction, hostId)
     if (owner !== expectedInstallationId) throw claimedPoolError()
-    await transaction.delete(systemSettings).where(eq(systemSettings.key, ownerKey(hostId)))
-    // Invalidate pre-claim previews even after an unchanged pool is returned.
-    await transaction
-        .update(proxyHosts)
-        .set({
-            updatedAt: sql`greatest(clock_timestamp(), ${proxyHosts.updatedAt} + interval '1 millisecond')`,
-        })
-        .where(eq(proxyHosts.id, hostId))
+    await recordPoolControl(transaction, hostId, { version: 1, returned: true })
 }

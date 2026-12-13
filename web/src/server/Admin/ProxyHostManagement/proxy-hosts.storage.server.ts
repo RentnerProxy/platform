@@ -1,8 +1,13 @@
 import '@tanstack/react-start/server-only'
 
-import { inArray } from 'drizzle-orm'
+import { inArray, sql } from 'drizzle-orm'
 import { appRuntimeOwnedProxyHosts, proxyHosts } from '@/db/schema.ts'
 import type { AuthTransaction } from '@/server/Auth/Core/Types/database.types.ts'
+
+/** Form revisions use JavaScript milliseconds. Advance even on rapid writes or clock rollback. */
+export function nextProxyHostUpdatedAt() {
+    return sql`greatest(clock_timestamp(), ${proxyHosts.updatedAt} + interval '1 millisecond')`
+}
 
 export const proxyHostRoutingColumns = {
     id: proxyHosts.id,

@@ -7,6 +7,7 @@ import {
     hostPoolReturn,
     hostPoolEditorSave,
 } from '@/lib/AppUi/host-pool-editor.ts'
+import { CertificateDomainError } from '@/server/Admin/CertificateManagement/certificates.errors.ts'
 import { ProxyHostDomainError } from '@/server/Admin/ProxyHostManagement/proxy-hosts.errors.ts'
 import { AppRuntimeProblem } from '@/server/AppRuntime/problem.ts'
 import { hostPoolEditor } from '@/server/AppRuntime/ui/host-pool-editor.server.ts'
@@ -30,6 +31,11 @@ async function poolAction<T>(
         if (!session) throw uiProblems.frameRevoked
         return { ok: true as const, data: await run(session.id, appUiSignal(request)) }
     } catch (error) {
+        if (error instanceof CertificateDomainError)
+            return {
+                ok: false as const,
+                message: `admin.certificates.errors.${error.code}` as const,
+            }
         if (error instanceof AppRuntimeProblem && error.code === 'privateProbeTargets')
             return {
                 ok: false as const,
