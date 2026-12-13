@@ -342,6 +342,32 @@ export async function verifyMonitoringHandoff(
     }
 }
 
+/** Capture the whole fixture policy, observations and incidents at a lifecycle boundary. */
+export async function readMonitoringState(
+    sql: Sql,
+    uid: number,
+    policyId: string,
+    requireDue = false,
+) {
+    const saved = await sql(
+        'rp_app_' + uid,
+        `SELECT jsonb_build_object(
+            'policy', to_jsonb(p),
+            'observations', (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id)
+                FROM app.host_check_observations o WHERE o.policy_id = p.id),
+            'incidents', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id)
+                FROM app.host_check_incidents i WHERE i.policy_id = p.id)
+        ) FROM app.host_check_policies p WHERE p.id = '${policyId}' AND p.enabled
+          ${requireDue ? 'AND p.next_check_at <= clock_timestamp()' : ''};`,
+    )
+    assert.ok(saved, 'the installation retains the enabled policy and its history')
+    return JSON.parse(saved) as {
+        policy: { version: string }
+        observations: { id: string }[]
+        incidents: { id: string }[]
+    }
+}
+
 /** Compare the stored policy, schedule and observation identity while no app lease is live. */
 export async function readStoppedMonitoringState(
     sql: Sql,
@@ -359,16 +385,5 @@ export async function readStoppedMonitoringState(
         '0',
         'the stopped Monitoring installation has no live runtime generation',
     )
-    const saved = await sql(
-        'rp_app_' + uid,
-        `SELECT jsonb_build_object(
-            'policy', to_jsonb(p),
-            'observations', (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id)
-                FROM app.host_check_observations o WHERE o.policy_id = p.id),
-            'incidents', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id)
-                FROM app.host_check_incidents i WHERE i.policy_id = p.id)
-        ) FROM app.host_check_policies p WHERE p.id = '${policyId}' AND p.enabled AND p.next_check_at <= clock_timestamp();`,
-    )
-    assert.ok(saved, 'a stopped or removed installation retains its policy and history')
-    return saved
+    return readMonitoringState(sql, uid, policyId, true)
 }

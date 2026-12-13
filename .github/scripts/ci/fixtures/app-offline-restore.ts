@@ -27,6 +27,7 @@ import {
     monitoringPort,
     monitoringStandbyPort,
     pinnedMonitoringRelease,
+    readMonitoringState,
     readStoppedMonitoringState,
     seedLegacyMonitoring,
     verifyMonitoringHandoff,
@@ -321,6 +322,10 @@ async function exerciseMonitoringLifecycle(
     verifyGeneration: Awaited<ReturnType<typeof verifyMonitoringHandoff>>,
 ) {
     const installation = await currentInstallation(container, installationId)
+    const sql = (database: string, statement: string) => psql(container, database, statement)
+    const runningState = () => readMonitoringState(sql, uid, fixture.policyId)
+    // The first scheduled check has committed, with a full interval before the next one.
+    const beforeStop = await runningState()
     await executeMonitoringLifecycle(container, {
         action: 'deactivate',
         installationId,
@@ -328,7 +333,11 @@ async function exerciseMonitoringLifecycle(
     })
     const disabled = await currentInstallation(container, installationId)
     assert.equal(disabled.state, 'disabled')
-    const sql = (database: string, statement: string) => psql(container, database, statement)
+    assert.deepEqual(
+        await runningState(),
+        beforeStop,
+        'deactivation preserves policy, schedule and history',
+    )
     const stoppedState = () =>
         readStoppedMonitoringState(sql, installationId, uid, fixture.policyId)
     await sql(
@@ -338,7 +347,7 @@ async function exerciseMonitoringLifecycle(
     )
     const saved = await stoppedState()
     await verifyProxyAndDiagnostics(container, sql, fixture.hostId)
-    assert.equal(
+    assert.deepEqual(
         await stoppedState(),
         saved,
         'proxy health and diagnostics run without Monitoring jobs',
@@ -352,7 +361,11 @@ async function exerciseMonitoringLifecycle(
     })
     const removed = await currentInstallation(container, installationId)
     assert.equal(removed.state, 'removed')
-    assert.equal(await stoppedState(), saved, 'uninstall retains the exact policy and observations')
+    assert.deepEqual(
+        await stoppedState(),
+        saved,
+        'uninstall retains the exact policy and observations',
+    )
     assert.equal(
         await proxyReply(container),
         'monitoring-standby',
@@ -388,6 +401,19 @@ async function exerciseMonitoringLifecycle(
     const reinstalled = await currentInstallation(container, installationId)
     assert.ok(reinstalled.generation > installation.generation)
     await verifyGeneration(reinstalled.generation, true)
+    const resumed = await runningState()
+    assert.equal(resumed.policy.version, saved.policy.version)
+    for (const collection of ['observations', 'incidents'] as const) {
+        const ids = new Set(resumed[collection].map(({ id }) => id))
+        for (const row of saved[collection]) {
+            assert.ok(ids.has(row.id), 'reinstall retains every saved row in ' + collection)
+        }
+    }
+    const previousSamples = new Set(saved.observations.map(({ id }) => id))
+    assert.ok(
+        resumed.observations.some(({ id }) => !previousSamples.has(id)),
+        'a fresh observation was recorded after reinstall',
+    )
 }
 
 async function proxyReply(container: string) {
