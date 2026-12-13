@@ -624,7 +624,14 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
             "/platform/v1/docker-inventory"
                 | "/platform/v1/docker-discovery/plan"
                 | "/platform/v1/docker-discovery/observations"
-        ) | (HttpMethod::Post, "/platform/v1/docker-discovery/apply")
+                | "/platform/v1/docker-discovery/scan"
+                | "/platform/v1/docker-discovery/scan-bindings"
+        ) | (
+            HttpMethod::Post,
+            "/platform/v1/docker-discovery/apply"
+                | "/platform/v1/docker-discovery/reconcile"
+                | "/platform/v1/proxy-hosts/upstream"
+        )
     ) {
         return Ok(Operation {
             json: method == HttpMethod::Post,
@@ -643,11 +650,34 @@ fn operation<T>(request: &Request<T>) -> Result<Operation, Problem> {
 
 #[cfg(test)]
 #[test]
+fn host_upstream_only_accepts_a_json_post() {
+    let path = "/platform/v1/proxy-hosts/upstream";
+    assert!(matches!(
+        operation(&Request::post(path).body(()).unwrap()),
+        Ok(Operation {
+            json: true,
+            events: false
+        })
+    ));
+    for request in [
+        Request::get(path),
+        Request::post(format!("{path}/")),
+        Request::post(format!("{path}?hostId=other")),
+    ] {
+        assert!(operation(&request.body(()).unwrap()).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn discovery_control_only_accepts_the_exact_methods_and_paths() {
     let plan = "/platform/v1/docker-discovery/plan";
     let apply = "/platform/v1/docker-discovery/apply";
     let observations = "/platform/v1/docker-discovery/observations";
-    for path in [plan, observations] {
+    let scan = "/platform/v1/docker-discovery/scan";
+    let reconcile = "/platform/v1/docker-discovery/reconcile";
+    let bindings = "/platform/v1/docker-discovery/scan-bindings";
+    for path in [plan, observations, scan, bindings] {
         let read = Request::get(path).body(()).unwrap();
         assert!(matches!(
             operation(&read),
@@ -657,15 +687,22 @@ fn discovery_control_only_accepts_the_exact_methods_and_paths() {
             })
         ));
     }
-    let write = Request::post(apply).body(()).unwrap();
-    assert!(matches!(
-        operation(&write),
-        Ok(Operation { json: true, .. })
-    ));
+    for path in [apply, reconcile] {
+        let write = Request::post(path).body(()).unwrap();
+        assert!(matches!(
+            operation(&write),
+            Ok(Operation { json: true, .. })
+        ));
+    }
     for request in [
         Request::get(apply),
         Request::post(plan),
         Request::post(observations),
+        Request::get(reconcile),
+        Request::post(scan),
+        Request::post(bindings),
+        Request::get(format!("{scan}?cursor=other")),
+        Request::post(format!("{reconcile}/")),
         Request::get(format!("{observations}/")),
         Request::get(format!("{observations}?cursor=other")),
         Request::post(format!("{apply}/")),

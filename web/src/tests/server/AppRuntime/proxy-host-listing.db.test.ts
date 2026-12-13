@@ -9,7 +9,10 @@ import {
     proxyHosts,
 } from '@/db/schema.ts'
 import { readAppRuntimeContextInTransaction } from '@/server/AppRuntime/authority.server.ts'
-import { listAppProxyHosts } from '@/server/AppRuntime/hosts.server.ts'
+import {
+    listAppProxyHosts,
+    readAppHostUpstreamInTransaction,
+} from '@/server/AppRuntime/hosts.server.ts'
 import {
     activateAppRuntimeGenerationInTransaction,
     registerAppRuntimeGenerationInTransaction,
@@ -41,7 +44,17 @@ const pool = {
         { host: '172.22.0.5', port: 8080 },
         { host: 'backup.internal', port: 9080 },
     ],
-    failover: { passive: { failDurationSeconds: 30, maxFails: 3 } },
+    failover: {
+        active: {
+            path: '/status?check=private-marker',
+            intervalSeconds: 30,
+            timeoutSeconds: 3,
+            fails: 2,
+            passes: 1,
+            expectedStatus: 200,
+        },
+        passive: { failDurationSeconds: 30, maxFails: 3 },
+    },
 }
 
 async function createHost(id: string, domains: string[], pooled = false) {
@@ -109,6 +122,33 @@ integrationTest(
             const hosts = await listed()
             expect(hosts.map((host) => host.id)).toEqual([early, late, pooled].toSorted())
             const byId = new Map(hosts.map((host) => [host.id, host]))
+            const upstream = (hostId: string) =>
+                db.transaction((transaction) =>
+                    readAppHostUpstreamInTransaction(transaction, credentials, hostId),
+                )
+            const projections = await Promise.all([upstream(pooled), upstream(late)])
+            for (const [index, hostId] of [pooled, late].entries()) {
+                const listedHost = byId.get(hostId)!
+                expect(projections[index]).toEqual({
+                    hostId,
+                    enabled: listedHost.enabled,
+                    revision: listedHost.revision,
+                    upstream: {
+                        scheme: 'http',
+                        targets: listedHost.upstream.targets,
+                        pool:
+                            hostId === pooled
+                                ? {
+                                      policy: 'first',
+                                      activeHealth: true,
+                                      passiveHealth: true,
+                                      retries: false,
+                                  }
+                                : null,
+                    },
+                })
+            }
+            await expect(upstream(randomUUID())).rejects.toMatchObject({ code: 'forbidden' })
             expect(byId.get(early)).toEqual({
                 id: early,
                 hostname: `a-${suffix}.example.test`,
@@ -150,8 +190,11 @@ integrationTest(
             // Without it, the app sees only the hosts granted to it.
             await grant(identity, [{ capability: readHosts, resourceId: late, allowService: true }])
             expect((await listed()).map((host) => host.id)).toEqual([late])
+            expect((await upstream(late)).hostId).toBe(late)
+            await expect(upstream(pooled)).rejects.toMatchObject({ code: 'forbidden' })
             await grant(identity, [allHosts(probeHosts.id)])
             expect(await listed()).toEqual([])
+            await expect(upstream(late)).rejects.toMatchObject({ code: 'forbidden' })
 
             // The scope never names a host, and never covers managing hosts.
             await expect(

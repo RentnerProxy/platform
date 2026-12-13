@@ -34,7 +34,10 @@ import {
 } from '@/server/ProxyRuntime/proxy-runtime-settings.ts'
 import * as runtime from '@/server/ProxyRuntime/proxy-runtime.service.ts'
 import * as changes from '@/server/WebSockets/applicationChanges.ts'
-import { discoveryEndpointHash } from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
+import {
+    discoveryEndpointHash,
+    discoverySourceKey,
+} from '@/server/Admin/DockerDiscovery/discovery-plan.ts'
 import { exportDiscoveryBindings } from '@/server/Admin/DockerDiscovery/discovery-handoff.server.ts'
 import {
     changeDiscoveryService,
@@ -217,6 +220,9 @@ const handoffPath = '/platform/v1/legacy-handoffs/docker-discovery'
 const planPath = '/platform/v1/docker-discovery/plan'
 const observationsPath = '/platform/v1/docker-discovery/observations'
 const applyPath = '/platform/v1/docker-discovery/apply'
+const scanPath = '/platform/v1/docker-discovery/scan'
+const bindingsPath = '/platform/v1/docker-discovery/scan-bindings'
+const reconcilePath = '/platform/v1/docker-discovery/reconcile'
 const bridge = 'test-discovery-bridge'
 async function provider(appId = officialId, allowInventory = true) {
     const fixture = await setup({}, appId)
@@ -371,6 +377,140 @@ integrationTest(
         expect(await (await send(observationsPath)).json()).toEqual(paused)
         expect(observations).toHaveBeenCalledTimes(6)
         expect(apply).not.toHaveBeenCalled()
+    },
+)
+
+integrationTest(
+    'the app selects observed keys without a legacy plan and the broker fences every change',
+    async () => {
+        const { send, enable, observed, candidate, watch, apply } = await provider()
+        expect((await send(scanPath)).status).toBe(403)
+        expect((await send(bindingsPath)).status).toBe(403)
+        const { digest } = (await (
+            await send(handoffPath + '/begin', undefined, 'begin')
+        ).json()) as { digest: string }
+        expect((await send(handoffPath + '/commit', { digest }, 'commit')).status).toBe(200)
+        expect(await (await send(scanPath)).json()).toEqual({ state: 'paused', digest })
+        expect((await send(bindingsPath)).status).toBe(409)
+        await enable()
+        const { cursor, snapshot } = observed
+        const fact = {
+            containerId: candidate.containerId,
+            source: { kind: 'compose', project: 'example', service: 'app' },
+            domains: candidate.domains,
+            scheme: 'http',
+            port: 'valid',
+            network: 'valid',
+            target: candidate.target,
+            running: true,
+            paused: false,
+            restarting: false,
+            unsupportedLabel: false,
+            unsupportedOrchestrator: false,
+            certificate: 'absent',
+            accessPolicy: 'absent',
+            tlsServerName: 'absent',
+        } as const
+        const scan = { cursor, configuration: snapshot.configuration, facts: [fact] }
+        const observations = spyOn(dockerDiscoveryController, 'observations').mockResolvedValue(
+            scan,
+        )
+        const readScan = async () =>
+            (await (await send(scanPath)).json()) as {
+                [field: string]: unknown
+                revision: number
+                previewToken: string
+            }
+        const initial = await readScan()
+        expect(initial).toEqual({
+            state: 'active',
+            version: 2,
+            digest,
+            connectionId: APP_DOCKER_CONNECTION_ID,
+            connectorRevision: 1,
+            endpointKind: 'origin',
+            endpointHash: discoveryEndpointHash(endpoint),
+            revision: expect.any(Number),
+            previewToken: expect.stringMatching(/^[a-f0-9]{64}$/u),
+            facts: [fact],
+            bindings: [],
+            pending: false,
+        })
+        const key = discoverySourceKey(endpoint, 'compose:example/app')
+        const select = ({ revision, previewToken }: typeof initial, keys: string[] = [key]) => ({
+            revision,
+            previewToken,
+            keys,
+        })
+        expect((await send(reconcilePath, { ...select(initial), hostId: 'other' })).status).toBe(
+            400,
+        )
+        expect((await send(reconcilePath, select(initial, ['f'.repeat(64)]))).status).toBe(409)
+        expect((await send(applyPath, select(initial))).status).toBe(409)
+        expect(await (await send(reconcilePath, select(initial, []))).json()).toEqual({
+            attempted: 0,
+            pending: false,
+        })
+        observations.mockResolvedValueOnce({ ...scan, facts: [{ ...fact, paused: true }] })
+        expect((await send(reconcilePath, select(initial))).status).toBe(409)
+        observations.mockResolvedValueOnce({
+            ...scan,
+            facts: [{ ...fact, domains: ['x'.repeat(1_048_576)] }],
+        })
+        expect((await send(scanPath)).status).toBe(413)
+        watch.mockResolvedValueOnce(observed).mockResolvedValueOnce({
+            ...observed,
+            cursor: { ...cursor, generation: cursor.generation + 1 },
+        })
+        expect((await send(reconcilePath, select(initial))).status).toBe(409)
+        expect((await read()).owners).toEqual([])
+        expect(apply).not.toHaveBeenCalled()
+        apply.mockResolvedValueOnce('pending')
+        expect(await (await send(reconcilePath, select(initial))).json()).toEqual({
+            attempted: 1,
+            pending: true,
+        })
+        const owner = (await read()).owners[0]!
+        ownedHosts.push(owner.hostId)
+        expect((await send(reconcilePath, select(initial))).status).toBe(409)
+        // Fit facts and bindings separately but exceed the combined budget by one byte.
+        const pending = await readScan()
+        const empty = { ...fact, domains: [''] }
+        const budget = 1_048_576 - Buffer.byteLength(JSON.stringify({ ...pending, facts: [empty] }))
+        const large = { ...scan, facts: [{ ...fact, domains: ['x'.repeat(budget + 1)] }] }
+        observations.mockResolvedValue(large)
+        const split = await readScan()
+        expect(split).toMatchObject({ bindings: 'separate', pending: true })
+        expect(await (await send(bindingsPath)).json()).toEqual({
+            version: 2,
+            previewToken: split.previewToken,
+            bindings: [
+                { key, hostId: owner.hostId, sourceId: 'compose:example/app', state: 'managed' },
+            ],
+        })
+        expect(await (await send(reconcilePath, select(split, []))).json()).toEqual({
+            attempted: 0,
+            pending: false,
+        })
+        observations.mockResolvedValue(scan)
+        const unchanged = await readScan()
+        expect(unchanged).toMatchObject({
+            bindings: [
+                { key, hostId: owner.hostId, sourceId: 'compose:example/app', state: 'managed' },
+            ],
+        })
+        expect(await (await send(reconcilePath, select(unchanged))).json()).toEqual({
+            attempted: 1,
+            pending: false,
+        })
+        snapshot.candidates = []
+        observations.mockResolvedValue({ ...scan, facts: [] })
+        expect(await (await send(reconcilePath, select(await readScan(), []))).json()).toEqual({
+            attempted: 0,
+            pending: false,
+        })
+        expect((await read()).owners[0]).toMatchObject({ state: 'orphaned', hostId: owner.hostId })
+        expect(apply).toHaveBeenCalledTimes(2)
     },
 )
 

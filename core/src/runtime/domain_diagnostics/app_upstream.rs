@@ -3,24 +3,40 @@ use crate::proxy::{app_upstream_address_allowed, app_upstream_host_allowed};
 use std::{net::IpAddr, time::Duration};
 use tokio::time::Instant;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    Allowed,
+    Restricted,
+    Indeterminate,
+}
+
+pub(super) fn access(host: &str, addresses: &[IpAddr]) -> Access {
+    if addresses.is_empty() {
+        return Access::Indeterminate;
+    }
+    if !app_upstream_host_allowed(host)
+        || !addresses.iter().copied().all(app_upstream_address_allowed)
+    {
+        return Access::Restricted;
+    }
+    interface_access(addresses)
+}
+
 pub(super) fn allowed(host: &str, addresses: &[IpAddr]) -> bool {
-    !addresses.is_empty()
-        && app_upstream_host_allowed(host)
-        && addresses.iter().copied().all(app_upstream_address_allowed)
-        && all_nonlocal(addresses)
+    access(host, addresses) == Access::Allowed
 }
 
 #[cfg(unix)]
-fn all_nonlocal(addresses: &[IpAddr]) -> bool {
+fn interface_access(addresses: &[IpAddr]) -> Access {
     let mut list = std::ptr::null_mut();
     // getifaddrs returns a single owned list. Each sockaddr has the layout
     // selected by sa_family and lives until the matching freeifaddrs below.
     unsafe {
         if libc::getifaddrs(&mut list) != 0 {
-            return false;
+            return Access::Indeterminate;
         }
         let mut current = list;
-        let mut nonlocal = true;
+        let mut access = Access::Allowed;
         while let Some(interface) = current.as_ref() {
             current = interface.ifa_next;
             let Some(address) = std::ptr::NonNull::new(interface.ifa_addr) else {
@@ -38,25 +54,29 @@ fn all_nonlocal(addresses: &[IpAddr]) -> bool {
                 _ => continue,
             };
             if addresses.iter().any(|address| address.to_canonical() == ip) {
-                nonlocal = false;
+                access = Access::Restricted;
                 break;
             }
         }
         libc::freeifaddrs(list);
-        nonlocal
+        access
     }
 }
 
 #[cfg(not(unix))]
-fn all_nonlocal(addresses: &[IpAddr]) -> bool {
+fn interface_access(addresses: &[IpAddr]) -> Access {
     use std::{
         io::ErrorKind,
         net::{SocketAddr, UdpSocket},
     };
-    addresses.iter().all(|address| {
-        UdpSocket::bind(SocketAddr::new(address.to_canonical(), 0))
-            .is_err_and(|error| error.kind() == ErrorKind::AddrNotAvailable)
-    })
+    for address in addresses {
+        match UdpSocket::bind(SocketAddr::new(address.to_canonical(), 0)) {
+            Ok(_) => return Access::Restricted,
+            Err(error) if error.kind() == ErrorKind::AddrNotAvailable => {}
+            Err(_) => return Access::Indeterminate,
+        }
+    }
+    Access::Allowed
 }
 
 async fn resolve(host: &str, deadline: Instant) -> Result<Vec<IpAddr>, DnsError> {

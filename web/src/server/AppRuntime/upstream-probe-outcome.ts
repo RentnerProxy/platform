@@ -19,7 +19,12 @@ export function upstreamProbeOutcome(
     if (configuration.code !== 'configuration_active')
         failure = { stage: 'configuration', code: configuration.code }
     else if (tls.code === 'tls_failed') failure = { stage: 'tls', code: tls.code }
-    else if (upstream.httpStatus === null) failure = { stage: 'upstream', code: upstream.code }
+    else if (upstream.httpStatus === null) {
+        failure =
+            upstream.code === 'skipped' && upstream.reason === 'targetRestricted'
+                ? { stage: 'upstream', code: 'skipped', reason: upstream.reason }
+                : { stage: 'upstream', code: upstream.code }
+    }
     return {
         outcome: 'probed',
         hostId: target.hostId,

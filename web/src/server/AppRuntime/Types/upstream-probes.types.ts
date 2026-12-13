@@ -13,6 +13,7 @@ export interface AppUpstreamProbeBatch {
 export interface AppUpstreamProbeFailure {
     readonly stage: 'configuration' | 'tls' | 'upstream'
     readonly code: string
+    readonly reason?: 'targetRestricted'
 }
 
 /** Why the platform did not run a probe or discarded its result. */

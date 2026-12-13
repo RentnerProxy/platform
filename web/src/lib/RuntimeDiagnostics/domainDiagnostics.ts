@@ -128,7 +128,12 @@ export const domainDiagnosticsResultSchema = domainDiagnosticsControllerInputSch
         checkedAt: z.iso.datetime().refine((value) => value.endsWith('Z')),
         observationPoint: z.literal('appliance'),
         publicReachability: z.literal('not_checked'),
-        stages: z.strictObject({ configuration: stage, dns: stage, upstream: stage, tls: stage }),
+        stages: z.strictObject({
+            configuration: stage,
+            dns: stage,
+            upstream: stage.extend({ reason: z.literal('targetRestricted').optional() }),
+            tls: stage,
+        }),
     })
     .superRefine((value, context) => {
         const fail = () =>
@@ -144,6 +149,11 @@ export const domainDiagnosticsResultSchema = domainDiagnosticsControllerInputSch
             if (name !== 'upstream' && item.httpStatus !== null) fail()
         }
         const { configuration, dns, upstream, tls } = value.stages
+        if (
+            upstream.reason !== undefined &&
+            (upstream.code !== 'skipped' || configuration.code !== 'configuration_active')
+        )
+            fail()
         if ((dns.code === 'dns_resolved') !== dns.addresses.length > 0) fail()
         const code = upstream.code,
             http = upstream.httpStatus

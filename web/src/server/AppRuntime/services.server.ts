@@ -40,10 +40,16 @@ import { readGrantedAppDockerInventory } from './docker-inventory.server.ts'
 import {
     applyDiscoverySelection,
     discoveryPlanInTransaction,
+    discoveryScanInTransaction,
     discoverySelection,
 } from './discovery-control.server.ts'
 import { replayAppRuntimeEventsInTransaction } from './events.server.ts'
-import { listAppProxyHosts, probeAppProxyUpstream } from './hosts.server.ts'
+import {
+    appHostUpstreamQuery,
+    listAppProxyHosts,
+    probeAppProxyUpstream,
+    readAppHostUpstreamInTransaction,
+} from './hosts.server.ts'
 import { probeAppProxyUpstreams } from './upstream-probes.server.ts'
 import { setAppRuntimeIncidentInTransaction } from './incidents.server.ts'
 import { recordAppRuntimeMessageInTransaction } from './messages.server.ts'
@@ -245,6 +251,19 @@ export function executeAppRuntimeCall(
                 return transact(async (transaction) =>
                     json(await discoveryPlanInTransaction(transaction, credentials, signal)),
                 )
+            case 'discoveryScanBindings':
+            case 'discoveryScan':
+                return transact(async (transaction) =>
+                    json(
+                        await discoveryScanInTransaction(
+                            transaction,
+                            credentials,
+                            signal,
+                            call.operation === 'discoveryScanBindings' ? 'bindings' : 'scan',
+                        ),
+                    ),
+                )
+            case 'discoveryReconcile':
             case 'discoveryApply':
                 return json(
                     await applyDiscoverySelection(
@@ -252,6 +271,7 @@ export function executeAppRuntimeCall(
                         parseAppInput(discoverySelection, body),
                         signal,
                         appRuntimeTransaction,
+                        call.operation === 'discoveryReconcile' ? 'scan' : 'plan',
                     ),
                 )
             case 'dockerInventory':
@@ -273,6 +293,12 @@ export function executeAppRuntimeCall(
                         signal,
                     ),
                 )
+            case 'hostUpstream': {
+                const { hostId } = parseAppInput(appHostUpstreamQuery, body)
+                return transact(async (transaction) =>
+                    json(await readAppHostUpstreamInTransaction(transaction, credentials, hostId)),
+                )
+            }
             case 'listHosts':
                 return json(
                     await listAppProxyHosts(
