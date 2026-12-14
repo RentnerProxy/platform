@@ -7,8 +7,8 @@ Suite: stable
 Codename: stable
 Architectures: amd64 arm64
 Components: main
-Valid-Until: Mon, 11 Jan 2027 15:33:19 GMT
-Date: Mon, 07 Dec 2026 15:33:20 +0000
+Valid-Until: Mon, 18 Jan 2027 21:00:30 GMT
+Date: Mon, 14 Dec 2026 21:00:30 +0000
 MD5Sum:
  d41d8cd98f00b204e9800998ecf8427e                0 main/binary-amd64/Packages
  7029066c27ac6f5ef18d660d5741979a               20 main/binary-amd64/Packages.gz
@@ -31,17 +31,17 @@ SHA512:
  7e8e93f4a89ce7fae011403e14a1d53544c6e6f6b6010d61129dc27937806d2b03802610d7999eab33a4c36b0f9e001d9d76001b8354087634c1aa9c740c536f               20 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEHDH7A2IKyeXyTyzwjhqMvhtoLLsFAmsW0cAACgkQjhqMvhto
-LLuO7g/8DhoueA5PPIkUhztlY8uhQPZELDOIIepTdwP2yMees5WPX7mKba+GUgd8
-feY3UJr45VHkRuFjdecaZFyL4jCwEaVMjPipTCkrTRKDI+Ppffh0as4ua7LQImkT
-ENaU4UUMmWcjf7CPRf3NsfJpOF8UTWGkqcwUuVSLDV2DpchgSe1W3RLfrL+Nbgag
-JjEAhZrkLhwcpdJCop6gWdNtvWvEHnoSDynjWrY9euH6y71cjvX1m4whzjkfAeC2
-WxiodKfivpL1e7QavJ43gAFYo42guYLK2yYhDEQ5uyBsmFpSDtJg09mxRq82MbRs
-yHJVeKPUUyUEyiswvhWjkO94o/dgRAFEtHkx+MzxyvrPpRyrEf7qTz4nwVIP2ULq
-lb68BAcyIL8yy8ixtIzOPkUYL7gPd9SrTAUTOnMJJhSEiwWd3oQWVrLCoSGDfUba
-W4gX4nN8M/xv2WoZ9ta04m6fmb6L6nBlldCKejCC5z3YTBHr5/CPwNPyAQERhWpN
-PnkU7V2feA3O1R6nK8cGCBWpNm4f6KSC+rhOZCQPE9hRNUejiqTkUZakSRnIdfbZ
-t1oISpF6n5K/xH1NnuBLI1bXckbZzj1KutotsW1LpXGsAN14YmF9QF9SwEE+bgT1
-REFey/fMZWht4u+hK5t9fap4lAAUs4c9v8zfVXnmE/OCkpDga3Q=
-=noJ6
+iQIzBAEBCgAdFiEEHDH7A2IKyeXyTyzwjhqMvhtoLLsFAmsgWO4ACgkQjhqMvhto
+LLsbtg//dTrxrZ0clR8PkECulthKZdS5EUAfZWcd8VV3DYGLEB70VnNDmSvKZ3S/
+HFSNu3QBGc63f3P5GaJ6lmLDfx2psqmTk/Edtl/azTWZVyf60sS4pEd96zDHZbSf
+z3rRXAA8oOhRvfuO1g0zUUW+vuSKFI4NvLcLTQm5VTqYCcuJdeuxQ+Jvdtoov9Qr
+Q3zzqx0MsUMEAtbCnl+ZQclJz8SEX8VQHUlMlwtI1rTLZEBDf7wNdIUMS2u9Ii4D
+03YNm+cmQDwiPKpm/l3IvgUztBukcnDxjL5aDu8fufut8fgPxCm19CP8NmxEpSNv
+wG5XK8VbX/++C/bkait9oxRDJIN+yMacBv4oqT2VWl/0PuDmm5ZQaVtR5tpB1lBj
+yPfjjFT298HE+JrRuPDtfS58fikf7awned31v/Qlzdb7PhJJONfCeVeyQg57QGPO
+UrMT5K5HYhUaSZ1QTPXhkz3o0mShuo9IVjU7KYUnSWOzTv0GLhK6nJyhdtTrYziC
+Sg0dN8IFZsGgL0b2W6PCBU9Ke1vXKlgEQMl5N4cn7z9p3pYbC14XmqmuSTM1pyah
+ltquhfiEM92+XnPwiSmgEi+JtikcT2hwCtkJ5dQhGxWZeP5K4uDBBhj31c18vcLZ
+ZA0eWK5S34FYmIyURM0oL1yd9PA3Nl+Pby7ID+qFiX4BZgoReqE=
+=vFRg
 -----END PGP SIGNATURE-----
