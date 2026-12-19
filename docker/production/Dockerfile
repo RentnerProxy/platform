@@ -1,6 +1,6 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1.24.0
 
-FROM mirror.gcr.io/oven/bun:1.4.5-alpine AS web-dependencies
+FROM mirror.gcr.io/oven/bun:1.5.0-alpine AS web-dependencies
 
 WORKDIR /app
 COPY package.json bun.lock ./
@@ -19,7 +19,7 @@ RUN RENTNERPROXY_BUILD_VERSION="$RENTNERPROXY_BUILD_VERSION" bun run build:web \
     && bun build docker/production/backups/build-identity.ts --target=bun --outfile=/build/backup-build-identity.js \
     && bun docker/web/package-migrations.ts ./web/drizzle /build/migrations
 
-FROM mirror.gcr.io/oven/bun:1.4.5-alpine AS web-runtime
+FROM mirror.gcr.io/oven/bun:1.5.0-alpine AS web-runtime
 
 WORKDIR /app
 COPY package.json bun.lock ./
@@ -111,7 +111,7 @@ WORKDIR /tmp/rentnerproxy-caddy
 RUN test "$(go env GOOS)/$(go env GOARCH)" = "$TARGETOS/$TARGETARCH" \
     && /bin/sh /tmp/build-caddy.sh
 
-FROM mirror.gcr.io/oven/bun:1.4.5-alpine AS geoip-assets
+FROM mirror.gcr.io/oven/bun:1.5.0-alpine AS geoip-assets
 COPY scripts/assets/download-geoip.ts /tmp/download-geoip.ts
 RUN bun --no-env-file /tmp/download-geoip.ts
 

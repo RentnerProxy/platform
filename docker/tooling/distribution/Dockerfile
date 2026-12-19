@@ -6,7 +6,7 @@ RUN cargo test --locked \
     && cargo build --release --locked \
     && install -D -m 0755 target/release/rentnerproxy-distribution-verify /out/rentnerproxy-distribution-verify
 
-FROM mirror.gcr.io/oven/bun:1.4.5
+FROM mirror.gcr.io/oven/bun:1.5.0
 
 USER root
 RUN apt-get update \
