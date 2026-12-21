@@ -1,6 +1,6 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1.24.0
 
-FROM mirror.gcr.io/oven/bun:1.4.5 AS bun
+FROM mirror.gcr.io/oven/bun:1.5.0 AS bun
 
 FROM mirror.gcr.io/library/rust:1.100.1-alpine3.24 AS controller-dependencies
 WORKDIR /build
