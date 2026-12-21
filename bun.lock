@@ -62,7 +62,7 @@
         "@vitest/istanbul-lib-instrument": "2.2.0",
         "@vitest/istanbul-lib-source-maps": "2.2.0",
         "drizzle-kit": "0.31.11",
-        "fast-check": "4.11.0",
+        "fast-check": "5.0.0",
         "happy-dom": "21.0.4",
         "knip": "6.56.2",
         "oxlint": "1.98.0",
@@ -744,7 +744,7 @@
 
     "exsolve": ["exsolve@1.2.0", "", {}, "sha512-h1pQPR9XoeSMdntRNCjyTznaume4UpfXrULBnlkZ2CUM/G5eSa+pBByGldO5uR8dxbPC+OuJXsPPNf+JZ81ADg=="],
 
-    "fast-check": ["fast-check@4.11.0", "", { "dependencies": { "pure-rand": "^8.0.0" } }, "sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA=="],
+    "fast-check": ["fast-check@5.0.0", "", { "dependencies": { "pure-rand": "^8.0.0" } }, "sha512-n1fW0ywNtHeH4A7rUkDSooxnefNGPLq0zXfg85njjkPcVwY7O4xc8fZcawxRs6sseIbyaP9XZyD+iIF4tz1K4Q=="],
 
     "fast-png": ["fast-png@8.0.0", "", { "dependencies": { "fflate": "^0.8.2", "iobuffer": "^6.0.1" } }, "sha512-gCysNasJ8KEMgfdYIKd/wTDo6ENK1PWT0RJO7O+0pgmuHPw2O6tA1WvdxFRJoLf9V8yFYpG0FA1YgI8X97OhJA=="],
 

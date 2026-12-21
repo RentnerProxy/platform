@@ -104,7 +104,7 @@
         "@vitest/istanbul-lib-instrument": "2.2.0",
         "@vitest/istanbul-lib-source-maps": "2.2.0",
         "drizzle-kit": "0.31.11",
-        "fast-check": "4.11.0",
+        "fast-check": "5.0.0",
         "happy-dom": "21.0.4",
         "knip": "6.56.2",
         "oxlint": "1.98.0",
